@@ -1,0 +1,13 @@
+/target/
+/dist/
+/assets/bin/*
+!/assets/bin/README.md
+/assets/models/*
+!/assets/models/README.md
+!/assets/models/labels.json
+/assets/manifest.json
+__pycache__/
+*.pyc
+*.part
+.DS_Store
+/assets/.downloads/
