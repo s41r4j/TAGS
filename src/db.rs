@@ -25,11 +25,90 @@ CREATE TABLE IF NOT EXISTS errors(path TEXT PRIMARY KEY,message TEXT,updated INT
 CREATE INDEX IF NOT EXISTS loc_hash ON locations(hash,present);CREATE INDEX IF NOT EXISTS loc_root ON locations(root,seen);CREATE INDEX IF NOT EXISTS a_date ON assets(capture_ts);CREATE INDEX IF NOT EXISTS a_size ON assets(size);CREATE INDEX IF NOT EXISTS a_kind ON assets(kind);CREATE INDEX IF NOT EXISTS a_event ON assets(event_id);CREATE INDEX IF NOT EXISTS a_ai ON assets(ai_state);CREATE INDEX IF NOT EXISTS tags_name ON tags(name);CREATE INDEX IF NOT EXISTS face_person ON faces(person_id);CREATE INDEX IF NOT EXISTS face_hash ON faces(hash);
 CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(hash UNINDEXED, content, tokenize='unicode61');
 "#)?;
+    migrate(c)
+}
+fn has_column(c: &Connection, table: &str, col: &str) -> Result<bool> {
+    let mut s = c.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = s.query_map([], |r| r.get::<_, String>(1))?;
+    for n in names {
+        if n? == col {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+/// Speed-oriented schema additions. `assets.copies` counts present files and is kept exact by
+/// triggers, so "still on disk" and "duplicate" become indexed column checks instead of a
+/// lookup per row. Event summaries are stored when events are regrouped.
+fn migrate(c: &Connection) -> Result<()> {
+    let tx = c.unchecked_transaction()?;
+    if !has_column(&tx, "assets", "copies")? {
+        tx.execute_batch("ALTER TABLE assets ADD COLUMN copies INTEGER NOT NULL DEFAULT 0;
+            UPDATE assets SET copies=(SELECT count(*) FROM locations l WHERE l.hash=assets.hash AND l.present=1);")?;
+    }
+    if !has_column(&tx, "events", "item_count")? {
+        tx.execute_batch(
+            "ALTER TABLE events ADD COLUMN item_count INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE events ADD COLUMN cover TEXT NOT NULL DEFAULT '';
+            ALTER TABLE events ADD COLUMN top_tags TEXT NOT NULL DEFAULT '';",
+        )?;
+        refresh_event_summaries(&tx)?;
+    }
+    let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 2 {
+        tx.execute_batch(&format!(
+            "DROP TABLE IF EXISTS search_index;
+             CREATE VIRTUAL TABLE search_index USING fts5(hash UNINDEXED, content, tokenize='unicode61 remove_diacritics 2', prefix='2 3');
+             INSERT INTO search_index(rowid,hash,content) SELECT a.rowid, a.hash, {SEARCH_CONTENT} FROM assets a;
+             PRAGMA user_version=2;"
+        ))?;
+    }
+    tx.execute_batch(r#"
+CREATE INDEX IF NOT EXISTS tags_src_name ON tags(source, name);
+CREATE INDEX IF NOT EXISTS a_date_hash ON assets(capture_ts, hash);
+CREATE INDEX IF NOT EXISTS a_size_hash ON assets(size, hash);
+CREATE INDEX IF NOT EXISTS a_copies ON assets(copies);
+CREATE INDEX IF NOT EXISTS tags_name_hash ON tags(name, hash);
+CREATE INDEX IF NOT EXISTS loc_missing ON locations(present, hash);
+CREATE TRIGGER IF NOT EXISTS loc_copies_ins AFTER INSERT ON locations BEGIN
+  UPDATE assets SET copies=(SELECT count(*) FROM locations l WHERE l.hash=NEW.hash AND l.present=1) WHERE hash=NEW.hash;
+END;
+CREATE TRIGGER IF NOT EXISTS loc_copies_upd AFTER UPDATE OF hash, present ON locations BEGIN
+  UPDATE assets SET copies=(SELECT count(*) FROM locations l WHERE l.hash=assets.hash AND l.present=1) WHERE hash IN (OLD.hash, NEW.hash);
+END;
+CREATE TRIGGER IF NOT EXISTS loc_copies_del AFTER DELETE ON locations BEGIN
+  UPDATE assets SET copies=(SELECT count(*) FROM locations l WHERE l.hash=OLD.hash AND l.present=1) WHERE hash=OLD.hash;
+END;
+"#)?;
+    tx.commit()?;
     Ok(())
 }
+/// Recompute each event's size, cover and top tags. Called after events are regrouped.
+pub fn refresh_event_summaries(c: &Connection) -> Result<()> {
+    c.execute_batch(r#"
+UPDATE events SET
+  item_count=(SELECT count(*) FROM assets a WHERE a.event_id=events.id AND a.copies>0),
+  cover=COALESCE((SELECT hash FROM assets a WHERE a.event_id=events.id AND a.copies>0 ORDER BY a.kind='image' DESC, a.capture_ts LIMIT 1),''),
+  top_tags=COALESCE((SELECT group_concat(name,'|') FROM (SELECT t.name FROM assets x JOIN tags t ON t.hash=x.hash
+      WHERE x.event_id=events.id AND x.copies>0 AND t.source='ai' AND t.name NOT IN ('no detected faces','people','person')
+      GROUP BY t.name ORDER BY count(*) DESC, max(t.confidence) DESC LIMIT 3)),'');
+"#)?;
+    Ok(())
+}
+/// Text indexed for search: kind, caption, camera, colour, codec, date, file paths, tags,
+/// people's names and the event name. The FTS row id equals the asset row id.
+const SEARCH_CONTENT: &str = "a.kind||' '||COALESCE(a.caption,'')||' '||COALESCE(a.device,'')||' '||COALESCE(a.color,'')||' '||COALESCE(a.codec,'')||' '||COALESCE(strftime('%Y-%m-%d',a.capture_ts,'unixepoch'),'')||' '||COALESCE((SELECT group_concat(path,' ') FROM locations WHERE hash=a.hash AND present=1),'')||' '||COALESCE((SELECT group_concat(name,' ') FROM tags WHERE hash=a.hash),'')||' '||COALESCE((SELECT group_concat(p.name,' ') FROM faces f JOIN people p ON p.id=f.person_id WHERE f.hash=a.hash),'')||' '||COALESCE((SELECT name FROM events WHERE id=a.event_id),'')";
 pub fn refresh(c: &Connection, h: &str) -> Result<()> {
-    c.execute("DELETE FROM search_index WHERE hash=?1", [h])?;
-    c.execute(r#"INSERT INTO search_index(hash,content) SELECT a.hash, a.kind||' '||COALESCE(a.caption,'')||' '||COALESCE(a.device,'')||' '||COALESCE(a.color,'')||' '||COALESCE(a.codec,'')||' '||COALESCE(strftime('%Y-%m-%d',a.capture_ts,'unixepoch'),'')||' '||COALESCE((SELECT group_concat(path,' ') FROM locations WHERE hash=a.hash AND present=1),'')||' '||COALESCE((SELECT group_concat(name,' ') FROM tags WHERE hash=a.hash),'')||' '||COALESCE((SELECT group_concat(p.name,' ') FROM faces f JOIN people p ON p.id=f.person_id WHERE f.hash=a.hash),'')||' '||COALESCE((SELECT name FROM events WHERE id=a.event_id),'') FROM assets a WHERE a.hash=?1"#,[h])?;
+    // Delete by row id: the hash column is unindexed in FTS, and deleting by it scanned the
+    // whole index on every update.
+    c.execute(
+        "DELETE FROM search_index WHERE rowid=(SELECT rowid FROM assets WHERE hash=?1)",
+        [h],
+    )?;
+    c.prepare_cached(&format!(
+        "INSERT INTO search_index(rowid,hash,content) SELECT a.rowid, a.hash, {SEARCH_CONTENT} FROM assets a WHERE a.hash=?1"
+    ))?
+    .execute([h])?;
     Ok(())
 }
 pub fn tag(c: &Connection, h: &str, name: &str, source: &str, confidence: f32) -> Result<()> {
@@ -142,6 +221,13 @@ pub fn link(
     }
     Ok(())
 }
+/// Mark an unchanged, already indexed path as seen in this scan (no search refresh needed).
+pub fn touch(c: &Connection, path: &str, seen: i64) -> Result<usize> {
+    Ok(
+        c.prepare_cached("UPDATE locations SET seen=?2 WHERE path=?1 AND present=1")?
+            .execute(rusqlite::params![path, seen])?,
+    )
+}
 pub fn error(c: &Connection, path: &str, e: &str) {
     let _=c.execute("INSERT INTO errors(path,message) VALUES (?1,?2) ON CONFLICT(path) DO UPDATE SET message=excluded.message,updated=unixepoch()",params![path,e]);
 }
@@ -158,27 +244,27 @@ pub fn best_path(c: &Connection, h: &str) -> Result<String> {
     anyhow::bail!("No accessible indexed path")
 }
 pub fn stats(c: &Connection) -> Result<Value> {
-    // Count only assets that still have at least one file on disk; an edited file leaves
-    // its previous version behind as history, which must not inflate the library size.
-    Ok(c.query_row(
-        r#"WITH live AS (SELECT a.* FROM assets a WHERE EXISTS(SELECT 1 FROM locations l WHERE l.hash=a.hash AND l.present=1))
-SELECT (SELECT count(*) FROM live),
-       (SELECT count(*) FROM locations WHERE present=1),
-       (SELECT count(*) FROM live WHERE ai_state='done'),
-       (SELECT count(*) FROM live WHERE ai_state='pending'),
-       (SELECT count(DISTINCT p.id) FROM people p JOIN faces f ON f.person_id=p.id),
-       (SELECT count(*) FROM events e WHERE EXISTS(SELECT 1 FROM assets a WHERE a.event_id=e.id)),
-       (SELECT count(*) FROM errors),
-       (SELECT count(*) FROM live WHERE ai_state='error'),
-       (SELECT count(*) FROM live WHERE kind='image'),
-       (SELECT count(*) FROM live WHERE kind='video'),
-       (SELECT count(*) FROM live WHERE (SELECT count(*) FROM locations l WHERE l.hash=live.hash AND l.present=1)>1),
-       (SELECT COALESCE(sum(size),0) FROM live)"#,
+    // One indexed pass over assets that still have a file on disk.
+    let mut v = c.query_row(
+        r#"SELECT count(*), COALESCE(sum(copies),0), COALESCE(sum(ai_state='done'),0), COALESCE(sum(ai_state='pending'),0),
+                  COALESCE(sum(ai_state='error'),0), COALESCE(sum(kind='image'),0), COALESCE(sum(kind='video'),0),
+                  COALESCE(sum(copies>1),0), COALESCE(sum(size),0)
+           FROM assets WHERE copies>0"#,
         [],
         |r| {
-            Ok(json!({"assets":r.get::<_,i64>(0)?,"files":r.get::<_,i64>(1)?,"ai_done":r.get::<_,i64>(2)?,"ai_pending":r.get::<_,i64>(3)?,"people":r.get::<_,i64>(4)?,"events":r.get::<_,i64>(5)?,"errors":r.get::<_,i64>(6)?,"ai_errors":r.get::<_,i64>(7)?,"images":r.get::<_,i64>(8)?,"videos":r.get::<_,i64>(9)?,"duplicates":r.get::<_,i64>(10)?,"bytes":r.get::<_,i64>(11)?}))
+            Ok(json!({"assets":r.get::<_,i64>(0)?,"files":r.get::<_,i64>(1)?,"ai_done":r.get::<_,i64>(2)?,"ai_pending":r.get::<_,i64>(3)?,"ai_errors":r.get::<_,i64>(4)?,"images":r.get::<_,i64>(5)?,"videos":r.get::<_,i64>(6)?,"duplicates":r.get::<_,i64>(7)?,"bytes":r.get::<_,i64>(8)?}))
         },
-    )?)
+    )?;
+    v["people"] = json!(c
+        .query_row("SELECT count(DISTINCT person_id) FROM faces", [], |r| r
+            .get::<_, i64>(0))?);
+    v["events"] = json!(c.query_row(
+        "SELECT count(*) FROM events WHERE item_count>0",
+        [],
+        |r| r.get::<_, i64>(0)
+    )?);
+    v["errors"] = json!(c.query_row("SELECT count(*) FROM errors", [], |r| r.get::<_, i64>(0))?);
+    Ok(v)
 }
 pub fn detail(c: &Connection, h: &str) -> Result<Value> {
     let mut a=c.query_row("SELECT hash,kind,size,width,height,duration,codec,capture_ts,date_source,device,lat,lon,colors,color,phash,frame_hashes,fingerprint,warning,caption,ai_state,ai_error,event_id FROM assets WHERE hash=?1",[h],|r|Ok(json!({"hash":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"size":r.get::<_,i64>(2)?,"width":r.get::<_,i64>(3)?,"height":r.get::<_,i64>(4)?,"duration":r.get::<_,f64>(5)?,"codec":r.get::<_,String>(6)?,"capture_ts":r.get::<_,i64>(7)?,"date_source":r.get::<_,String>(8)?,"device":r.get::<_,String>(9)?,"lat":r.get::<_,Option<f64>>(10)?,"lon":r.get::<_,Option<f64>>(11)?,"colors":r.get::<_,String>(12)?,"color":r.get::<_,String>(13)?,"phash":r.get::<_,String>(14)?,"frame_hashes":r.get::<_,String>(15)?,"fingerprint":r.get::<_,String>(16)?,"warning":r.get::<_,String>(17)?,"caption":r.get::<_,String>(18)?,"ai_state":r.get::<_,String>(19)?,"ai_error":r.get::<_,String>(20)?,"event_id":r.get::<_,Option<i64>>(21)?})))?;
@@ -223,25 +309,158 @@ pub struct Filter {
     pub duplicates: bool,
     pub missing: bool,
 }
+/// Library search. The WHERE clause is assembled from only the active filters so SQLite can
+/// drive each query from the right index; per-row extras (path, tags) are computed only for
+/// the page being returned.
 pub fn search(c: &Connection, f: &Filter) -> Result<Vec<Value>> {
-    let q =
-        f.q.split_whitespace()
-            .take(20)
-            .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" AND ");
-    let order = match f.sort.as_str() {
-        "oldest" => "a.capture_ts ASC",
-        "largest" => "a.size DESC",
-        "smallest" => "a.size ASC",
-        _ => "a.capture_ts DESC",
+    use rusqlite::types::Value as V;
+    let mut wh: Vec<String> = vec![];
+    let mut ps: Vec<V> = vec![];
+    let arg = |v: V, ps: &mut Vec<V>| {
+        ps.push(v);
+        format!("?{}", ps.len())
     };
+    if f.missing {
+        wh.push("a.hash IN (SELECT hash FROM locations WHERE present=0)".into());
+    } else {
+        wh.push("a.copies>0".into());
+    }
+    if f.duplicates {
+        wh.push("a.copies>1".into());
+    }
+    // Rough match counts decide the plan: frequent terms are found fastest by walking the
+    // sort index and probing a set; rare ones by collecting matches and sorting them.
+    let mut estimate = i64::MAX;
+    let q = fts_query(&f.q);
+    if !q.is_empty() {
+        estimate = estimate.min(
+            c.prepare_cached("SELECT count(*) FROM search_index WHERE search_index MATCH ?1")?
+                .query_row([&q], |r| r.get(0))?,
+        );
+        let p = arg(V::Text(q), &mut ps);
+        wh.push(format!(
+            "a.rowid IN (SELECT rowid FROM search_index WHERE search_index MATCH {p})"
+        ));
+    }
+    for (col, val) in [
+        ("a.kind", &f.kind),
+        ("a.color", &f.color),
+        ("a.codec", &f.codec),
+    ] {
+        if !val.is_empty() {
+            let p = arg(V::Text(val.clone()), &mut ps);
+            wh.push(format!("{col}={p}"));
+        }
+    }
+    if !f.device.is_empty() {
+        let p = arg(V::Text(format!("%{}%", f.device)), &mut ps);
+        wh.push(format!("a.device LIKE {p}"));
+    }
+    if let Some(t) = day_start(&f.from) {
+        let p = arg(V::Integer(t), &mut ps);
+        wh.push(format!("a.capture_ts>={p}"));
+    }
+    if let Some(t) = day_start(&f.to) {
+        let p = arg(V::Integer(t + 86_400), &mut ps);
+        wh.push(format!("a.capture_ts<{p}"));
+    }
+    if f.min_mb > 0. {
+        let p = arg(V::Integer((f.min_mb * 1048576.) as i64), &mut ps);
+        wh.push(format!("a.size>={p}"));
+    }
+    if f.max_mb > 0. {
+        let p = arg(V::Integer((f.max_mb * 1048576.) as i64), &mut ps);
+        wh.push(format!("a.size<={p}"));
+    }
+    if f.min_duration > 0. {
+        let p = arg(V::Real(f.min_duration), &mut ps);
+        wh.push(format!("a.duration>={p}"));
+    }
+    if f.max_duration > 0. {
+        let p = arg(V::Real(f.max_duration), &mut ps);
+        wh.push(format!("a.duration<={p}"));
+    }
+    if f.min_width > 0 {
+        let p = arg(V::Integer(f.min_width as i64), &mut ps);
+        wh.push(format!("a.width>={p}"));
+    }
+    if f.min_height > 0 {
+        let p = arg(V::Integer(f.min_height as i64), &mut ps);
+        wh.push(format!("a.height>={p}"));
+    }
+    match f.orientation.as_str() {
+        "landscape" => wh.push("a.width>a.height".into()),
+        "portrait" => wh.push("a.height>a.width".into()),
+        "square" => wh.push("a.width=a.height AND a.width>0".into()),
+        _ => {}
+    }
+    if !f.tag.is_empty() {
+        estimate = estimate.min(
+            c.prepare_cached("SELECT count(*) FROM tags WHERE name=?1")?
+                .query_row([&f.tag], |r| r.get(0))?,
+        );
+        let p = arg(V::Text(f.tag.clone()), &mut ps);
+        wh.push(format!("a.hash IN (SELECT hash FROM tags WHERE name={p})"));
+    }
+    let selective = f.person > 0 || f.event > 0 || f.missing || f.duplicates;
+    if f.person > 0 {
+        let p = arg(V::Integer(f.person), &mut ps);
+        wh.push(format!(
+            "a.hash IN (SELECT hash FROM faces WHERE person_id={p})"
+        ));
+    }
+    if f.event > 0 {
+        let p = arg(V::Integer(f.event), &mut ps);
+        wh.push(format!("a.event_id={p}"));
+    }
+    let (order, index) = match f.sort.as_str() {
+        "oldest" => ("a.capture_ts ASC, a.hash ASC", "a_date_hash"),
+        "largest" => ("a.size DESC, a.hash DESC", "a_size_hash"),
+        "smallest" => ("a.size ASC, a.hash ASC", "a_size_hash"),
+        _ => ("a.capture_ts DESC, a.hash DESC", "a_date_hash"),
+    };
+    let walk = !selective && estimate != i64::MAX && estimate > 1500;
+    let from = if walk {
+        format!("assets a INDEXED BY {index}")
+    } else {
+        "assets a".to_string()
+    };
+    // Validated integers, inlined: a literal LIMIT lets SQLite stop the index scan early.
+    let limit = if f.limit == 0 {
+        80
+    } else {
+        f.limit.clamp(1, 200)
+    };
+    let offset = f.offset.clamp(0, 10_000_000);
     let sql = format!(
-        r#"SELECT a.hash,a.kind,a.size,a.width,a.height,a.duration,a.capture_ts,a.color,a.caption,a.ai_state,COALESCE((SELECT path FROM locations WHERE hash=a.hash AND present=1 ORDER BY (lower(path) LIKE '%copy%' OR lower(path) LIKE '%backup%'), length(path), path LIMIT 1),''),(SELECT count(*) FROM locations WHERE hash=a.hash AND present=1),COALESCE((SELECT group_concat(name,', ') FROM tags WHERE hash=a.hash AND source!='metadata'),'') FROM assets a WHERE (?1='' OR a.hash IN (SELECT hash FROM search_index WHERE search_index MATCH CASE WHEN ?1='' THEN '"__empty__"' ELSE ?1 END)) AND (?2='' OR kind=?2) AND (?3='' OR color=?3) AND (?4='' OR device LIKE '%'||?4||'%') AND (?5='' OR date(capture_ts,'unixepoch')>=?5) AND (?6='' OR date(capture_ts,'unixepoch')<=?6) AND size>=?7 AND (?8<=0 OR size<=?8) AND duration>=?9 AND (?10<=0 OR duration<=?10) AND width>=?11 AND height>=?12 AND (?13='' OR codec=?13) AND (?14='' OR EXISTS(SELECT 1 FROM tags WHERE hash=a.hash AND name=?14)) AND (?15=0 OR EXISTS(SELECT 1 FROM faces WHERE hash=a.hash AND person_id=?15)) AND (?16=0 OR event_id=?16) AND (?17='' OR EXISTS(SELECT 1 FROM tags WHERE hash=a.hash AND name=?17 COLLATE NOCASE)) AND (?18=0 OR (SELECT count(*) FROM locations WHERE hash=a.hash AND present=1)>1) AND ((?19=0 AND EXISTS(SELECT 1 FROM locations WHERE hash=a.hash AND present=1)) OR (?19=1 AND EXISTS(SELECT 1 FROM locations WHERE hash=a.hash AND present=0))) ORDER BY {order},a.hash LIMIT ?20 OFFSET ?21"#
+        r#"SELECT a.hash,a.kind,a.size,a.width,a.height,a.duration,a.capture_ts,a.color,a.caption,a.ai_state,
+  COALESCE((SELECT path FROM locations WHERE hash=a.hash AND present=1 ORDER BY (lower(path) LIKE '%copy%' OR lower(path) LIKE '%backup%'), length(path), path LIMIT 1),
+           (SELECT path FROM locations WHERE hash=a.hash LIMIT 1),''),
+  a.copies,
+  COALESCE((SELECT group_concat(name,', ') FROM tags WHERE hash=a.hash AND source IN ('ai','user') AND name NOT IN ('no detected faces','people')),'')
+FROM (SELECT a.hash FROM {from} WHERE {} ORDER BY {order} LIMIT {limit} OFFSET {offset}) page
+JOIN assets a ON a.hash=page.hash ORDER BY {order}"#,
+        wh.join(" AND ")
     );
-    let mut s = c.prepare(&sql)?;
-    let rows=s.query_map(params![q,f.kind,f.color,f.device,f.from,f.to,(f.min_mb.max(0.)*1048576.) as i64,(f.max_mb.max(0.)*1048576.) as i64,f.min_duration.max(0.),f.max_duration.max(0.),f.min_width,f.min_height,f.codec,f.orientation,f.person,f.event,f.tag,f.duplicates,f.missing,if f.limit==0{80}else{f.limit.clamp(1,200)},f.offset.max(0)],|r|Ok(json!({"hash":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"size":r.get::<_,i64>(2)?,"width":r.get::<_,i64>(3)?,"height":r.get::<_,i64>(4)?,"duration":r.get::<_,f64>(5)?,"capture_ts":r.get::<_,i64>(6)?,"color":r.get::<_,String>(7)?,"caption":r.get::<_,String>(8)?,"ai_state":r.get::<_,String>(9)?,"path":r.get::<_,String>(10)?,"copies":r.get::<_,i64>(11)?,"tags":r.get::<_,String>(12)?})))?;
+    let mut s = c.prepare_cached(&sql)?;
+    let rows = s.query_map(rusqlite::params_from_iter(ps), |r| {
+        Ok(json!({"hash":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"size":r.get::<_,i64>(2)?,"width":r.get::<_,i64>(3)?,"height":r.get::<_,i64>(4)?,"duration":r.get::<_,f64>(5)?,"capture_ts":r.get::<_,i64>(6)?,"color":r.get::<_,String>(7)?,"caption":r.get::<_,String>(8)?,"ai_state":r.get::<_,String>(9)?,"path":r.get::<_,String>(10)?,"copies":r.get::<_,i64>(11)?,"tags":r.get::<_,String>(12)?}))
+    })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+/// Every word must match, each as a prefix ("wed" finds wedding).
+pub fn fts_query(q: &str) -> String {
+    q.split_whitespace()
+        .take(20)
+        .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+fn day_start(d: &str) -> Option<i64> {
+    chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .map(|d| d.and_utc().timestamp())
 }
 pub fn similar(c: &Connection, h: &str) -> Result<Vec<Value>> {
     let (ph, em, frames, kind): (String, Option<Vec<u8>>, String, String) = c.query_row(
@@ -321,33 +540,55 @@ pub fn rename_event(c: &Connection, id: i64, name: &str) -> Result<()> {
 }
 pub fn lists(c: &Connection, what: &str) -> Result<Vec<Value>> {
     let sql = match what {
-        // Representative face = the most confident detection; people seen in more photos first.
+        // People with at least one face in a file still on disk; clearest face as cover.
         "people" => {
-            r#"SELECT p.id,p.name,count(DISTINCT f.hash),
-                (SELECT hash FROM faces WHERE person_id=p.id ORDER BY score DESC,id LIMIT 1),
-                (SELECT id FROM faces WHERE person_id=p.id ORDER BY score DESC,id LIMIT 1),
-                0,0,''
-              FROM people p JOIN faces f ON p.id=f.person_id
-              WHERE EXISTS(SELECT 1 FROM locations l WHERE l.hash=f.hash AND l.present=1)
-              GROUP BY p.id ORDER BY (p.name!='') DESC, 3 DESC, p.id"#
+            r#"SELECT p.id, p.name, x.n,
+                (SELECT hash FROM faces WHERE person_id=p.id ORDER BY score DESC, id LIMIT 1),
+                (SELECT id FROM faces WHERE person_id=p.id ORDER BY score DESC, id LIMIT 1),
+                0, 0, ''
+              FROM (SELECT f.person_id pid, count(DISTINCT f.hash) n FROM faces f JOIN assets a ON a.hash=f.hash AND a.copies>0 GROUP BY f.person_id) x
+              JOIN people p ON p.id=x.pid
+              ORDER BY (p.name!='') DESC, x.n DESC, p.id"#
         }
-        // Cover = an image from the event when there is one; top AI tags describe it.
         "events" => {
-            r#"SELECT e.id,e.name,count(a.hash),
-                COALESCE((SELECT hash FROM assets WHERE event_id=e.id AND kind='image' ORDER BY capture_ts LIMIT 1),min(a.hash)),
-                0,e.start,e.end,
-                COALESCE((SELECT group_concat(name,'|') FROM (SELECT t.name FROM tags t JOIN assets x ON x.hash=t.hash
-                   WHERE x.event_id=e.id AND t.source='ai' AND t.name NOT IN ('no detected faces','people','person')
-                   GROUP BY t.name ORDER BY count(*) DESC, max(t.confidence) DESC LIMIT 3)),'')
-              FROM events e JOIN assets a ON a.event_id=e.id
-              WHERE EXISTS(SELECT 1 FROM locations l WHERE l.hash=a.hash AND l.present=1)
-              GROUP BY e.id ORDER BY e.start DESC"#
+            r#"SELECT id, name, item_count, cover, 0, start, end, top_tags
+              FROM events WHERE item_count>0 ORDER BY start DESC"#
         }
         _ => anyhow::bail!("Unknown list"),
     };
-    let mut s = c.prepare(sql)?;
+    let mut s = c.prepare_cached(sql)?;
     let rows = s.query_map([], |r| {
         Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"count":r.get::<_,i64>(2)?,"hash":r.get::<_,String>(3)?,"face":r.get::<_,i64>(4)?,"start":r.get::<_,i64>(5)?,"end":r.get::<_,i64>(6)?,"tags":r.get::<_,String>(7)?}))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+/// Instant-search suggestions: named people and events matching any word prefix.
+pub fn suggest_people(c: &Connection, q: &str) -> Result<Vec<Value>> {
+    let mut s = c.prepare_cached(
+        r#"SELECT p.id, p.name,
+             (SELECT count(DISTINCT hash) FROM faces WHERE person_id=p.id),
+             (SELECT hash FROM faces WHERE person_id=p.id ORDER BY score DESC, id LIMIT 1),
+             (SELECT id FROM faces WHERE person_id=p.id ORDER BY score DESC, id LIMIT 1)
+           FROM people p WHERE p.name!='' AND (p.name LIKE ?1||'%' OR p.name LIKE '% '||?1||'%')
+           ORDER BY 3 DESC LIMIT 6"#,
+    )?;
+    let rows = s.query_map([q], |r| {
+        Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"count":r.get::<_,i64>(2)?,"hash":r.get::<_,Option<String>>(3)?,"face":r.get::<_,Option<i64>>(4)?}))
+    })?;
+    Ok(rows
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|v| !v["hash"].is_null())
+        .collect())
+}
+pub fn suggest_events(c: &Connection, q: &str) -> Result<Vec<Value>> {
+    let mut s = c.prepare_cached(
+        r#"SELECT id, name, item_count, cover, start, end, top_tags FROM events
+           WHERE item_count>0 AND (name LIKE ?1||'%' OR name LIKE '% '||?1||'%' OR top_tags LIKE ?1||'%' OR top_tags LIKE '%|'||?1||'%')
+           ORDER BY (name!='') DESC, item_count DESC LIMIT 4"#,
+    )?;
+    let rows = s.query_map([q], |r| {
+        Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"count":r.get::<_,i64>(2)?,"hash":r.get::<_,String>(3)?,"start":r.get::<_,i64>(4)?,"end":r.get::<_,i64>(5)?,"tags":r.get::<_,String>(6)?}))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -359,12 +600,17 @@ pub fn face_cluster(
     emb: &[u8],
     score: f32,
     threshold: f32,
-) -> Result<()> {
-    let mut s = c.prepare("SELECT id,exemplar FROM people WHERE exemplar IS NOT NULL")?;
+    exclude: &[i64],
+) -> Result<i64> {
+    let mut s = c.prepare_cached("SELECT id,exemplar FROM people WHERE exemplar IS NOT NULL")?;
     let mut rows = s.query([])?;
     let mut best = (0, threshold);
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
+        // Two faces in the same picture are never the same person.
+        if exclude.contains(&id) {
+            continue;
+        }
         let e: Vec<u8> = r.get(1)?;
         let sim = fingerprint::cosine(&e, emb);
         if sim > best.1 {
@@ -383,25 +629,274 @@ pub fn face_cluster(
         "INSERT INTO faces(hash,person_id,bbox,frame,embedding,score) VALUES (?1,?2,?3,?4,?5,?6)",
         params![h, id, bbox, frame, emb, score],
     )?;
-    Ok(())
+    Ok(id)
 }
 pub fn verify(c: &Connection, h: &str) -> Result<Value> {
     let p = best_path(c, h)?;
     let actual = fingerprint::exact(Path::new(&p))?;
     Ok(json!({"path":p,"expected":h,"actual":actual,"match":actual==h}))
 }
-/// Most used descriptive tags across files that still exist, for the library tag strip.
-pub fn top_tags(c: &Connection) -> Result<Vec<Value>> {
-    let mut s = c.prepare(
-        r#"SELECT t.name, count(DISTINCT t.hash) n, max(t.source='user')
-           FROM tags t
-           WHERE t.source IN ('ai','user','event-inferred')
-             AND t.name NOT IN ('no detected faces','person')
-             AND EXISTS(SELECT 1 FROM locations l WHERE l.hash=t.hash AND l.present=1)
-           GROUP BY t.name ORDER BY n DESC, t.name LIMIT 40"#,
+/// Every descriptive tag with how many files carry it. Callers cache this (see main.rs):
+/// it reads the whole tag index, which is too costly to repeat on each keystroke.
+pub fn tag_counts(c: &Connection) -> Result<Vec<(String, i64, bool)>> {
+    let mut s = c.prepare_cached(
+        r#"SELECT name, count(*) n, max(source='user') FROM tags
+           WHERE source IN ('ai','user','event-inferred') AND name NOT IN ('no detected faces','person')
+             AND name NOT GLOB '*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' 
+           GROUP BY name ORDER BY n DESC, name"#,
     )?;
-    let rows = s.query_map([], |r| {
-        Ok(json!({"name":r.get::<_,String>(0)?,"count":r.get::<_,i64>(1)?,"user":r.get::<_,bool>(2)?}))
-    })?;
+    let rows = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::Meta;
+    fn db() -> (tempfile::TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let c = open(dir.path()).unwrap();
+        init(&c).unwrap();
+        (dir, c)
+    }
+    fn add(c: &Connection, n: u8, path: &str, ts: i64, size: u64) -> String {
+        let h = format!("{:064x}", n);
+        let m = Meta {
+            kind: "image".into(),
+            size,
+            width: 800,
+            height: 600,
+            capture_ts: ts,
+            color: "blue".into(),
+            ..Default::default()
+        };
+        insert_asset(c, &h, &m).unwrap();
+        link(c, path, &h, size, 1, "/p", 1).unwrap();
+        h
+    }
+    fn hashes(c: &Connection, f: Filter) -> Vec<String> {
+        search(c, &f)
+            .unwrap()
+            .into_iter()
+            .map(|v| v["hash"].as_str().unwrap().to_string())
+            .collect()
+    }
+    #[test]
+    fn search_filters_triggers_and_lists() {
+        let (_d, c) = db();
+        let a = add(&c, 1, "/p/wedding/ceremony.jpg", 1_700_000_000, 2_000_000);
+        let b = add(&c, 2, "/p/beach.jpg", 1_710_000_000, 500_000);
+        tag(&c, &a, "wedding", "ai", 0.8).unwrap();
+        refresh(&c, &a).unwrap();
+        // Newest first, text prefix, tag, size and date filters.
+        assert_eq!(
+            hashes(
+                &c,
+                Filter {
+                    limit: 10,
+                    ..Default::default()
+                }
+            ),
+            [b.clone(), a.clone()]
+        );
+        assert_eq!(
+            hashes(
+                &c,
+                Filter {
+                    q: "wed".into(),
+                    ..Default::default()
+                }
+            ),
+            [a.clone()]
+        );
+        assert_eq!(
+            hashes(
+                &c,
+                Filter {
+                    tag: "wedding".into(),
+                    ..Default::default()
+                }
+            ),
+            [a.clone()]
+        );
+        assert_eq!(
+            hashes(
+                &c,
+                Filter {
+                    min_mb: 1.0,
+                    ..Default::default()
+                }
+            ),
+            [a.clone()]
+        );
+        assert_eq!(
+            hashes(
+                &c,
+                Filter {
+                    from: "2024-03-01".into(),
+                    ..Default::default()
+                }
+            ),
+            [b.clone()]
+        );
+        assert!(hashes(
+            &c,
+            Filter {
+                q: "mountain".into(),
+                ..Default::default()
+            }
+        )
+        .is_empty());
+        // A second copy makes a duplicate; the trigger keeps the count exact.
+        link(&c, "/p/backup/ceremony.jpg", &a, 2_000_000, 1, "/p", 1).unwrap();
+        assert_eq!(
+            hashes(
+                &c,
+                Filter {
+                    duplicates: true,
+                    ..Default::default()
+                }
+            ),
+            [a.clone()]
+        );
+        // Both copies gone: hidden from the library, listed under missing, not counted.
+        c.execute("UPDATE locations SET present=0 WHERE hash=?1", [&a])
+            .unwrap();
+        assert_eq!(hashes(&c, Filter::default()), [b.clone()]);
+        assert_eq!(
+            hashes(
+                &c,
+                Filter {
+                    missing: true,
+                    ..Default::default()
+                }
+            ),
+            [a.clone()]
+        );
+        let s = stats(&c).unwrap();
+        assert_eq!(
+            (
+                s["assets"].as_i64(),
+                s["duplicates"].as_i64(),
+                s["bytes"].as_i64()
+            ),
+            (Some(1), Some(0), Some(500_000))
+        );
+        // Search entries are replaced, not duplicated, on refresh.
+        refresh(&c, &b).unwrap();
+        refresh(&c, &b).unwrap();
+        let n: i64 = c
+            .query_row("SELECT count(*) FROM search_index", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(tag_counts(&c).unwrap()[0].0, "wedding");
+        lists(&c, "people").unwrap();
+        lists(&c, "events").unwrap();
+        refresh_event_summaries(&c).unwrap();
+    }
+}
+#[cfg(test)]
+mod bench {
+    // TAGS_BENCH_DB=/path/library.sqlite3 cargo test --release bench_ -- --nocapture --ignored
+    #[test]
+    #[ignore]
+    fn bench_queries() {
+        let Some(p) = std::env::var_os("TAGS_BENCH_DB") else {
+            return;
+        };
+        let c = super::open(std::path::Path::new(&p).parent().unwrap()).unwrap();
+        let run = |name: &str, f: super::Filter| {
+            let t = std::time::Instant::now();
+            let n = super::search(&c, &f).unwrap().len();
+            println!(
+                "{name:18} {:7.1} ms  rows={n}",
+                t.elapsed().as_secs_f64() * 1000.
+            );
+        };
+        for _ in 0..2 {
+            run(
+                "page",
+                super::Filter {
+                    limit: 120,
+                    ..Default::default()
+                },
+            );
+            run(
+                "beach",
+                super::Filter {
+                    q: "beach".into(),
+                    limit: 120,
+                    ..Default::default()
+                },
+            );
+            run(
+                "tag pet",
+                super::Filter {
+                    tag: "pet".into(),
+                    limit: 120,
+                    ..Default::default()
+                },
+            );
+            run(
+                "largest",
+                super::Filter {
+                    sort: "largest".into(),
+                    limit: 120,
+                    ..Default::default()
+                },
+            );
+            run(
+                "mou",
+                super::Filter {
+                    q: "mou".into(),
+                    limit: 120,
+                    ..Default::default()
+                },
+            );
+            run(
+                "w",
+                super::Filter {
+                    q: "w".into(),
+                    limit: 24,
+                    ..Default::default()
+                },
+            );
+            run(
+                "iphone 2019",
+                super::Filter {
+                    q: "iphone 2019".into(),
+                    limit: 120,
+                    ..Default::default()
+                },
+            );
+            run(
+                "rare: receipt",
+                super::Filter {
+                    q: "receipt".into(),
+                    limit: 120,
+                    ..Default::default()
+                },
+            );
+            run(
+                "tag snow",
+                super::Filter {
+                    tag: "snowy mountains".into(),
+                    limit: 120,
+                    ..Default::default()
+                },
+            );
+            let t = std::time::Instant::now();
+            let n = super::tag_counts(&c).unwrap().len();
+            println!(
+                "tag_counts         {:7.1} ms  rows={n}",
+                t.elapsed().as_secs_f64() * 1000.
+            );
+            let t = std::time::Instant::now();
+            let n = super::lists(&c, "people").unwrap().len();
+            println!(
+                "people             {:7.1} ms  rows={n}",
+                t.elapsed().as_secs_f64() * 1000.
+            );
+        }
+        println!("sqlite {}", rusqlite::version());
+    }
 }

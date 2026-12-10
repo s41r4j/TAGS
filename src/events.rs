@@ -129,6 +129,7 @@ pub fn correlate(c: &Connection, gap_minutes: i64) -> Result<()> {
         }
         i = j;
     }
+    db::refresh_event_summaries(&tx)?;
     tx.commit()?;
     Ok(())
 }

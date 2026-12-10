@@ -70,7 +70,7 @@ fetch "$HF/vision_model.onnx"      "$MODELS/vision_model.onnx"      8517ae360bc5
 fetch "$HF/vision_model.onnx_data" "$MODELS/vision_model.onnx_data" c97378996ce898160a3f93b6a65cbf3c9bfa112a5926fc11c718e6f43548f54a
 fetch "$ZOO/face_detection_yunet/face_detection_yunet_2023mar.onnx" "$MODELS/yunet.onnx" 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
 fetch "$ZOO/face_recognition_sface/face_recognition_sface_2021dec.onnx" "$MODELS/sface.onnx" 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79
-if ok "$MODELS/labels.json" 3a93048ac8a501981a8742c366ad2d6d8442095bb811c4eded83f7a4fb71f568; then
+if ok "$MODELS/labels.json" 109172e306001aa84fbc30b03f6b24cbdb53df949e97247710590c131ca8f5f3; then
   say "labels.json" "verified (ships with the source)"
 else
   echo "assets/models/labels.json is missing or was changed. Restore it from the repository," >&2

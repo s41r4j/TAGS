@@ -159,6 +159,26 @@ const LABELS: &[&str] = &[
     "nature",
     "nightlife",
     "neon lights",
+    "swimming pool",
+    "stage",
+    "ice cream",
+    "noodles",
+    "steak",
+    "french fries",
+    "donut",
+    "bread",
+    "soup",
+    "tent",
+    "crowd",
+    "statue",
+    "market",
+    "chart",
+    "handwriting",
+    "whiteboard",
+    "source code",
+    "chat messages",
+    "social media post",
+    "QR code",
 ];
 /// SigLIP 2 base/16-224 learned calibration (exp(logit_scale), logit_bias), read from
 /// google/siglip2-base-patch16-224 model.safetensors. sigmoid(SCALE*cos + BIAS) is the
@@ -187,6 +207,18 @@ const IMPLIED: &[(&str, &str)] = &[
     ("skyscrapers", "city"),
     ("city skyline", "city"),
     ("city street", "city"),
+    ("ice cream", "dessert"),
+    ("donut", "dessert"),
+    ("ice cream", "food"),
+    ("donut", "food"),
+    ("steak", "food"),
+    ("noodles", "food"),
+    ("soup", "food"),
+    ("french fries", "food"),
+    ("bread", "food"),
+    ("tent", "camping"),
+    ("chat messages", "screenshot"),
+    ("social media post", "screenshot"),
 ];
 pub fn probability(cos: f32) -> f32 {
     1. / (1. + (-(SIGLIP_SCALE * cos + SIGLIP_BIAS)).exp())
@@ -194,7 +226,9 @@ pub fn probability(cos: f32) -> f32 {
 /// Pick tags from cosine scores sorted high to low. SigLIP is conservative on short prompts,
 /// so a fixed probability cut drops correct tags (a clear cat photo scores ~1%). Keep every
 /// confident match, plus the best match and close runners-up when the best is meaningful.
-/// Tuned on 60 varied photos; the stored confidence is the calibrated probability.
+/// Tuned by grid search on 522 labelled images (SUN397 scenes, Food-101, Oxford pets,
+/// WebSight screenshots, CORD receipts): best tag correct 90.4%, a correct tag shown 95.4%,
+/// about 2 tags per image, no image left untagged. Stored confidence is the probability.
 pub fn select_labels(sorted: &[(String, f32)]) -> Vec<(String, f32)> {
     let Some(top) = sorted.first().map(|x| x.1) else {
         return vec![];
@@ -202,7 +236,7 @@ pub fn select_labels(sorted: &[(String, f32)]) -> Vec<(String, f32)> {
     let mut out: Vec<(String, f32)> = vec![];
     for (rank, (label, cos)) in sorted.iter().take(8).enumerate() {
         let p = probability(*cos);
-        if p >= 0.10 || (top >= 0.09 && rank < 4 && *cos >= top - 0.018) {
+        if p >= 0.10 || (top >= 0.08 && rank < 4 && *cos >= top - 0.012) {
             out.push((label.clone(), p));
         }
         if out.len() >= 5 {
@@ -225,6 +259,8 @@ pub struct ResultFrame {
     embedding: Option<Vec<f32>>,
     labels: Vec<(String, f32)>,
     faces: Vec<(String, Vec<f32>, f32)>,
+    /// Every detected face, including ones too small to recognise reliably.
+    face_count: usize,
 }
 #[cfg(feature = "ai")]
 mod native {
@@ -372,26 +408,17 @@ mod native {
             scores.sort_by(|a, b| b.1.total_cmp(&a.1));
             let scores = select_labels(&scores);
             drop(o);
-            let faces = self.faces(im)?;
+            let (faces, face_count) = self.faces(im)?;
             Ok(ResultFrame {
                 embedding: Some(v),
                 labels: scores,
                 faces,
+                face_count,
             })
         }
-        fn faces(&mut self, im: &DynamicImage) -> Result<Vec<(String, Vec<f32>, f32)>> {
-            let (w, h) = im.dimensions();
-            if w == 0 || h == 0 {
-                return Ok(vec![]);
-            }
-            let scale = (640. / w.max(h) as f32).min(1.);
-            let (rw, rh) = (
-                (w as f32 * scale).round().max(1.) as u32,
-                (h as f32 * scale).round().max(1.) as u32,
-            );
-            let mut canvas = RgbImage::new(640, 640);
-            let resized = im.resize_exact(rw, rh, FilterType::Triangle).to_rgb8();
-            image::imageops::overlay(&mut canvas, &resized, 0, 0);
+        /// Run YuNet on a 640×640 canvas whose top-left `rw`×`rh` area holds the picture.
+        /// Returns boxes and landmarks in canvas pixels.
+        fn yunet(&mut self, canvas: RgbImage, rw: u32, rh: u32) -> Result<Vec<Face>> {
             if self.detector.is_none() {
                 self.detector = Some(session(&self.root.join("yunet.onnx"))?);
             }
@@ -400,7 +427,7 @@ mod native {
                 [1usize, 3, 640, 640],
                 nchw(&DynamicImage::ImageRgb8(canvas), 640, 640, true, false)
             ))?])?;
-            let mut boxes: Vec<([f32; 4], [[f32; 2]; 5], f32)> = vec![];
+            let mut boxes: Vec<Face> = vec![];
             for stride in [8usize, 16, 32] {
                 let get = |prefix: &str| -> Result<Vec<f32>> {
                     let n = format!("{prefix}_{stride}");
@@ -434,25 +461,59 @@ mod native {
                     if cx >= rw as f32 || cy >= rh as f32 || bw < 12. || bh < 12. {
                         continue;
                     }
-                    let b = [
-                        (cx - bw / 2.) / scale,
-                        (cy - bh / 2.) / scale,
-                        bw / scale,
-                        bh / scale,
-                    ];
                     let mut kp = [[0.; 2]; 5];
-                    for j in 0..5 {
-                        kp[j] = [
-                            (col + kps[i * 10 + j * 2]) * s / scale,
-                            (row + kps[i * 10 + j * 2 + 1]) * s / scale,
+                    for (j, k) in kp.iter_mut().enumerate() {
+                        *k = [
+                            (col + kps[i * 10 + j * 2]) * s,
+                            (row + kps[i * 10 + j * 2 + 1]) * s,
                         ];
                     }
-                    boxes.push((b, kp, score));
+                    boxes.push(([cx - bw / 2., cy - bh / 2., bw, bh], kp, score));
                 }
             }
-            drop(o);
+            Ok(boxes)
+        }
+        /// Fit `im` (or a region of it) into the 640 canvas, detect, and map results back to
+        /// the coordinates of `im`.
+        fn detect_region(&mut self, im: &DynamicImage, region: [u32; 4]) -> Result<Vec<Face>> {
+            let [x0, y0, w, h] = region;
+            let scale = (640. / w.max(h) as f32).min(1.);
+            let (rw, rh) = (
+                ((w as f32 * scale).round() as u32).max(1),
+                ((h as f32 * scale).round() as u32).max(1),
+            );
+            let mut canvas = RgbImage::new(640, 640);
+            let view = if region == [0, 0, im.width(), im.height()] {
+                im.clone()
+            } else {
+                im.crop_imm(x0, y0, w, h)
+            };
+            let resized = view.resize_exact(rw, rh, FilterType::Triangle).to_rgb8();
+            image::imageops::overlay(&mut canvas, &resized, 0, 0);
+            let mut out = self.yunet(canvas, rw, rh)?;
+            for (b, kp, _) in out.iter_mut() {
+                *b = [
+                    b[0] / scale + x0 as f32,
+                    b[1] / scale + y0 as f32,
+                    b[2] / scale,
+                    b[3] / scale,
+                ];
+                for k in kp.iter_mut() {
+                    *k = [k[0] / scale + x0 as f32, k[1] / scale + y0 as f32];
+                }
+            }
+            Ok(out)
+        }
+        /// Recognisable faces (box, identity embedding, score) and the count of all faces.
+        #[allow(clippy::type_complexity)]
+        fn faces(&mut self, im: &DynamicImage) -> Result<(Vec<(String, Vec<f32>, f32)>, usize)> {
+            let (w, h) = im.dimensions();
+            if w == 0 || h == 0 {
+                return Ok((vec![], 0));
+            }
+            let mut boxes = self.detect_region(im, [0, 0, w, h])?;
             boxes.sort_by(|a, b| b.2.total_cmp(&a.2));
-            let mut kept: Vec<([f32; 4], [[f32; 2]; 5], f32)> = vec![];
+            let mut kept: Vec<Face> = vec![];
             for b in boxes {
                 if kept.iter().all(|x| iou(x.0, b.0) < 0.3) {
                     kept.push(b);
@@ -461,8 +522,37 @@ mod native {
                     }
                 }
             }
+            let count = kept.len();
+            // Faces under ~40 px yield unreliable identities that drift together (blurry crowd
+            // faces merged into one "person"); they still count towards the people tag.
+            kept.retain(|f| f.0[2].min(f.0[3]) >= 40.);
             if kept.is_empty() {
-                return Ok(vec![]);
+                return Ok((vec![], count));
+            }
+            // Landmarks found on a downscaled photo are coarse, which shifts identity
+            // embeddings (median cosine 0.86 to a full-resolution reference). Re-detect each
+            // face in a close crop at higher resolution: median 0.94 on Tags' test photos.
+            if (640. / w.max(h) as f32) < 0.9 {
+                for face in kept.iter_mut().take(16) {
+                    let (b, _, _) = *face;
+                    let (cx, cy) = (b[0] + b[2] / 2., b[1] + b[3] / 2.);
+                    let side = b[2].max(b[3]) * 2.4;
+                    let x0 = (cx - side / 2.).max(0.) as u32;
+                    let y0 = (cy - side / 2.).max(0.) as u32;
+                    let x1 = ((cx + side / 2.) as u32).min(w);
+                    let y1 = ((cy + side / 2.) as u32).min(h);
+                    if x1 <= x0 + 16 || y1 <= y0 + 16 {
+                        continue;
+                    }
+                    let near = self
+                        .detect_region(im, [x0, y0, x1 - x0, y1 - y0])?
+                        .into_iter()
+                        .filter(|d| iou(d.0, b) > 0.4)
+                        .max_by(|a, b2| a.2.total_cmp(&b2.2));
+                    if let Some(r) = near {
+                        *face = (r.0, r.1, face.2.max(r.2));
+                    }
+                }
             }
             if self.recognizer.is_none() {
                 self.recognizer = Some(session(&self.root.join("sface.onnx"))?);
@@ -485,9 +575,10 @@ mod native {
                 ];
                 out.push((serde_json::to_string(&bb)?, v.to_vec(), score));
             }
-            Ok(out)
+            Ok((out, count))
         }
     }
+    type Face = ([f32; 4], [[f32; 2]; 5], f32);
     fn iou(a: [f32; 4], b: [f32; 4]) -> f32 {
         let x = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
         let y = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
@@ -678,9 +769,10 @@ pub fn next(c: &Connection, engine: &mut Engine, assets: &Path, cfg: &Config) ->
             if let Some(v) = r.embedding {
                 vectors.push(v)
             }
+            any_faces |= r.face_count > 0;
+            let mut in_frame: Vec<i64> = vec![];
             for (bbox, v, s) in r.faces {
-                any_faces = true;
-                db::face_cluster(
+                let id = db::face_cluster(
                     &tx,
                     &h,
                     &bbox,
@@ -688,7 +780,9 @@ pub fn next(c: &Connection, engine: &mut Engine, assets: &Path, cfg: &Config) ->
                     &fingerprint::compact(&v),
                     s,
                     cfg.face_threshold,
+                    &in_frame,
                 )?;
+                in_frame.push(id);
             }
         }
         if any_faces {
@@ -748,7 +842,7 @@ mod tests {
     }
     #[test]
     fn rejects_weak_matches() {
-        assert!(select_labels(&scores(&[("beach", 0.06), ("ocean", 0.055)])).is_empty());
+        assert!(select_labels(&scores(&[("beach", 0.07), ("ocean", 0.065)])).is_empty());
     }
     #[test]
     fn calibrated_probability_is_monotonic() {

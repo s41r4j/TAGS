@@ -27,6 +27,7 @@ const state = {
   roots: [],
   viewerIndex: -1,
   people: null,
+  q: "",
 };
 
 /* ---------- helpers ---------- */
@@ -183,7 +184,9 @@ async function status() {
   $("phaseDetail").textContent = detail;
   $("engine").classList.toggle("busy", busy);
   $("ringFill").style.strokeDashoffset = String(94.25 * (1 - Math.max(0, Math.min(1, progress))));
-  $("pause").textContent = w.paused ? "Resume" : "Pause";
+  $("pause").innerHTML = w.paused ? '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>';
+  $("pause").title = w.paused ? "Resume indexing" : "Pause indexing";
+  $("pause").setAttribute("aria-label", $("pause").title);
 
   const changedAssets = state.lastAssets !== -1 && state.lastAssets !== s.assets;
   const changedTags = state.lastDone !== -1 && state.lastDone !== s.ai_done;
@@ -207,7 +210,7 @@ function filterBody() {
   return {
     ...f,
     ...special,
-    q: $("q").value.trim(),
+    q: state.q,
     sort: $("sort").value,
     offset: state.offset,
     limit: PAGE,
@@ -238,15 +241,28 @@ async function loadMore(reset = false) {
     if (id === state.seq) state.loading = false;
   }
 }
+const fmtShortMonth = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric", timeZone: "UTC" });
 function groups(items) {
   const byDate = ["newest", "oldest"].includes($("sort").value);
-  if (!byDate) return [{ key: "", label: "", items }];
-  const out = [];
+  if (!byDate) return [{ label: "", items }];
+  const months = [];
   for (const it of items) {
     const label = it.capture_ts ? fmtMonth.format(it.capture_ts * 1000) : "Date unknown";
-    if (!out.length || out[out.length - 1].label !== label) out.push({ label, items: [] });
-    out[out.length - 1].items.push(it);
+    const short = it.capture_ts ? fmtShortMonth.format(it.capture_ts * 1000) : "Date unknown";
+    if (!months.length || months[months.length - 1].label !== label) months.push({ label, short, items: [] });
+    months[months.length - 1].items.push(it);
   }
+  // Fold runs of thin months into one section so a sparse year still fills rows.
+  const out = [];
+  for (const m of months) {
+    const last = out[out.length - 1];
+    if (last && (last.items.length < 6 || m.items.length < 3) && m.label !== "Date unknown" && last.label !== "Date unknown") {
+      last.items.push(...m.items);
+      last.end = m.short;
+      last.merged = true;
+    } else out.push({ ...m, items: [...m.items], end: m.short });
+  }
+  for (const g of out) if (g.merged) g.label = `${g.short} to ${g.end}`;
   return out;
 }
 function justify(items, width) {
@@ -352,66 +368,62 @@ function updateSelection() {
 }
 function updateSubtitle() {
   const s = state.stats?.stats;
-  const sub = $("subtitle");
   if (!s) return;
   const v = state.view;
-  const q = $("q").value.trim();
-  $("title").textContent = q ? "Search" : TITLES[v] || "Library";
-  if (q) sub.textContent = `${plural(state.items.length, "result")}${state.done ? "" : "+"} for “${q}”${state.special.label ? ` in ${state.special.label}` : ""}`;
-  else if (state.special.label) sub.textContent = `${plural(state.items.length, "item")}${state.done ? "" : "+"} for ${state.special.label}`;
-  else if (v === "library") sub.textContent = `${plural(s.images, "photo")} and ${plural(s.videos, "video")}, ${size(s.bytes)} on this computer`;
-  else if (v === "images") sub.textContent = `${plural(s.images, "photo")} across your folders`;
-  else if (v === "videos") sub.textContent = `${plural(s.videos, "video")}. Open one to play it.`;
-  else if (v === "duplicates") sub.textContent = `${plural(s.duplicates, "file")} stored in more than one place. Open one to see every copy.`;
-  else if (v === "missing") sub.textContent = "Files that were moved or deleted since Tags last saw them. Their tags are kept.";
+  const more = state.done ? "" : "+";
+  $("title").textContent = state.q ? `“${state.q}”` : state.special.label ? titleCase(state.special.label) : TITLES[v] || "Library";
+  let meta = "";
+  if (state.q || state.special.label) meta = plural(state.items.length, "item") + more;
+  else if (v === "library") meta = `${s.assets.toLocaleString()} items, ${size(s.bytes)}`;
+  else if (v === "images") meta = plural(s.images, "photo");
+  else if (v === "videos") meta = plural(s.videos, "video");
+  else if (v === "duplicates") meta = plural(s.duplicates, "item");
+  else if (v === "missing") meta = plural(state.items.length, "item") + more;
+  $("meta").textContent = meta;
 }
 function renderEmpty() {
   const empty = $("empty");
   empty.replaceChildren();
   empty.hidden = state.items.length > 0;
-  if (!empty.hidden) {
-    const noScope = state.config && !state.config.roots.length && !state.config.whole_computer;
-    if (noScope) {
-      empty.append(el("h2", "", "Point Tags at your photos."));
-      empty.append(el("p", "", "Choose a folder and Tags will index every photo and video inside it, on this computer. Your files stay where they are."));
-      const b = el("button", "primary", "Choose a folder");
-      b.onclick = guard(() => browse((path) => saveRoots([...(state.config.roots || []), path], true)));
-      empty.append(b);
-    } else if (filtersActive()) {
-      empty.append(el("h2", "", "Nothing matches."));
-      empty.append(el("p", "", "Try a different word, or clear the filters to see everything."));
-      const b = el("button", "quiet", "Clear filters");
-      b.onclick = guard(clearAll);
-      empty.append(b);
-    } else if (state.view === "duplicates") {
-      empty.append(el("h2", "", "No duplicates."));
-      empty.append(el("p", "", "Every file in your library is stored once."));
-    } else if (state.view === "missing") {
-      empty.append(el("h2", "", "Nothing has gone missing."));
-      empty.append(el("p", "", "When files are moved or deleted, they appear here with their history."));
-    } else {
-      empty.append(el("h2", "", "Indexing your folders."));
-      empty.append(el("p", "", "Photos appear here as soon as they're read. This page updates by itself."));
-    }
+  if (empty.hidden) return;
+  const noScope = state.config && !state.config.roots.length && !state.config.whole_computer;
+  const action = (label, fn, cls = "primary") => {
+    const b = el("button", cls, label);
+    b.onclick = guard(fn);
+    empty.append(b);
+  };
+  if (noScope) {
+    empty.append(el("h2", "", "Choose a folder to begin"));
+    action("Choose folder", () => browse((path) => saveRoots([...(state.config.roots || []), path], true)));
+  } else if (filtersActive()) {
+    empty.append(el("h2", "", "No matches"));
+    action("Clear search", clearAll, "");
+  } else if (state.view === "duplicates") {
+    empty.append(el("h2", "", "No duplicates"));
+  } else if (state.view === "missing") {
+    empty.append(el("h2", "", "Nothing moved or deleted"));
+  } else {
+    empty.append(el("h2", "", "Indexing…"));
   }
 }
 function filtersActive() {
-  if ($("q").value.trim() || Object.keys(state.special).length) return true;
+  if (state.q || Object.keys(state.special).length) return true;
   return [...$("filters").elements].some((e) => e.name && e.value && e.value !== "0");
 }
 function renderActiveFilters() {
   const box = $("activeFilters");
   box.replaceChildren();
-  if (!state.special.label) return;
-  box.append(document.createTextNode("Showing"), tagChip(state.special.label, "on"));
-  const c = el("button", "clear-link", "Show everything");
+  if (!state.special.label && !state.q) return;
+  if (state.q) box.append(tagChip(state.q, "on"));
+  if (state.special.label) box.append(tagChip(state.special.label, "on"));
+  const c = el("button", "link", "Clear");
   c.type = "button";
   c.onclick = guard(clearAll);
   box.append(c);
 }
 async function clearAll() {
   $("filters").reset();
-  $("q").value = "";
+  state.q = "";
   state.special = {};
   renderActiveFilters();
   loadTagStrip();
@@ -441,7 +453,10 @@ async function loadTagStrip() {
 /* ---------- navigation ---------- */
 async function show(view, keepSpecial = false) {
   state.view = view;
-  if (!keepSpecial) state.special = {};
+  if (!keepSpecial) {
+    state.special = {};
+    state.q = "";
+  }
   document.querySelectorAll(".nav button[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   for (const id of ["library", "people", "events", "settings", "errors"]) $(id).hidden = true;
   window.scrollTo({ top: 0 });
@@ -459,6 +474,7 @@ async function show(view, keepSpecial = false) {
     await renderEvents();
   } else if (view === "settings") {
     $("settings").hidden = false;
+    renderThemes();
     await renderSettings();
   } else if (view === "errors") {
     $("errors").hidden = false;
@@ -466,11 +482,9 @@ async function show(view, keepSpecial = false) {
   }
 }
 async function filterBy(special) {
-  await show("library", false);
+  state.q = "";
   state.special = special;
-  renderActiveFilters();
-  loadTagStrip();
-  await refresh();
+  await show("library", true);
 }
 
 /* ---------- people ---------- */
@@ -504,9 +518,7 @@ async function renderPeople() {
   state.people = list;
   const often = list.filter((p) => p.count > 1 || p.name);
   const once = list.filter((p) => !(p.count > 1 || p.name));
-  $("peopleSub").textContent = list.length
-    ? `${plural(list.length, "person", "people")} recognised on this computer. Name someone once and Tags finds them everywhere.`
-    : "Faces appear here after Tags analyses your photos.";
+  $("peopleMeta").textContent = list.length ? plural(list.length, "person", "people") : "";
   const card = (p) => {
     const c = el("div", "person");
     const face = el("button", "face");
@@ -537,9 +549,7 @@ function eventWhen(start, end) {
 }
 async function renderEvents() {
   const list = await api("events");
-  $("eventsSub").textContent = list.length
-    ? "Photos and videos taken close together, grouped by time, camera and place."
-    : "Events appear when Tags finds photos taken close together.";
+  $("eventsMeta").textContent = list.length ? plural(list.length, "event") : "";
   $("eventGrid").replaceChildren(
     ...list.map((e) => {
       const tags = e.tags ? e.tags.split("|") : [];
@@ -845,7 +855,6 @@ async function saveRoots(roots, scan) {
 async function renderDiagnostics() {
   const [v, errors] = await Promise.all([api("status"), api("errors")]);
   const s = v.stats;
-  $("diagSub").textContent = errors.length ? `${plural(errors.length, "file")} couldn't be read.` : "Everything is working.";
   const info = $("engineInfo");
   info.replaceChildren();
   const add = (k, val, ok) => {
@@ -861,7 +870,7 @@ async function renderDiagnostics() {
   add("Analysis errors", s.ai_errors.toLocaleString(), s.ai_errors === 0);
   const list = $("errorList");
   list.replaceChildren();
-  if (!errors.length) list.append(el("p", "note", "No problems found."));
+  if (!errors.length) list.append(el("p", "note", "None"));
   for (const e of errors) {
     const row = el("div", "err");
     row.append(el("b", "", e.path), el("span", "", e.message));
@@ -905,6 +914,194 @@ function planRows(rows, done) {
   }
 }
 
+
+/* ---------- instant search ---------- */
+const pal = { items: [], sel: 0, ctrl: null, q: "" };
+function recent() {
+  try {
+    return JSON.parse(localStorage.getItem("tagsRecent") || "[]");
+  } catch {
+    return [];
+  }
+}
+function remember(q) {
+  if (!q) return;
+  try {
+    localStorage.setItem("tagsRecent", JSON.stringify([q, ...recent().filter((x) => x !== q)].slice(0, 6)));
+  } catch {}
+}
+function openPalette() {
+  const d = $("palette");
+  if (!d.open) d.showModal();
+  $("pq").value = state.q || "";
+  $("pq").select();
+  suggest();
+}
+async function suggest() {
+  const q = $("pq").value.trim();
+  pal.q = q;
+  pal.ctrl?.abort();
+  pal.ctrl = new AbortController();
+  let data;
+  try {
+    if (!q) {
+      data = { people: [], tags: (await api("tags")).slice(0, 16), events: [], items: [], recent: recent() };
+    } else {
+      const r = await fetch("/api/suggest?q=" + encodeURIComponent(q), { headers: { "X-Indexer-Token": token }, signal: pal.ctrl.signal });
+      data = await r.json();
+    }
+  } catch {
+    return;
+  }
+  if (pal.q === q) renderPalette(data, q);
+}
+function renderPalette(d, q) {
+  const body = $("pbody");
+  body.replaceChildren();
+  pal.items = [];
+  const add = (node, run) => {
+    node.addEventListener("mousemove", () => select(pal.items.findIndex((x) => x.node === node)));
+    node.onclick = () => run();
+    pal.items.push({ node, run });
+    return node;
+  };
+  const group = (title) => {
+    const g = el("div", "palette-group");
+    g.append(el("h4", "", title));
+    body.append(g);
+    return g;
+  };
+  const go = (fn) => () => {
+    remember(q);
+    $("palette").close();
+    fn().catch((e) => toast(e.message));
+  };
+  if (d.recent?.length) {
+    const g = group("Recent");
+    for (const r of d.recent) {
+      const b = el("button", "p-row");
+      b.append(el("span", "", r));
+      g.append(add(b, () => { $("pq").value = r; suggest(); }));
+    }
+  }
+  if (d.people.length) {
+    const g = group("People");
+    const row = el("div", "p-people");
+    for (const p of d.people) {
+      const b = el("button", "p-person");
+      b.append(image(p.hash, { face: p.face }, ""), el("span", "", p.name));
+      row.append(add(b, go(() => filterBy({ person: p.id, label: p.name }))));
+    }
+    g.append(row);
+  }
+  if (d.tags.length) {
+    const g = group(q ? "Tags" : "Popular tags");
+    const row = el("div", "p-tags");
+    for (const t of d.tags) {
+      const b = tagChip(t.name, t.user ? "user" : "", null, t.count);
+      row.append(add(b, go(() => filterBy({ tag: t.name, label: t.name }))));
+    }
+    g.append(row);
+  }
+  if (d.events.length) {
+    const g = group("Events");
+    for (const e of d.events) {
+      const tags = e.tags ? e.tags.split("|") : [];
+      const title = e.name || titleCase(tags[0]) || "A moment";
+      const b = el("button", "p-row");
+      const text = el("span");
+      text.append(el("b", "", title), el("small", "", `${eventWhen(e.start, e.end) || ""}${e.start ? ", " : ""}${plural(e.count, "item")}`));
+      b.append(image(e.hash, {}, ""), text);
+      g.append(add(b, go(() => filterBy({ event: e.id, label: title }))));
+    }
+  }
+  if (d.items.length) {
+    const g = group("Photos and videos");
+    const grid = el("div", "p-grid");
+    for (const it of d.items.slice(0, 12)) {
+      const b = el("button");
+      b.title = filename(it.path);
+      b.append(image(it.hash, {}, ""));
+      grid.append(add(b, go(() => searchAll(q, it.hash))));
+    }
+    g.append(grid);
+  }
+  if (q) {
+    const b = el("button", "p-row");
+    b.append(el("span", "", `All results for “${q}”`));
+    body.append(add(b, go(() => searchAll(q))));
+  }
+  if (!pal.items.length) body.append(el("div", "palette-empty", q ? "No matches" : "Start typing"));
+  select(0);
+}
+function select(i) {
+  if (i < 0 || !pal.items.length) return;
+  pal.items[pal.sel]?.node.classList.remove("sel");
+  pal.sel = Math.min(i, pal.items.length - 1);
+  const n = pal.items[pal.sel].node;
+  n.classList.add("sel");
+  n.scrollIntoView({ block: "nearest" });
+}
+async function searchAll(q, openHash) {
+  state.q = q;
+  state.special = {};
+  await show("library", true);
+  if (openHash) {
+    const i = state.items.findIndex((x) => x.hash === openHash);
+    if (i >= 0) await openViewer(i);
+  }
+}
+$("openSearch").onclick = openPalette;
+$("pq").addEventListener("input", suggest);
+$("pq").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); select(pal.sel + 1); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); select(Math.max(0, pal.sel - 1)); }
+  else if (e.key === "Enter") {
+    e.preventDefault();
+    const q = $("pq").value.trim();
+    if (e.shiftKey && q) { remember(q); $("palette").close(); searchAll(q).catch((err) => toast(err.message)); }
+    else pal.items[pal.sel]?.run();
+  }
+});
+$("palette").addEventListener("click", (e) => {
+  if (e.target === $("palette")) $("palette").close();
+});
+$("shortcut").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌃T" : "Ctrl K";
+
+/* ---------- appearance ---------- */
+const THEMES = [
+  ["graphite", "Graphite", ["#111111", "#1f1f1f", "#e8d2a0"]],
+  ["ink", "Ink", ["#0b1017", "#17202d", "#e8d2a0"]],
+  ["forest", "Forest", ["#0c1310", "#18231e", "#e8d2a0"]],
+  ["paper", "Paper", ["#f5f4f0", "#e4e2dc", "#c29a5b"]],
+];
+function renderThemes() {
+  const current = document.documentElement.dataset.theme || "graphite";
+  $("themes").replaceChildren(
+    ...THEMES.map(([id, name, [bg, raised, accent]]) => {
+      const b = el("button", "theme" + (id === current ? " on" : ""));
+      b.type = "button";
+      const sw = el("span", "swatch");
+      sw.style.background = bg;
+      for (const c of [raised, accent]) {
+        const i = el("i");
+        i.style.background = c;
+        sw.append(i);
+      }
+      b.append(sw, document.createTextNode(name));
+      b.onclick = () => {
+        document.documentElement.dataset.theme = id;
+        try {
+          localStorage.setItem("tagsTheme", id);
+        } catch {}
+        renderThemes();
+      };
+      return b;
+    }),
+  );
+}
+window.addEventListener("scroll", () => $("topbar").classList.toggle("scrolled", window.scrollY > 4), { passive: true });
+
 /* ---------- wiring ---------- */
 document.querySelectorAll("[data-view]").forEach((b) =>
   b.addEventListener("click", (e) => {
@@ -913,19 +1110,6 @@ document.querySelectorAll("[data-view]").forEach((b) =>
   }),
 );
 document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => $(b.dataset.close).close()));
-let typing;
-$("q").addEventListener("input", () => {
-  clearTimeout(typing);
-  typing = setTimeout(() => {
-    if (!WALL_VIEWS.includes(state.view)) show("library", true).catch((e) => toast(e.message));
-    else refresh().catch((e) => toast(e.message));
-  }, 220);
-});
-$("searchForm").onsubmit = (e) => {
-  e.preventDefault();
-  clearTimeout(typing);
-  (WALL_VIEWS.includes(state.view) ? refresh() : show("library", true)).catch((err) => toast(err.message));
-};
 $("sort").onchange = guard(refresh);
 $("filters").onchange = guard(refresh);
 $("filtersBtn").onclick = () => {
@@ -1054,9 +1238,12 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight") step(1);
     return;
   }
-  if (e.key === "/" && !typingField && !document.querySelector("dialog[open]")) {
+  // Instant search: Control-T (Mac), Command/Control-K anywhere, or "/" when not typing.
+  const k = e.key.toLowerCase();
+  const combo = (e.ctrlKey && !e.metaKey && k === "t") || ((e.metaKey || e.ctrlKey) && k === "k");
+  if (combo || (e.key === "/" && !typingField && !document.querySelector("dialog[open]"))) {
     e.preventDefault();
-    $("q").focus();
+    openPalette();
   }
 });
 new IntersectionObserver((entries) => {

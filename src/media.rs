@@ -32,11 +32,44 @@ pub struct Meta {
     pub frame_times: Vec<f64>,
     pub fingerprint: String,
     pub warning: String,
+    /// Grid thumbnail produced while the picture is decoded anyway; saved to disk by the worker.
+    #[serde(skip)]
+    pub thumb: Option<Vec<u8>>,
+}
+/// Longest side of stored grid thumbnails: sharp on Retina tiles up to ~256 px tall.
+pub const THUMB_MAX: u32 = 512;
+pub fn thumb_path(data: &Path, hash: &str) -> Option<std::path::PathBuf> {
+    if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(
+        data.join("thumbs")
+            .join(&hash[..2])
+            .join(format!("{hash}.jpg")),
+    )
+}
+pub fn save_thumb(data: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
+    let p = thumb_path(data, hash).context("Invalid hash")?;
+    let dir = p.parent().unwrap();
+    std::fs::create_dir_all(dir)?;
+    let mut t = tempfile::NamedTempFile::new_in(dir)?;
+    std::io::Write::write_all(&mut t, bytes)?;
+    t.persist(&p).map_err(|e| e.error)?;
+    Ok(())
+}
+fn small(im: &DynamicImage) -> Option<Vec<u8>> {
+    let im = if im.width().max(im.height()) > THUMB_MAX {
+        im.resize(THUMB_MAX, THUMB_MAX, image::imageops::FilterType::Triangle)
+    } else {
+        im.clone()
+    };
+    encode_jpeg(&im, 78).ok()
 }
 pub fn kind(p: &Path) -> Option<&'static str> {
     match p.extension()?.to_str()?.to_lowercase().as_str() {
         "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "tiff" | "tif" | "ico" | "heic"
-        | "heif" | "avif" => Some("image"),
+        | "heif" | "hif" | "avif" | "dng" | "cr2" | "cr3" | "nef" | "nrw" | "arw" | "orf"
+        | "rw2" | "raf" | "srw" | "pef" => Some("image"),
         "mp4" | "mov" | "mkv" | "avi" | "webm" | "m4v" | "mts" | "m2ts" | "mpg" | "mpeg"
         | "3gp" | "wmv" | "flv" => Some("video"),
         _ => None,
@@ -137,8 +170,38 @@ pub fn read_image(p: &Path, assets: &Path) -> Result<DynamicImage> {
             }
             Ok(im)
         }
-        Err(_) => frame(p, assets, 0.),
+        Err(e) => system_decode(p)
+            .or_else(|_| frame(p, assets, 0.))
+            .map_err(|_| anyhow::anyhow!("{e}")),
     }
+}
+/// macOS decodes HEIC (iPhone photos), ProRAW/DNG and camera RAW natively. `sips` converts to
+/// a temporary full-resolution JPEG that keeps the EXIF orientation, read like any JPEG.
+#[cfg(target_os = "macos")]
+fn system_decode(p: &Path) -> Result<DynamicImage> {
+    let dir = tempfile::tempdir()?;
+    let out = dir.path().join("decoded.jpg");
+    let status = std::process::Command::new("/usr/bin/sips")
+        .args(["-s", "format", "jpeg", "-s", "formatOptions", "92"])
+        .arg(p)
+        .arg("--out")
+        .arg(&out)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    anyhow::ensure!(status.success() && out.exists(), "sips could not decode this file");
+    let mut im = ImageReader::open(&out)?.with_guessed_format()?.decode()?;
+    if let Ok(mut d) = ImageReader::open(&out)?.with_guessed_format()?.into_decoder() {
+        use image::ImageDecoder;
+        if let Ok(o) = d.orientation() {
+            im.apply_orientation(o);
+        }
+    }
+    Ok(im)
+}
+#[cfg(not(target_os = "macos"))]
+fn system_decode(_: &Path) -> Result<DynamicImage> {
+    anyhow::bail!("No system image decoder on this platform")
 }
 fn parse_date(s: &str) -> Option<i64> {
     let s = s.trim_matches(['\0', ' ']);
@@ -295,6 +358,7 @@ pub fn analyze(p: &Path, assets: &Path, k: &str, n: usize) -> Result<Meta> {
                 m.height = h;
                 m.phash = fingerprint::phash(&im);
                 (m.colors, m.color) = fingerprint::palette(&im);
+                m.thumb = small(&im);
             }
             Err(e) => m.warning = e.to_string(),
         }
@@ -309,6 +373,7 @@ pub fn analyze(p: &Path, assets: &Path, k: &str, n: usize) -> Result<Meta> {
                     if m.phash.is_empty() {
                         m.phash = m.frame_hashes[0].clone();
                         (m.colors, m.color) = fingerprint::palette(&im);
+                        m.thumb = small(&im);
                     }
                 }
             }

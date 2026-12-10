@@ -6,7 +6,6 @@ Tags compiles and passes its unit tests, schema check and an end-to-end run with
 
 - Stable Rust and C toolchain: Ubuntu x64, Windows x64/MSVC, macOS Apple Silicon, macOS Intel where available.
 - Generate `Cargo.lock`; `cargo fmt`, `cargo clippy --all-targets --all-features`, `cargo test --no-default-features`, `cargo check --all-features`, and release builds. Resolve any library API incompatibilities. Pin exact crate versions after successful resolution.
-- Run `node --check ui/app.js`, Python compile check and `python scripts/check_schema.py`.
 - Confirm CLI Doctor reports actual supplied assets; compare manifest hashes to trusted upstream release checksums.
 - Test portable and embedded packages in a fresh OS profile without installed development tools, FFmpeg or Python, using a compatible runtime library. Verify loaded native libraries and no unintended network access.
 

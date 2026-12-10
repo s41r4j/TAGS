@@ -3,12 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
     <title>Tags</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="preload" href="/fonts/bodoni-moda.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href="/fonts/hanken-grotesk.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/style.css" />
+    <script src="/theme.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -16,12 +15,9 @@
       <aside class="rail">
         <a class="brand" href="#library" data-view="library" aria-label="Tags, images and videos indexer">
           <span class="logo">
-            <svg class="logo-string" viewBox="0 0 56 32" aria-hidden="true">
-              <path d="M55 16c-11 0-15-12-27-12S5 12 2 25" />
-            </svg>
+            <svg class="logo-string" viewBox="0 0 58 34" aria-hidden="true"><path d="M57 17c-11 0-15-13-27-13S5 13 2 27" /></svg>
             <span class="logo-tag">TAGS</span>
           </span>
-          <span class="descriptor">images and videos indexer</span>
         </a>
 
         <nav class="nav" aria-label="Library">
@@ -31,20 +27,14 @@
           <button data-view="people"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg>People<span class="count" id="countPeople"></span></button>
           <button data-view="events"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>Events<span class="count" id="countEvents"></span></button>
           <button data-view="duplicates"><svg viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="12" height="12" rx="2"/><path d="M16.5 4.5h-10a2 2 0 0 0-2 2v10"/></svg>Duplicates<span class="count" id="countDupes"></span></button>
-          <button data-view="missing"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>File history</button>
+          <button data-view="missing"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>Moved or deleted</button>
         </nav>
 
         <div class="rail-foot">
           <div class="engine" id="engine" aria-live="polite">
             <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" class="ring-track"/><circle cx="18" cy="18" r="15" class="ring-fill" id="ringFill"/></svg>
-            <div class="engine-text">
-              <strong id="phase">Connecting</strong>
-              <span id="phaseDetail"></span>
-            </div>
-          </div>
-          <div class="engine-actions">
-            <button id="pause" class="quiet">Pause</button>
-            <button id="scan" class="quiet">Scan now</button>
+            <div class="engine-text"><strong id="phase">Connecting</strong><span id="phaseDetail"></span></div>
+            <button id="pause" aria-label="Pause indexing" title="Pause indexing"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button>
           </div>
           <nav class="nav nav-foot" aria-label="App">
             <button data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5"/></svg>Settings</button>
@@ -54,20 +44,18 @@
       </aside>
 
       <main class="main">
-        <header class="topbar">
-          <form id="searchForm" class="search" role="search">
+        <header class="topbar" id="topbar">
+          <button class="search-trigger" id="openSearch" aria-label="Search">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg>
-            <input id="q" name="q" placeholder="Search tags, people, places, cameras or file names" autocomplete="off" spellcheck="false" />
-            <kbd aria-hidden="true">/</kbd>
-          </form>
+            <span>Search people, tags, places, cameras</span>
+            <kbd id="shortcut">⌃T</kbd>
+          </button>
+          <div class="top-actions"><button id="scan" title="Look for new and changed files">Scan</button></div>
         </header>
 
         <section id="library" class="view">
           <div class="view-head">
-            <div>
-              <h1 id="title">Library</h1>
-              <p id="subtitle" class="subtitle"></p>
-            </div>
+            <div><h1 id="title">Library</h1><div class="meta" id="meta"></div></div>
             <div class="head-actions">
               <select id="sort" aria-label="Sort">
                 <option value="newest">Newest first</option>
@@ -75,28 +63,25 @@
                 <option value="largest">Largest first</option>
                 <option value="smallest">Smallest first</option>
               </select>
-              <button id="filtersBtn" class="quiet" aria-expanded="false" aria-controls="filters">Filters</button>
+              <button id="filtersBtn" aria-expanded="false" aria-controls="filters">Filters</button>
             </div>
           </div>
-
           <div id="tagStrip" class="tag-strip" aria-label="Popular tags"></div>
-
           <form id="filters" class="filters" hidden>
-            <label>Type<select name="kind"><option value="">Photos and videos</option><option value="image">Photos</option><option value="video">Videos</option></select></label>
-            <label>Dominant colour<select name="color"><option value="">Any colour</option><option>red</option><option>orange</option><option>yellow</option><option>green</option><option>blue</option><option>purple</option><option>black</option><option>white</option><option>gray</option><option>mixed</option></select></label>
-            <label>Camera or phone<input name="device" placeholder="iPhone 15 Pro" /></label>
+            <label>Type<select name="kind"><option value="">All</option><option value="image">Photos</option><option value="video">Videos</option></select></label>
+            <label>Colour<select name="color"><option value="">Any</option><option>red</option><option>orange</option><option>yellow</option><option>green</option><option>blue</option><option>purple</option><option>black</option><option>white</option><option>gray</option><option>mixed</option></select></label>
+            <label>Camera<input name="device" placeholder="iPhone 15 Pro" /></label>
             <label>Orientation<select name="orientation"><option value="">Any</option><option>landscape</option><option>portrait</option><option>square</option></select></label>
-            <label>Taken from<input name="from" type="date" /></label>
-            <label>Taken until<input name="to" type="date" /></label>
-            <label>Smallest size (MB)<input name="min_mb" type="number" min="0" step="0.1" placeholder="0" /></label>
-            <label>Largest size (MB)<input name="max_mb" type="number" min="0" step="0.1" placeholder="Any" /></label>
-            <label>Shortest video (s)<input name="min_duration" type="number" min="0" placeholder="0" /></label>
-            <label>Longest video (s)<input name="max_duration" type="number" min="0" placeholder="Any" /></label>
-            <label>Minimum width (px)<input name="min_width" type="number" min="0" placeholder="0" /></label>
-            <label>Video codec<input name="codec" placeholder="h264" /></label>
-            <div class="filters-foot"><button type="button" id="clear" class="quiet">Reset filters</button></div>
+            <label>From<input name="from" type="date" /></label>
+            <label>Until<input name="to" type="date" /></label>
+            <label>Min size (MB)<input name="min_mb" type="number" min="0" step="0.1" /></label>
+            <label>Max size (MB)<input name="max_mb" type="number" min="0" step="0.1" /></label>
+            <label>Min length (s)<input name="min_duration" type="number" min="0" /></label>
+            <label>Max length (s)<input name="max_duration" type="number" min="0" /></label>
+            <label>Min width (px)<input name="min_width" type="number" min="0" /></label>
+            <label>Codec<input name="codec" placeholder="h264" /></label>
+            <div class="filters-foot"><button type="button" id="clear">Reset</button></div>
           </form>
-
           <div id="activeFilters" class="active-filters"></div>
           <div id="wall" class="wall"></div>
           <div id="sentinel" class="sentinel"></div>
@@ -104,70 +89,73 @@
         </section>
 
         <section id="people" class="view" hidden>
-          <div class="view-head"><div><h1>People</h1><p class="subtitle" id="peopleSub"></p></div></div>
+          <div class="view-head"><div><h1>People</h1><div class="meta" id="peopleMeta"></div></div></div>
           <div id="peopleGrid" class="people-grid"></div>
           <h2 class="section-title" id="onceTitle" hidden>Seen once</h2>
           <div id="peopleOnce" class="people-grid small"></div>
         </section>
 
         <section id="events" class="view" hidden>
-          <div class="view-head"><div><h1>Events</h1><p class="subtitle" id="eventsSub"></p></div></div>
+          <div class="view-head"><div><h1>Events</h1><div class="meta" id="eventsMeta"></div></div></div>
           <div id="eventGrid" class="event-grid"></div>
         </section>
 
         <section id="settings" class="view narrow" hidden>
-          <div class="view-head"><div><h1>Settings</h1><p class="subtitle">Everything runs on this computer. Your originals stay where they are unless you organize them.</p></div></div>
+          <div class="view-head"><div><h1>Settings</h1></div></div>
+          <fieldset class="settings">
+            <legend>Appearance</legend>
+            <div class="themes" id="themes"></div>
+          </fieldset>
           <form id="settingsForm" class="settings">
             <fieldset>
-              <legend>Folders to index</legend>
+              <legend>Folders</legend>
               <div id="rootList" class="root-list"></div>
-              <div class="row-actions"><button type="button" id="browse" class="primary">Add a folder</button></div>
-              <label class="switch"><input type="checkbox" name="whole_computer" /><span class="track"></span><span><strong>Index the whole computer</strong><small>Only folders your account can open. System folders and caches are skipped.</small></span></label>
+              <div class="row-actions"><button type="button" id="browse" class="primary">Add folder</button></div>
+              <label class="switch"><input type="checkbox" name="whole_computer" /><span class="track"></span>Index the whole computer</label>
             </fieldset>
             <fieldset>
               <legend>Background work</legend>
-              <label class="switch"><input name="auto_scan" type="checkbox" /><span class="track"></span><span><strong>Watch folders for changes</strong><small>New and edited files are picked up automatically.</small></span></label>
-              <label class="switch"><input name="auto_ai" type="checkbox" /><span class="track"></span><span><strong>Tag and recognise faces on this computer</strong><small>Uses the bundled local models. Nothing leaves your computer.</small></span></label>
+              <label class="switch"><input name="auto_scan" type="checkbox" /><span class="track"></span>Watch folders for changes</label>
+              <label class="switch"><input name="auto_ai" type="checkbox" /><span class="track"></span>Tags and faces with on-device AI</label>
               <div class="field-grid">
-                <label>Pause when CPU is above (%)<input name="max_cpu" type="number" min="15" max="90" /></label>
-                <label>Keep this much memory free (MB)<input name="min_available_mb" type="number" min="512" max="4096" /></label>
-                <label>Full rescan every (seconds)<input name="scan_interval_secs" type="number" min="60" /></label>
-                <label>Frames sampled per video<input name="video_frames" type="number" min="3" max="9" /></label>
-                <label>Split events after a gap of (minutes)<input name="event_gap_minutes" type="number" min="5" max="180" /></label>
-                <label>Face match strictness (0.1–0.95)<input name="face_threshold" type="number" min="0.1" max="0.95" step="0.01" /></label>
+                <label>Pause above CPU (%)<input name="max_cpu" type="number" min="15" max="90" /></label>
+                <label>Keep memory free (MB)<input name="min_available_mb" type="number" min="512" max="4096" /></label>
+                <label>Full rescan every (s)<input name="scan_interval_secs" type="number" min="60" /></label>
+                <label>Frames per video<input name="video_frames" type="number" min="3" max="9" /></label>
+                <label>Event gap (minutes)<input name="event_gap_minutes" type="number" min="5" max="180" /></label>
+                <label>Face match strictness<input name="face_threshold" type="number" min="0.1" max="0.95" step="0.01" /></label>
               </div>
             </fieldset>
             <fieldset>
-              <legend>Descriptions</legend>
-              <label>Caption engine<select name="caption_mode"><option value="off">Off, fastest</option><option value="smolvlm">Bundled SmolVLM</option><option value="florence">Local Florence-2 service</option><option value="external">OpenAI-compatible vision endpoint</option></select></label>
+              <legend>Captions</legend>
+              <label>Engine<select name="caption_mode"><option value="off">Off</option><option value="smolvlm">SmolVLM, on device</option><option value="florence">Florence-2, local service</option><option value="external">OpenAI-compatible endpoint</option></select></label>
               <div class="field-grid">
                 <label>Endpoint URL<input name="external_url" placeholder="http://127.0.0.1:8001/v1/chat/completions" /></label>
-                <label>Model ID<input name="external_model" placeholder="vision-capable model" /></label>
+                <label>Model<input name="external_model" /></label>
               </div>
-              <label class="switch"><input name="allow_remote" type="checkbox" /><span class="track"></span><span><strong>Allow a remote HTTPS endpoint</strong><small>Sends a reduced copy of each photo to that service. Off by default.</small></span></label>
+              <label class="switch"><input name="allow_remote" type="checkbox" /><span class="track"></span><span>Allow a remote endpoint <small>Sends photos off this computer</small></span></label>
             </fieldset>
             <fieldset>
-              <legend>Organizing files</legend>
-              <label class="switch"><input name="device_marker" type="checkbox" /><span class="track"></span><span><strong>Allow a device marker in file names</strong><small>Adds a short ID of this computer to organized file names. It can link copies back to you.</small></span></label>
+              <legend>Organizing</legend>
+              <label class="switch"><input name="device_marker" type="checkbox" /><span class="track"></span>Device marker in file names</label>
             </fieldset>
-            <div class="save-bar"><button type="submit" class="primary">Save settings</button><span id="saveNote" class="note"></span></div>
+            <div class="save-bar"><button type="submit" class="primary">Save</button><span id="saveNote" class="note"></span></div>
           </form>
           <fieldset class="settings">
             <legend>Startup</legend>
-            <p class="note">Tags keeps indexing in the background after you close this tab.</p>
             <div class="row-actions">
-              <button id="startInstall" class="quiet">Open Tags at login</button>
-              <button id="startRemove" class="quiet">Don't open at login</button>
-              <button id="retry" class="quiet">Retry failed analysis</button>
-              <button id="stop" class="quiet danger">Quit Tags</button>
+              <button id="startInstall">Open at login</button>
+              <button id="startRemove">Don't open at login</button>
+              <button id="retry">Retry failed analysis</button>
+              <button id="stop" class="danger">Quit Tags</button>
             </div>
           </fieldset>
         </section>
 
         <section id="errors" class="view narrow" hidden>
-          <div class="view-head"><div><h1>Diagnostics</h1><p class="subtitle" id="diagSub"></p></div></div>
-          <div id="engineInfo" class="engine-info"></div>
-          <h2 class="section-title">Files that need attention</h2>
+          <div class="view-head"><div><h1>Diagnostics</h1></div></div>
+          <dl id="engineInfo" class="engine-info"></dl>
+          <h2 class="section-title">Files that couldn't be read</h2>
           <div id="errorList" class="error-list"></div>
         </section>
       </main>
@@ -176,10 +164,20 @@
     <div id="selectionBar" class="selection-bar" hidden>
       <span id="selectedCount"></span>
       <button id="organize" class="primary">Organize</button>
-      <button id="clearSelection" class="quiet">Clear</button>
+      <button id="clearSelection">Clear</button>
     </div>
 
-    <dialog id="viewer" class="viewer" aria-label="Media viewer">
+    <dialog id="palette" class="palette" aria-label="Instant search">
+      <div class="palette-input">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg>
+        <input id="pq" placeholder="Search everything" autocomplete="off" spellcheck="false" aria-label="Search everything" />
+        <kbd>esc</kbd>
+      </div>
+      <div class="palette-body" id="pbody"></div>
+      <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd>move</span><span><kbd>↵</kbd>open</span><span><kbd>⇧↵</kbd>show all results</span></div>
+    </dialog>
+
+    <dialog id="viewer" class="viewer" aria-label="Viewer">
       <div class="stage" id="stage">
         <button class="nav-arrow prev" id="prevItem" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></svg></button>
         <div class="stage-media" id="stageMedia"></div>
@@ -194,32 +192,31 @@
       <p id="browsePath" class="path-line"></p>
       <div id="dirs" class="dir-list"></div>
       <div class="sheet-actions">
-        <button id="parent" class="quiet">Up one level</button>
+        <button id="parent">Up</button>
         <span class="spacer"></span>
-        <button data-close="browseDialog" class="quiet">Cancel</button>
-        <button id="choose" class="primary">Use this folder</button>
+        <button data-close="browseDialog">Cancel</button>
+        <button id="choose" class="primary">Choose</button>
       </div>
     </dialog>
 
     <dialog id="organizeDialog" class="sheet wide">
       <h2>Organize <span id="orgCount"></span></h2>
-      <p class="note">Tags shows you the plan before anything happens. Existing files are never overwritten, and copying is the safest choice.</p>
       <form id="organizeForm">
         <div class="choice-row">
-          <label class="choice"><input type="radio" name="mode" value="unified" checked /><span><strong>One folder</strong><small>Everything side by side</small></span></label>
-          <label class="choice"><input type="radio" name="mode" value="categorized" /><span><strong>People and non-people</strong><small>Sorted by detected faces</small></span></label>
+          <label class="choice"><input type="radio" name="mode" value="unified" checked /><span>One folder</span></label>
+          <label class="choice"><input type="radio" name="mode" value="categorized" /><span>People and non-people</span></label>
         </div>
         <div class="choice-row">
-          <label class="choice"><input type="radio" name="operation" value="copy" checked /><span><strong>Copy</strong><small>Originals stay put</small></span></label>
-          <label class="choice"><input type="radio" name="operation" value="move" /><span><strong>Move</strong><small>Verified copy, then the original is removed</small></span></label>
+          <label class="choice"><input type="radio" name="operation" value="copy" checked /><span>Copy</span></label>
+          <label class="choice"><input type="radio" name="operation" value="move" /><span>Move</span></label>
         </div>
-        <label>Destination folder<span class="input-with-button"><input name="destination" required placeholder="/Users/you/Pictures/Organized" /><button type="button" id="pickDest" class="quiet">Browse</button></span></label>
-        <label class="switch"><input name="device_marker" type="checkbox" /><span class="track"></span><span><strong>Add device marker</strong><small>Only if allowed in Settings</small></span></label>
+        <label>Destination<span class="input-with-button"><input name="destination" required placeholder="/Users/you/Pictures/Organized" /><button type="button" id="pickDest">Browse</button></span></label>
+        <label class="switch"><input name="device_marker" type="checkbox" /><span class="track"></span>Device marker</label>
         <div class="sheet-actions">
-          <button type="button" data-close="organizeDialog" class="quiet">Cancel</button>
+          <button type="button" data-close="organizeDialog">Cancel</button>
           <span class="spacer"></span>
-          <button type="submit" class="quiet">Preview plan</button>
-          <button type="button" id="execute" class="primary" disabled>Run plan</button>
+          <button type="submit">Preview</button>
+          <button type="button" id="execute" class="primary" disabled>Run</button>
         </div>
       </form>
       <div id="plan" class="plan"></div>

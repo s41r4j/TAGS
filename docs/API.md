@@ -11,6 +11,7 @@ The Rust process binds to `127.0.0.1` on an ephemeral port, stores a session URL
 | GET | `/api/detail?hash=...` | Asset metadata, current/missing paths, tags, face assignments, history |
 | GET | `/api/preview?hash=...&token=...` | JPEG preview (480 px; `size=large` for 1600 px); optional `frame` or `face` id for a square face crop. Browser-cacheable. |
 | GET | `/api/file?hash=...&token=...` | Streams an indexed video with HTTP Range support, for playback in the viewer. Videos only. |
+| GET | `/api/suggest?q=...` | Instant search: matching named people, tags, events and up to 24 items in one response |
 | GET | `/api/tags` | Most used descriptive tags (AI, user and event tags) across files still on disk |
 | GET | `/api/similar?hash=...` | Approximate media candidates using pHash and/or vector cosine |
 | GET | `/api/people`, `/api/events` | People with their clearest face crop and photo count; events with cover, time range and top tags |

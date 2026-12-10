@@ -246,6 +246,17 @@ fn serve(data: PathBuf, assets: PathBuf, cfg: config::Config, headless: bool) ->
         fs::set_permissions(data.join("instance.url"), fs::Permissions::from_mode(0o600))?;
     }
     let state = Arc::new(State::new(data.clone(), assets, cfg));
+    {
+        // Warm the caches so the first screens open instantly.
+        let st = state.clone();
+        thread::spawn(move || {
+            if let Ok(c) = db::open(&st.data) {
+                let _ = st.tags(&c);
+                let _ = st.people(&c);
+                let _ = st.stats(&c);
+            }
+        });
+    }
     let w = state.clone();
     thread::spawn(move || {
         #[cfg(unix)]
@@ -259,7 +270,7 @@ fn serve(data: PathBuf, assets: PathBuf, cfg: config::Config, headless: bool) ->
         launch_browser(&u);
     }
     let mut pool = vec![];
-    for _ in 0..3 {
+    for _ in 0..8 {
         let s = server.clone();
         let st = state.clone();
         let t = token.clone();
@@ -313,21 +324,17 @@ fn handle(mut r: Request, st: &State, token: &str, addr: &str) {
                 "text/css; charset=utf-8",
                 include_bytes!("../ui/style.css").as_slice(),
             )),
+            "/theme.js" => Some((
+                "text/javascript; charset=utf-8",
+                include_bytes!("../ui/theme.js").as_slice(),
+            )),
             "/favicon.svg" => Some((
                 "image/svg+xml",
                 include_bytes!("../ui/favicon.svg").as_slice(),
             )),
-            "/fonts/bodoni-moda.woff2" => Some((
+            "/fonts/geist.woff2" => Some((
                 "font/woff2",
-                include_bytes!("../ui/fonts/bodoni-moda.woff2").as_slice(),
-            )),
-            "/fonts/bodoni-moda-italic.woff2" => Some((
-                "font/woff2",
-                include_bytes!("../ui/fonts/bodoni-moda-italic.woff2").as_slice(),
-            )),
-            "/fonts/hanken-grotesk.woff2" => Some((
-                "font/woff2",
-                include_bytes!("../ui/fonts/hanken-grotesk.woff2").as_slice(),
+                include_bytes!("../ui/fonts/geist.woff2").as_slice(),
             )),
             _ => None,
         };
@@ -371,7 +378,7 @@ fn handle(mut r: Request, st: &State, token: &str, addr: &str) {
         };
         let response = match (get, path.as_str()) {
             (true, "/api/status") => {
-                json!({"stats":db::stats(&c)?,"worker":st.status.lock().unwrap().clone(),"ai_assets":ai::available(&st.assets),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some()})
+                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"ai_assets":ai::available(&st.assets),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some()})
             }
             (true, "/api/config") => {
                 let mut v = serde_json::to_value(st.config())?;
@@ -423,10 +430,21 @@ fn handle(mut r: Request, st: &State, token: &str, addr: &str) {
             (true, "/api/similar") => json!(db::similar(&c, &query(&u, "hash"))?),
             (true, "/api/preview") => {
                 let h = query(&u, "hash");
+                let plain = query(&u, "frame").is_empty()
+                    && query(&u, "face").is_empty()
+                    && query(&u, "size").is_empty();
+                // Grid thumbnails come straight from the on-disk cache written at index time.
+                if plain {
+                    if let Some(p) = media::thumb_path(&st.data, &h) {
+                        if let Ok(b) = fs::read(&p) {
+                            return Ok(("image/jpeg".into(), b));
+                        }
+                    }
+                }
                 let max = if query(&u, "size") == "large" {
                     1600
                 } else {
-                    480
+                    media::THUMB_MAX
                 };
                 let key = format!("{}:{}:{}:{}", h, query(&u, "frame"), query(&u, "face"), max);
                 if let Some((_, b)) = st
@@ -479,6 +497,10 @@ fn handle(mut r: Request, st: &State, token: &str, addr: &str) {
                     );
                     bytes = media::encode_jpeg(&im, 84)?;
                 }
+                if plain {
+                    // Backfill items indexed before thumbnails were stored.
+                    let _ = media::save_thumb(&st.data, &h, &bytes);
+                }
                 {
                     let mut cache = st.preview_cache.lock().unwrap();
                     if bytes.len() < 2 * 1024 * 1024 {
@@ -507,10 +529,47 @@ fn handle(mut r: Request, st: &State, token: &str, addr: &str) {
                 }
                 db::refresh(&tx, h)?;
                 tx.commit()?;
+                st.invalidate();
                 json!({"ok":true})
             }
-            (true, "/api/tags") => json!(db::top_tags(&c)?),
-            (true, "/api/people") => json!(db::lists(&c, "people")?),
+            (true, "/api/tags") => {
+                let all = st.tags(&c)?;
+                json!(all
+                    .iter()
+                    .take(40)
+                    .map(|(n, k, u)| json!({"name":n,"count":k,"user":u}))
+                    .collect::<Vec<_>>())
+            }
+            (true, "/api/suggest") => {
+                // Instant search: one round trip returns people, tags, events and items.
+                let raw = query(&u, "q");
+                let q = raw.trim();
+                if q.is_empty() {
+                    json!({"people":[],"tags":[],"events":[],"items":[]})
+                } else {
+                    let lower = q.to_lowercase();
+                    let all = st.tags(&c)?;
+                    let tags: Vec<_> = all
+                        .iter()
+                        .filter(|(n, _, _)| {
+                            let n = n.to_lowercase();
+                            n.starts_with(&lower) || n.split(' ').any(|w| w.starts_with(&lower))
+                        })
+                        .take(8)
+                        .map(|(n, k, u)| json!({"name":n,"count":k,"user":u}))
+                        .collect();
+                    let items = db::search(
+                        &c,
+                        &db::Filter {
+                            q: q.to_string(),
+                            limit: 24,
+                            ..Default::default()
+                        },
+                    )?;
+                    json!({"people":db::suggest_people(&c, q)?,"tags":tags,"events":db::suggest_events(&c, q)?,"items":items})
+                }
+            }
+            (true, "/api/people") => (*st.people(&c)?).clone(),
             (true, "/api/events") => json!(db::lists(&c, "events")?),
             (false, "/api/person") => {
                 db::rename_person(
@@ -518,6 +577,7 @@ fn handle(mut r: Request, st: &State, token: &str, addr: &str) {
                     v["id"].as_i64().context("Missing id")?,
                     strv(&v, "name")?,
                 )?;
+                st.invalidate();
                 json!({"ok":true})
             }
             (false, "/api/event") => {
@@ -526,6 +586,7 @@ fn handle(mut r: Request, st: &State, token: &str, addr: &str) {
                     v["id"].as_i64().context("Missing id")?,
                     strv(&v, "name")?,
                 )?;
+                st.invalidate();
                 json!({"ok":true})
             }
             (false, "/api/face-reassign") => {
@@ -551,6 +612,7 @@ fn handle(mut r: Request, st: &State, token: &str, addr: &str) {
                 )?;
                 db::refresh(&tx, &h)?;
                 tx.commit()?;
+                st.invalidate();
                 json!({"ok":true,"person_id":person})
             }
             (false, "/api/verify") => db::verify(&c, strv(&v, "hash")?)?,

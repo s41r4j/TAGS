@@ -21,6 +21,12 @@ pub struct State {
     pub stopping: AtomicBool,
     pub status: Mutex<Value>,
     pub preview_cache: Mutex<std::collections::VecDeque<(String, Vec<u8>)>>,
+    /// Short-lived caches for the hot read paths: library counters and tag counts.
+    pub stats_cache: Mutex<Option<(Instant, Value)>>,
+    pub tag_cache: Mutex<Option<(Instant, u64, std::sync::Arc<Vec<(String, i64, bool)>>)>>,
+    pub people_cache: Mutex<Option<(Instant, u64, std::sync::Arc<Value>)>>,
+    /// Bumped whenever the worker commits library changes; caches compare against it.
+    pub generation: std::sync::atomic::AtomicU64,
 }
 impl State {
     pub fn new(data: PathBuf, assets: PathBuf, cfg: Config) -> Self {
@@ -33,10 +39,65 @@ impl State {
             stopping: AtomicBool::new(false),
             status: Mutex::new(json!({"phase":"starting"})),
             preview_cache: Mutex::new(std::collections::VecDeque::new()),
+            stats_cache: Mutex::new(None),
+            tag_cache: Mutex::new(None),
+            people_cache: Mutex::new(None),
+            generation: std::sync::atomic::AtomicU64::new(0),
         }
     }
     pub fn config(&self) -> Config {
         self.cfg.lock().unwrap().clone()
+    }
+    pub fn stats(&self, c: &rusqlite::Connection) -> Result<Value> {
+        if let Some((t, v)) = self.stats_cache.lock().unwrap().as_ref() {
+            if t.elapsed() < Duration::from_millis(1500) {
+                return Ok(v.clone());
+            }
+        }
+        let v = db::stats(c)?;
+        *self.stats_cache.lock().unwrap() = Some((Instant::now(), v.clone()));
+        Ok(v)
+    }
+    fn gen(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+    pub fn changed(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+    /// A cache entry is fresh when nothing changed since it was built, and is reused for a
+    /// few seconds even while indexing runs so busy periods don't recompute on every request.
+    fn fresh(&self, built: Instant, gen: u64, min_age: Duration) -> bool {
+        gen == self.gen() || built.elapsed() < min_age
+    }
+    /// Tag counts across the library, cached.
+    pub fn tags(&self, c: &rusqlite::Connection) -> Result<Arc<Vec<(String, i64, bool)>>> {
+        if let Some((t, g, v)) = self.tag_cache.lock().unwrap().as_ref() {
+            if self.fresh(*t, *g, Duration::from_secs(15)) {
+                return Ok(v.clone());
+            }
+        }
+        let g = self.gen();
+        let v = Arc::new(db::tag_counts(c)?);
+        *self.tag_cache.lock().unwrap() = Some((Instant::now(), g, v.clone()));
+        Ok(v)
+    }
+    /// The People list, cached.
+    pub fn people(&self, c: &rusqlite::Connection) -> Result<Arc<Value>> {
+        if let Some((t, g, v)) = self.people_cache.lock().unwrap().as_ref() {
+            if self.fresh(*t, *g, Duration::from_secs(10)) {
+                return Ok(v.clone());
+            }
+        }
+        let g = self.gen();
+        let v = Arc::new(json!(db::lists(c, "people")?));
+        *self.people_cache.lock().unwrap() = Some((Instant::now(), g, v.clone()));
+        Ok(v)
+    }
+    pub fn invalidate(&self) {
+        *self.tag_cache.lock().unwrap() = None;
+        *self.stats_cache.lock().unwrap() = None;
+        *self.people_cache.lock().unwrap() = None;
+        self.changed();
     }
     pub fn status(&self, phase: &str, path: &str, cpu: f32, mem: u64) {
         *self.status.lock().unwrap() = json!({"phase":phase,"path":path,"cpu":cpu,"available_mb":mem,"paused":self.paused.load(Ordering::Relaxed)})
@@ -202,15 +263,20 @@ fn one(
     seen: i64,
     state: &State,
     cfg: &Config,
-) -> Result<()> {
+) -> Result<bool> {
     let path = p
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("Non-UTF8 path not supported"))?;
     let k = media::kind(p).unwrap();
     let (size, mt) = media::mtime(p)?;
     if let Some(h) = db::known(c, path, size, mt)? {
-        db::link(c, path, &h, size, mt, root, seen)?;
-        return Ok(());
+        // Unchanged file: just mark it seen. A path that had gone missing (for example on a
+        // reconnected drive) is restored through link(), which also refreshes search.
+        if db::touch(c, path, seen)? == 0 {
+            db::link(c, path, &h, size, mt, root, seen)?;
+            return Ok(true);
+        }
+        return Ok(false);
     }
     let h = fingerprint::exact(p)?;
     let exists = db::has(c, &h)?;
@@ -236,6 +302,9 @@ fn one(
     if media::mtime(p)? != (size, mt) {
         return Err(anyhow::anyhow!("Changed during scan; retry next scan"));
     }
+    if let Some(t) = metadata.as_ref().and_then(|m| m.thumb.as_ref()) {
+        let _ = media::save_thumb(&state.data, &h, t);
+    }
     let tx = c.unchecked_transaction()?;
     if let Some(m) = metadata {
         db::insert_asset(&tx, &h, &m)?;
@@ -243,11 +312,12 @@ fn one(
     db::link(&tx, path, &h, size, mt, root, seen)?;
     tx.execute("DELETE FROM errors WHERE path=?1", [path])?;
     tx.commit()?;
-    Ok(())
+    Ok(true)
 }
 fn scan(c: &rusqlite::Connection, state: &State, g: &mut Governor) -> Result<()> {
     let cfg = state.config();
     let seen = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
+    let mut changed = false;
     for root in roots(&cfg) {
         let r = root.to_string_lossy().to_string();
         let mut complete = true;
@@ -265,9 +335,16 @@ fn scan(c: &rusqlite::Connection, state: &State, g: &mut Governor) -> Result<()>
                         continue;
                     }
                     state.status("indexing", &e.path().to_string_lossy(), g.cpu, g.mem);
-                    if let Err(err) = one(c, e.path(), &r, seen, state, &cfg) {
-                        db::error(c, &e.path().to_string_lossy(), &err.to_string());
-                        complete = false;
+                    match one(c, e.path(), &r, seen, state, &cfg) {
+                        Ok(true) => {
+                            changed = true;
+                            state.changed();
+                        }
+                        Ok(false) => {}
+                        Err(err) => {
+                            db::error(c, &e.path().to_string_lossy(), &err.to_string());
+                            complete = false;
+                        }
                     }
                 }
                 Err(e) => {
@@ -294,6 +371,7 @@ fn scan(c: &rusqlite::Connection, state: &State, g: &mut Governor) -> Result<()>
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             drop(s);
             for (p, h) in missing {
+                changed = true;
                 tx.execute("UPDATE locations SET present=0 WHERE path=?1", [&p])?;
                 tx.execute(
                     "INSERT INTO path_history(path,hash,action) VALUES (?1,?2,'missing')",
@@ -304,7 +382,11 @@ fn scan(c: &rusqlite::Connection, state: &State, g: &mut Governor) -> Result<()>
             tx.commit()?;
         }
     }
-    events::correlate(c, cfg.event_gap_minutes)?;
+    // Regrouping events reads the whole library, so only do it when files changed.
+    if changed {
+        events::correlate(c, cfg.event_gap_minutes)?;
+        state.changed();
+    }
     Ok(())
 }
 pub fn run(state: Arc<State>) {
@@ -406,7 +488,8 @@ fn inner(state: &Arc<State>) -> Result<()> {
                 if ai::next(&c, e, &state.assets, &cfg)? {
                     last_ai = Instant::now();
                     since_events += 1;
-                    if since_events >= 20 {
+                    state.changed();
+                    if since_events >= 400 {
                         events::correlate(&c, cfg.event_gap_minutes)?;
                         since_events = 0;
                     }
@@ -420,6 +503,7 @@ fn inner(state: &Arc<State>) -> Result<()> {
         if since_events > 0 {
             events::correlate(&c, cfg.event_gap_minutes)?;
             since_events = 0;
+            state.changed();
         }
         state.status("idle", "", g.cpu, g.mem);
         thread::sleep(Duration::from_millis(900));

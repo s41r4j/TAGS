@@ -28,15 +28,16 @@ Closing the tab doesn't stop Tags. Use **Settings, Quit Tags** to stop it, or **
 
 | | |
 |---|---|
-| **Library** | A justified photo wall grouped by month, infinite scroll, and a full-screen viewer with keyboard navigation. Videos play in place. |
-| **Search** | One box for tags, people's names, events, cameras, dates, colours and file names. Filters for type, colour, orientation, dates, size, duration, resolution and codec. |
-| **Tags** | On-device AI suggests tags from a vocabulary of 146 everyday subjects (beach, wedding, pizza, milky way, airplane window…), calibrated with the model's own probabilities. Broader tags are implied automatically (cat implies pet). Add your own tags in the viewer. |
-| **People** | Faces are detected and grouped by person across photos and videos. Name someone once and every photo of them becomes searchable by name. Fix a wrong match from the viewer. |
-| **Events** | Photos taken close together, by the same camera and in the same place, are grouped into events and named from their content (Wedding, Food, Lake…). Rename any event. |
-| **Duplicates** | Byte-identical copies are recognised wherever they are stored. Near-duplicates (resized or re-saved) and look-alikes appear under *Looks similar* in the viewer. |
-| **File history** | Moved or deleted files keep their tags and history. |
-| **Organize** | Copy or move selected items into one folder, or into People and Non-people folders. You always see the plan first, nothing is overwritten, and moves are verified byte-for-byte before the original is removed. |
-| **Gentle on your computer** | One background worker that pauses when the CPU is busy or memory is low, releases the AI models when idle, and watches your folders for changes. |
+| **Instant search** | Press **Control-T** (Mac) or **Ctrl/⌘-K** anywhere, or click the search bar. People, tags, events and photos appear as you type, each keystroke answered in under 10 ms even on a 100,000-item library. Enter opens the top hit; Shift-Enter shows every result. |
+| **Library** | Justified photo wall grouped by month, infinite scroll, full-screen viewer with keyboard navigation. Videos play in place. Thumbnails are stored at index time, so a screenful appears in about 20 ms. |
+| **Tags** | On-device AI tags each photo from a 166-subject vocabulary (beach, wedding, pizza, milky way, chat messages, receipt…) with broader tags implied (cat implies pet). Add your own tags in the viewer. |
+| **People** | Faces are found and grouped by person across photos and videos. Name someone once and their photos become searchable by name. Fix a wrong match from the viewer. |
+| **Events** | Photos taken close together, by the same camera and in the same place, become events named from their content. Rename any event. |
+| **Duplicates** | Byte-identical copies are recognised wherever they are stored; near-duplicates and look-alikes appear under *Looks similar*. |
+| **Formats** | JPEG, PNG, WebP, GIF, TIFF, AVIF and common video formats everywhere; on a Mac also HEIC (iPhone), ProRAW/DNG and camera RAW (CR2, CR3, NEF, ARW, RAF, ORF, RW2…) through macOS's own decoder. |
+| **Organize** | Copy or move selected items into one folder, or People and Non-people folders, with a preview first. Nothing is overwritten; moves are verified byte for byte. |
+| **Appearance** | Graphite (default), Ink, Forest and Paper themes in Settings. |
+| **Gentle on your computer** | One background worker that pauses when the CPU is busy or memory is low and watches your folders for changes. |
 
 ## How it works
 
@@ -56,13 +57,29 @@ flowchart TD
 
 | Model | Job |
 |---|---|
-| [SigLIP 2 base/16-224](https://huggingface.co/google/siglip2-base-patch16-224) | Image embeddings for tags and visual similarity. Label vectors are precomputed (`assets/models/labels.json`), so the 1.1 GB text model never ships. Scores are turned into probabilities with SigLIP 2's own learned scale and bias. |
+| [SigLIP 2 base/16-224](https://huggingface.co/google/siglip2-base-patch16-224) | Image embeddings for tags and visual similarity. Label vectors are precomputed (`assets/models/labels.json`), so the 1.1 GB text model never ships. Scores become probabilities with SigLIP 2's own learned scale and bias; the selection rule was tuned on the benchmark below. |
 | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) | Face boxes and landmarks |
 | [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) | Face identity embeddings for grouping people |
 
 Optional captions can come from a bundled SmolVLM (llama.cpp), a local Florence-2 service, or an OpenAI-compatible endpoint you choose. Captions are off by default, and remote endpoints need explicit consent and HTTPS.
 
-**Measured on the test library** (67 files, Linux x86-64 CPU): about 0.6 s per photo for tags and faces together; 63 unique items fully analysed in about 35 s.
+## Measured
+
+**Search speed** on a synthetic 100,000-item library (1 million tags, 39,000 faces), over HTTP on one CPU core:
+
+| Request | Time |
+|---|---|
+| Library page, any sort | 3 ms |
+| Text search ("beach", "wedding", "iphone 2019") | 4 to 9 ms |
+| Tag, person, event, colour and date filters | 1 to 23 ms |
+| Instant-search suggestions | 4 to 9 ms |
+| A page of 30 thumbnails | 23 ms (1.5 s when decoded from originals) |
+
+**Tag accuracy** on 522 labelled photos from public benchmarks (SUN397 scenes, Food-101, Oxford pets, WebSight screenshots, CORD receipts): the best tag is correct 90.4% of the time, a correct tag is shown for 95.4%, and no photo is left untagged (about 2 tags each).
+
+**Faces** match OpenCV's reference YuNet + SFace pipeline: box overlap 0.98 and identity agreement 0.99 at the same resolution. Each face is re-detected in a close crop before recognition, which raised identity agreement with the full-resolution reference from 0.86 to 0.95 on large photos. Faces in the same picture are never merged, and faces under 40 px aren't used for identity.
+
+**Indexing**: about 0.6 s per photo for tags and faces together on a laptop-class CPU core.
 
 ## Privacy
 
@@ -92,12 +109,12 @@ Environment overrides: `TAGS_DATA`, `TAGS_ASSETS`, and `TAGS_API_KEY` for an opt
 src/main.rs         CLI, single-instance local server, API, video streaming
 src/worker.rs       Folder discovery, change watching, scheduling
 src/media.rs        EXIF, ffprobe/ffmpeg, frame sampling, previews
-src/ai.rs           ONNX models, calibrated tag selection, face alignment, captions
+src/ai.rs           ONNX models, calibrated tag selection, face detection and refinement, captions
 src/db.rs           SQLite schema, full-text search, stats, people and events
 src/events.rs       Time, device and location event grouping
 src/fingerprint.rs  BLAKE3, perceptual hash, palette, compact vectors
 src/organize.rs     Previewed, verified copy and move
-ui/                 The interface (HTML, CSS, JS, fonts), compiled into the binary
+ui/                 The interface (HTML, CSS, JS, Geist font), compiled into the binary
 scripts/setup.sh    Fetch and verify runtime assets (pinned URLs and SHA-256)
 scripts/            Asset preparation, label precompute, packaging, schema test
 docs/               API reference and validation plan
@@ -106,12 +123,11 @@ docs/               API reference and validation plan
 ## Checks
 
 ```bash
-cargo test --release           # 7 unit tests: tag selection, calibration, EXIF quirks, hashes, events
-python3 scripts/check_schema.py
+cargo test --release           # search and triggers, tag selection, calibration, EXIF quirks, hashes, events
 node --check ui/app.js
 ```
 
-Verified for this version: release build with AI and core-only build, all tests, schema check, and an end-to-end run with the real models on 67 photos and videos (EXIF dates, events, duplicates, a corrupt file, video playback, face grouping across a photo and a video of the same person).
+Verified for this version: release build with AI and core-only build, all tests, the 100,000-item speed benchmark, the 522-image tag benchmark, the OpenCV face comparison, and an end-to-end run with the real models on 67 photos and videos. Not yet run on macOS itself: the HEIC/RAW path is type-checked but untested on a Mac.
 
 ## Changing the tag vocabulary
 
@@ -129,7 +145,9 @@ Update the `labels.json` checksum in `scripts/setup.sh` afterwards.
 
 - Video analysis samples 5 frames (3 to 9 in Settings), so brief moments can be missed. Full scene detection is a later step.
 - Natural-language search by meaning ("dog on a beach at sunset") isn't exposed yet; search uses tags, names and metadata.
-- Similarity search scans vectors in SQLite, which is fine for tens of thousands of items. Very large libraries will want a vector index.
+- *Looks similar* scans vectors (about 200 ms at 100,000 items). It loads beside the viewer, but very large libraries will want a vector index.
+- Control-T works on a Mac. On Windows and Linux browsers reserve Ctrl-T for a new tab, so use Ctrl-K there.
+- Stored thumbnails take about 40 KB per item (4 GB per 100,000) in the data folder.
 - Face grouping can merge look-alikes or split one person across very different photos. Use *Change* in the viewer to correct it.
 - Moving files is verified but isn't a multi-file transaction. Prefer copying until you trust the result.
 
