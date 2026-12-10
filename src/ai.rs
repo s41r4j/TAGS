@@ -12,242 +12,138 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-const LABELS: &[&str] = &[
-    "person",
-    "group of people",
-    "portrait",
-    "selfie",
-    "child",
-    "baby",
-    "couple",
-    "family gathering",
-    "friends",
-    "wedding",
-    "wedding ceremony",
-    "bride",
-    "birthday party",
-    "birthday cake",
-    "Christmas celebration",
-    "Diwali celebration",
-    "Halloween",
-    "festival",
-    "graduation",
-    "concert",
-    "party",
-    "dancing",
-    "sports event",
-    "football",
-    "basketball",
-    "beach",
-    "ocean",
-    "sea waves",
-    "lake",
-    "river",
-    "waterfall",
-    "mountains",
-    "snowy mountains",
-    "hills",
-    "forest",
-    "desert",
-    "canyon",
-    "countryside",
-    "field of flowers",
-    "garden",
-    "park",
-    "tree",
-    "sky",
-    "clouds",
-    "sunset",
-    "sunrise",
-    "night sky",
-    "milky way",
-    "stars",
-    "rain",
-    "snow",
-    "fog",
-    "city skyline",
-    "city street",
-    "skyscrapers",
-    "bridge",
-    "architecture",
-    "historic building",
-    "castle",
-    "temple",
-    "church",
-    "mosque",
-    "monument",
-    "tower",
-    "landmark",
-    "harbor",
-    "boat",
-    "island",
-    "food",
-    "meal",
-    "breakfast",
-    "pizza",
-    "burger",
-    "pasta",
-    "salad",
-    "sushi",
-    "dessert",
-    "cake",
-    "fruit",
-    "vegetables",
-    "coffee",
-    "drinks",
-    "cocktail",
-    "wine",
-    "restaurant",
-    "cafe",
-    "kitchen",
-    "bar",
-    "flowers",
-    "plant",
-    "dog",
-    "puppy",
-    "cat",
-    "kitten",
-    "pet",
-    "bird",
-    "horse",
-    "hamster",
-    "wildlife",
-    "insect",
-    "car",
-    "vintage car",
-    "van",
-    "motorcycle",
-    "bicycle",
-    "airplane",
-    "airplane window",
-    "train",
-    "road",
-    "road trip",
-    "computer",
-    "laptop",
-    "phone",
-    "screenshot",
-    "document",
-    "receipt",
-    "book",
-    "text",
-    "map",
-    "diagram",
-    "artwork",
-    "painting",
-    "curtains",
-    "furniture",
-    "bedroom",
-    "living room",
-    "indoor room",
-    "office",
-    "meeting",
-    "school",
-    "shopping",
-    "fashion",
-    "sunglasses",
-    "music",
-    "microphone",
-    "fireworks",
-    "confetti",
-    "balloons",
-    "candles",
-    "travel",
-    "hiking",
-    "camping",
-    "outdoor landscape",
-    "nature",
-    "nightlife",
-    "neon lights",
-    "swimming pool",
-    "stage",
-    "ice cream",
-    "noodles",
-    "steak",
-    "french fries",
-    "donut",
-    "bread",
-    "soup",
-    "tent",
-    "crowd",
-    "statue",
-    "market",
-    "chart",
-    "handwriting",
-    "whiteboard",
-    "source code",
-    "chat messages",
-    "social media post",
-    "QR code",
+use crate::vocab::{LABELS, PARENTS};
+/// Labels that describe a screen or app rather than a scene. Everyday photos never score high on
+/// them, so the reference correction would over-reward them on a portrait; they are only offered
+/// when the picture looks more like a screen than like anything else.
+const SCREEN: &[&str] = &[
+    "screenshot", "phone screenshot", "desktop screenshot", "code editor", "terminal window",
+    "source code", "web page", "app interface", "login screen", "error message", "chat messages",
+    "social media post", "email", "spreadsheet",
 ];
-/// SigLIP 2 base/16-224 learned calibration (exp(logit_scale), logit_bias), read from
-/// google/siglip2-base-patch16-224 model.safetensors. sigmoid(SCALE*cos + BIAS) is the
-/// model's own image–text match probability.
-const SIGLIP_SCALE: f32 = 112.6838;
-const SIGLIP_BIAS: f32 = -16.771725;
-/// Broader tags implied by a specific one, so searching "pet" or "food" also finds them.
-const IMPLIED: &[(&str, &str)] = &[
-    ("cat", "pet"),
-    ("kitten", "pet"),
-    ("dog", "pet"),
-    ("puppy", "pet"),
-    ("hamster", "pet"),
-    ("pizza", "food"),
-    ("burger", "food"),
-    ("pasta", "food"),
-    ("salad", "food"),
-    ("sushi", "food"),
-    ("dessert", "food"),
-    ("cake", "food"),
-    ("birthday cake", "food"),
-    ("bride", "wedding"),
-    ("wedding ceremony", "wedding"),
-    ("snowy mountains", "mountains"),
-    ("milky way", "night sky"),
-    ("skyscrapers", "city"),
-    ("city skyline", "city"),
-    ("city street", "city"),
-    ("ice cream", "dessert"),
-    ("donut", "dessert"),
-    ("ice cream", "food"),
-    ("donut", "food"),
-    ("steak", "food"),
-    ("noodles", "food"),
-    ("soup", "food"),
-    ("french fries", "food"),
-    ("bread", "food"),
-    ("tent", "camping"),
-    ("chat messages", "screenshot"),
-    ("social media post", "screenshot"),
+/// Specific labels the model also gives for who is in a picture rather than what it shows (a
+/// selfie of Indian friends scoring "dosa", "saree" and "Diwali"). Each needs its general
+/// concept to be among the picture's strongest matches: (labels, concept labels, how far below
+/// the best raw match the concept may be).
+const GATES: &[(&[&str], &[&str], f32)] = &[
+    (
+        &[
+            "breakfast", "pizza", "burger", "sandwich", "pasta", "noodles", "ramen", "rice", "biryani",
+            "curry", "roti", "dosa", "samosa", "sushi", "salad", "soup", "steak", "chicken dish",
+            "fish dish", "seafood", "eggs", "bread", "cheese", "french fries", "tacos", "dumplings",
+            "dessert", "cake", "cupcake", "cookies", "chocolate", "pastry", "street food", "buffet",
+            "snacks",
+        ],
+        &["food", "meal"],
+        0.04,
+    ),
+    (
+        &["Diwali", "Holi", "Eid", "Christmas", "Halloween", "New Year celebration", "engagement",
+            "baby shower", "religious ceremony", "prayer"],
+        &["festival", "party", "wedding", "ceremony"],
+        0.03,
+    ),
+    (
+        &["saree", "lehenga", "kurta", "hijab", "turban"],
+        &["traditional clothing"],
+        0.04,
+    ),
+    // A festival needs to be seen, not inferred from who is in the picture.
+    (&["Diwali"], &["candles", "fireworks", "lanterns", "fairy lights", "decorations"], 0.03),
+    (&["Christmas"], &["Christmas tree", "decorations", "fairy lights", "gift box"], 0.03),
+    (&["engagement"], &["ring", "bouquet", "flowers", "decorations"], 0.03),
+    (&["birthday party"], &["birthday cake", "cake", "balloons", "candles", "decorations"], 0.03),
 ];
-pub fn probability(cos: f32) -> f32 {
-    1. / (1. + (-(SIGLIP_SCALE * cos + SIGLIP_BIAS)).exp())
+/// Labels that need two or more people.
+const MANY_PEOPLE: &[&str] = &[
+    "couple", "group of people", "group photo", "crowd", "friends", "family", "people hugging",
+    "laughing people", "people standing in a line", "people sitting", "people walking",
+    "people dancing", "people eating together",
+];
+/// Labels about one face filling the picture.
+const ONE_FACE: &[&str] = &["passport photo", "close-up of a face", "portrait"];
+/// Labels that need a visible face.
+const NEEDS_FACE: &[&str] = &["smiling person", "laughing people", "passport photo", "close-up of a face"];
+/// What other sources measured about the picture, used to overrule the image model.
+#[derive(Clone, Copy, Default)]
+pub struct Evidence {
+    /// Faces the face detector found (None: not checked, e.g. no face model).
+    pub faces: Option<usize>,
+    /// The pixels show three or more vivid colours (fingerprint::color_names).
+    pub colorful: Option<bool>,
 }
-/// Pick tags from cosine scores sorted high to low. SigLIP is conservative on short prompts,
-/// so a fixed probability cut drops correct tags (a clear cat photo scores ~1%). Keep every
-/// confident match, plus the best match and close runners-up when the best is meaningful.
-/// Tuned by grid search on 522 labelled images (SUN397 scenes, Food-101, Oxford pets,
-/// WebSight screenshots, CORD receipts): best tag correct 90.4%, a correct tag shown 95.4%,
-/// about 2 tags per image, no image left untagged. Stored confidence is the probability.
-pub fn select_labels(sorted: &[(String, f32)]) -> Vec<(String, f32)> {
-    let Some(top) = sorted.first().map(|x| x.1) else {
+impl Evidence {
+    fn vetoes(&self, label: &str) -> bool {
+        if let Some(n) = self.faces {
+            if n == 1 && MANY_PEOPLE.contains(&label) {
+                return true;
+            }
+            if n >= 3 && ONE_FACE.contains(&label) {
+                return true;
+            }
+            if n == 0 && NEEDS_FACE.contains(&label) {
+                return true;
+            }
+        }
+        // Holi is a festival of coloured powder: the pixels have to agree.
+        label == "Holi" && self.colorful == Some(false)
+    }
+}
+/// A label's score against one picture.
+pub struct Score<'a> {
+    pub label: &'a str,
+    /// Cosine similarity between the picture and "a photo of <label>".
+    pub cos: f32,
+    /// The label's average cosine over 1,000 everyday reference photos (labels.json).
+    pub mean: f32,
+}
+/// Pick tags for one picture. Generic labels ("person", "outdoors") score fairly high on almost
+/// anything, so labels are ranked by cos − ½·mean: a specific match ("gift box", "bus stop")
+/// beats a generic one. Kept: up to six labels within 0.02 of the best ranked label that are
+/// also within 0.03 of the strongest raw match and at least 0.07, then their broader parents
+/// ("ramen" adds "food"). Checked on the Flickr30k 1k test photos (about 3.6 tags each, 3 of
+/// 1,000 given a screen label) and on screenshots. Confidence is 1 for the best label, falling
+/// to 0.5 at the edge of the window.
+pub fn select_labels(scores: &[Score], evidence: &Evidence) -> Vec<(String, f32)> {
+    const WINDOW: f32 = 0.02;
+    let Some(top) = scores.iter().map(|s| s.cos).reduce(f32::max) else {
         return vec![];
     };
-    let mut out: Vec<(String, f32)> = vec![];
-    for (rank, (label, cos)) in sorted.iter().take(8).enumerate() {
-        let p = probability(*cos);
-        if p >= 0.10 || (top >= 0.08 && rank < 4 && *cos >= top - 0.012) {
-            out.push((label.clone(), p));
-        }
-        if out.len() >= 5 {
-            break;
-        }
-    }
-    let mut implied = vec![];
-    for (label, p) in &out {
-        for (child, parent) in IMPLIED {
-            if label == child && !out.iter().chain(implied.iter()).any(|(l, _)| l == parent) {
-                implied.push((parent.to_string(), *p));
+    let is_screen = |s: &Score| SCREEN.contains(&s.label);
+    let best_screen = scores.iter().filter(|s| is_screen(s)).map(|s| s.cos).fold(-1., f32::max);
+    let best_other = scores.iter().filter(|s| !is_screen(s)).map(|s| s.cos).fold(-1., f32::max);
+    let screen_ok = best_screen >= best_other - 0.004;
+    let cos_of = |l: &str| scores.iter().find(|s| s.label == l).map(|s| s.cos);
+    let gated = |s: &Score| {
+        GATES.iter().any(|(labels, concept, gap)| {
+            labels.contains(&s.label)
+                && concept.iter().filter_map(|c| cos_of(c)).fold(-1., f32::max) < top - gap
+        })
+    };
+    let mut ranked: Vec<(&str, f32, f32)> = scores
+        .iter()
+        .filter(|s| screen_ok || !is_screen(s))
+        .filter(|s| !gated(s) && !evidence.vetoes(s.label))
+        .map(|s| (s.label, s.cos - 0.5 * s.mean, s.cos))
+        .collect();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let Some(best) = ranked.first().map(|x| x.1) else {
+        return vec![];
+    };
+    let floor = (top - 0.03).max(0.07);
+    let mut out: Vec<(String, f32)> = ranked
+        .iter()
+        .take(6)
+        .filter(|(_, rank, cos)| *rank >= best - WINDOW && *cos >= floor)
+        .map(|(l, rank, _)| (l.to_string(), (1. - (best - rank) / (2. * WINDOW)).clamp(0.5, 1.)))
+        .collect();
+    let mut implied: Vec<(String, f32)> = vec![];
+    for (label, conf) in &out {
+        for (parent, children) in PARENTS {
+            if children.contains(&label.as_str())
+                && !out.iter().chain(implied.iter()).any(|(l, _)| l == parent)
+            {
+                implied.push((parent.to_string(), *conf));
             }
         }
     }
@@ -270,17 +166,61 @@ mod native {
     use tokenizers::Tokenizer;
     pub struct Engine {
         root: PathBuf,
-        labels: Option<Vec<Vec<f32>>>,
+        /// One (text vector, reference mean) per entry of LABELS.
+        labels: Option<Vec<(Vec<f32>, f32)>>,
         vision: Option<Session>,
         detector: Option<Session>,
         recognizer: Option<Session>,
     }
-    fn session(p: &Path) -> Result<Session> {
+    /// Start ONNX Runtime once per process (the indexer and the editor's AI tools share it).
+    pub fn init_runtime(lib: &Path) -> Result<()> {
+        static DONE: std::sync::OnceLock<std::result::Result<(), String>> = std::sync::OnceLock::new();
+        DONE.get_or_init(|| {
+            let r = ort::init_from(lib.to_string_lossy().into_owned())
+                .commit()
+                .map(|_| ())
+                .map_err(|e| e.to_string());
+            #[cfg(all(unix, not(test)))]
+            if r.is_ok() {
+                skip_teardown_at_exit();
+            }
+            r
+        })
+        .clone()
+        .map_err(|e| anyhow!(e))
+    }
+    /// ONNX Runtime's C++ globals abort ("mutex lock failed") when exit() tears them down,
+    /// which made macOS report a crash on Quit. Registered after the runtime is loaded, this
+    /// handler runs before those destructors and ends the process right away. Everything Tags
+    /// keeps is in SQLite, whose journal makes an unfinished write roll back cleanly.
+    #[cfg(all(unix, not(test)))]
+    fn skip_teardown_at_exit() {
+        extern "C" {
+            fn atexit(f: extern "C" fn()) -> i32;
+            fn _exit(code: i32) -> !;
+        }
+        extern "C" fn now() {
+            unsafe { _exit(0) }
+        }
+        unsafe {
+            atexit(now);
+        }
+    }
+    pub fn runtime_lib(assets: &Path) -> std::path::PathBuf {
+        assets.join("bin").join(if cfg!(windows) {
+            "onnxruntime.dll"
+        } else if cfg!(target_os = "macos") {
+            "libonnxruntime.dylib"
+        } else {
+            "libonnxruntime.so"
+        })
+    }
+    pub fn session(p: &Path) -> Result<Session> {
         if !p.is_file() {
             return Err(anyhow!("Missing model {}", p.display()));
         }
         Ok(Session::builder()?
-            .with_intra_threads(1)?
+            .with_intra_threads(super::THREADS.load(std::sync::atomic::Ordering::Relaxed).max(1))?
             .with_inter_threads(1)?
             .commit_from_file(p)?)
     }
@@ -314,7 +254,7 @@ mod native {
             if !lib.is_file() {
                 return Err(anyhow!("Bundled ONNX Runtime missing: {}", lib.display()));
             }
-            ort::init_from(lib.to_string_lossy().into_owned()).commit()?;
+            init_runtime(&lib)?;
             Ok(Self {
                 root: root.join("models"),
                 labels: None,
@@ -358,30 +298,42 @@ mod native {
             }
             Ok(out)
         }
+        /// Label vectors from labels.json: format 2 holds {"labels": {name: {"v", "mean"}}};
+        /// the older flat {name: vector} file has no reference means. Without the file, the
+        /// text model (if present) encodes the labels directly.
+        fn label_vectors(&self) -> Result<Vec<(Vec<f32>, f32)>> {
+            let p = self.root.join("labels.json");
+            if !p.is_file() {
+                return Ok(self.text(LABELS)?.into_iter().map(|v| (v, 0.)).collect());
+            }
+            let data: Value = serde_json::from_slice(&std::fs::read(&p)?)?;
+            let map = data.get("labels").unwrap_or(&data);
+            LABELS
+                .iter()
+                .map(|label| {
+                    let entry = map.get(*label).with_context(|| format!("labels.json has no \"{label}\"; rerun scripts/precompute_labels.py"))?;
+                    let (vec, mean) = match entry {
+                        Value::Array(_) => (entry, 0.),
+                        _ => (
+                            entry.get("v").context("Label entry without vector")?,
+                            entry.get("mean").and_then(Value::as_f64).unwrap_or(0.) as f32,
+                        ),
+                    };
+                    let v: Vec<f32> = serde_json::from_value(vec.clone())?;
+                    if v.len() != 768 {
+                        return Err(anyhow!("Label vector for \"{label}\" has the wrong size"));
+                    }
+                    Ok((normalize(v), mean))
+                })
+                .collect()
+        }
         #[allow(dead_code)]
         pub fn query(&self, q: &str) -> Result<Vec<u8>> {
             Ok(fingerprint::compact(&self.text(&[q])?.remove(0)))
         }
         pub fn image(&mut self, im: &DynamicImage) -> Result<ResultFrame> {
             if self.labels.is_none() {
-                let p = self.root.join("labels.json");
-                let values = if p.is_file() {
-                    let data: std::collections::HashMap<String, Vec<f32>> =
-                        serde_json::from_slice(&std::fs::read(&p)?)?;
-                    LABELS
-                        .iter()
-                        .map(|label| {
-                            data.get(*label)
-                                .filter(|v| v.len() == 768)
-                                .cloned()
-                                .map(normalize)
-                                .context("Missing label vector")
-                        })
-                        .collect::<Result<Vec<_>>>()?
-                } else {
-                    self.text(LABELS)?
-                };
-                self.labels = Some(values);
+                self.labels = Some(self.label_vectors()?);
             }
             if self.vision.is_none() {
                 self.vision = Some(session(&self.root.join("vision_model.onnx"))?);
@@ -394,21 +346,25 @@ mod native {
             ))?])?;
             let (_, v) = o[0].try_extract_tensor::<f32>()?;
             let v = normalize(v.to_vec());
-            let mut scores: Vec<_> = LABELS
+            let scores: Vec<Score> = LABELS
                 .iter()
                 .zip(self.labels.as_ref().unwrap())
-                .filter(|(_, t)| t.len() == v.len())
-                .map(|(l, t)| {
-                    (
-                        l.to_string(),
-                        v.iter().zip(t).map(|(a, b)| a * b).sum::<f32>(),
-                    )
+                .filter(|(_, (t, _))| t.len() == v.len())
+                .map(|(l, (t, mean))| Score {
+                    label: l,
+                    cos: v.iter().zip(t).map(|(a, b)| a * b).sum::<f32>(),
+                    mean: *mean,
                 })
                 .collect();
-            scores.sort_by(|a, b| b.1.total_cmp(&a.1));
-            let scores = select_labels(&scores);
             drop(o);
+            // Second opinions: the face detector and the measured colours.
             let (faces, face_count) = self.faces(im)?;
+            let vivid = fingerprint::color_names(im)
+                .iter()
+                .filter(|(n, c)| *c >= 0.05 && !matches!(*n, "black" | "white" | "gray" | "brown" | "beige"))
+                .count();
+            let evidence = Evidence { faces: Some(face_count), colorful: Some(vivid >= 3) };
+            let scores = select_labels(&scores, &evidence);
             Ok(ResultFrame {
                 embedding: Some(v),
                 labels: scores,
@@ -506,7 +462,7 @@ mod native {
         }
         /// Recognisable faces (box, identity embedding, score) and the count of all faces.
         #[allow(clippy::type_complexity)]
-        fn faces(&mut self, im: &DynamicImage) -> Result<(Vec<(String, Vec<f32>, f32)>, usize)> {
+        pub(crate) fn faces(&mut self, im: &DynamicImage) -> Result<(Vec<(String, Vec<f32>, f32)>, usize)> {
             let (w, h) = im.dimensions();
             if w == 0 || h == 0 {
                 return Ok((vec![], 0));
@@ -649,7 +605,11 @@ mod native {
     }
 }
 #[cfg(feature = "ai")]
-pub use native::Engine;
+pub use native::{init_runtime, runtime_lib, Engine};
+/// Whether the bundled ONNX Runtime library is present.
+pub fn runtime_present(assets: &Path) -> bool {
+    ["libonnxruntime.dylib", "libonnxruntime.so", "onnxruntime.dll"].iter().any(|n| assets.join("bin").join(n).is_file())
+}
 #[cfg(not(feature = "ai"))]
 pub struct Engine;
 #[cfg(not(feature = "ai"))]
@@ -717,13 +677,24 @@ fn caption(im: &DynamicImage, assets: &Path, cfg: &Config) -> Result<String> {
     }
     Err(anyhow!("Unsupported caption mode"))
 }
-pub fn next(c: &Connection, engine: &mut Engine, assets: &Path, cfg: &Config) -> Result<bool> {
-    let row:Option<(String,String,String)>=c.query_row("SELECT hash,kind,frame_times FROM assets WHERE ai_state='pending' AND EXISTS(SELECT 1 FROM locations WHERE hash=assets.hash AND present=1) ORDER BY created LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+/// Threads for each model session; set from the config before the engine loads a model.
+pub static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+/// Analyse the next pending item, oldest first. `on_start` receives its hash and path.
+/// Returns the hash and whether analysis succeeded, or None when nothing is pending.
+pub fn next(
+    c: &Connection,
+    engine: &mut Engine,
+    assets: &Path,
+    cfg: &Config,
+    on_start: &mut dyn FnMut(&str, &str),
+) -> Result<Option<(String, std::result::Result<(), String>)>> {
+    let row:Option<(String,String,String)>=c.query_row("SELECT hash,kind,frame_times FROM assets WHERE ai_state='pending' AND copies>0 ORDER BY created, rowid LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
     let Some((h, kind, times)) = row else {
-        return Ok(false);
+        return Ok(None);
     };
     let result = (|| -> Result<()> {
         let path = PathBuf::from(db::best_path(c, &h)?);
+        on_start(&h, &path.to_string_lossy());
         let initial = media::mtime(&path)?;
         if db::known(c, &path.to_string_lossy(), initial.0, initial.1)?.as_deref()
             != Some(h.as_str())
@@ -737,6 +708,7 @@ pub fn next(c: &Connection, engine: &mut Engine, assets: &Path, cfg: &Config) ->
             return Err(anyhow!("No decoded video frames"));
         }
         let mut results = vec![];
+        let mut colors = vec![];
         let mut text = String::new();
         let mut caption_error = String::new();
         for (i, t) in times.into_iter().enumerate() {
@@ -746,6 +718,9 @@ pub fn next(c: &Connection, engine: &mut Engine, assets: &Path, cfg: &Config) ->
                 media::frame(&path, assets, t)?
             };
             let r = engine.image(&im)?;
+            if i == 0 {
+                colors = fingerprint::color_names(&im);
+            }
             if i == 0 && cfg.caption_mode != "off" {
                 match caption(&im, assets, cfg) {
                     Ok(s) => text = s,
@@ -758,8 +733,25 @@ pub fn next(c: &Connection, engine: &mut Engine, assets: &Path, cfg: &Config) ->
             return Err(anyhow!("File changed while analyzing"));
         }
         let tx = c.unchecked_transaction()?;
+        let previous: Vec<i64> = tx
+            .prepare("SELECT DISTINCT person_id FROM faces WHERE hash=?1 AND person_id IS NOT NULL")?
+            .query_map([&h], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
         tx.execute("DELETE FROM faces WHERE hash=?1", [&h])?;
         tx.execute("DELETE FROM tags WHERE hash=?1 AND source='ai'", [&h])?;
+        if !colors.is_empty() {
+            // Colour names measured from pixels; also drops the single average-colour tag that
+            // older versions stored as metadata.
+            tx.execute(
+                "DELETE FROM tags WHERE hash=?1 AND (source='color' OR (source='metadata' AND name IN ('red','orange','yellow','green','blue','purple','black','white','gray','mixed')))",
+                [&h],
+            )?;
+            for (name, share) in &colors {
+                db::tag(&tx, &h, name, "color", *share)?;
+            }
+            let names: Vec<&str> = colors.iter().map(|x| x.0).collect();
+            tx.execute("UPDATE assets SET color=?1 WHERE hash=?2", params![names.join(","), h])?;
+        }
         let mut vectors = vec![];
         let mut any_faces = false;
         for (t, r) in results {
@@ -770,9 +762,12 @@ pub fn next(c: &Connection, engine: &mut Engine, assets: &Path, cfg: &Config) ->
                 vectors.push(v)
             }
             any_faces |= r.face_count > 0;
-            let mut in_frame: Vec<i64> = vec![];
             for (bbox, v, s) in r.faces {
-                let id = db::face_cluster(
+                // The user said this isn't a face they want (a poster, a statue…).
+                if crate::edits::face_rejected(&tx, &h, &bbox, t)? {
+                    continue;
+                }
+                db::face_cluster(
                     &tx,
                     &h,
                     &bbox,
@@ -780,9 +775,8 @@ pub fn next(c: &Connection, engine: &mut Engine, assets: &Path, cfg: &Config) ->
                     &fingerprint::compact(&v),
                     s,
                     cfg.face_threshold,
-                    &in_frame,
+                    &previous,
                 )?;
-                in_frame.push(id);
             }
         }
         if any_faces {
@@ -803,17 +797,18 @@ pub fn next(c: &Connection, engine: &mut Engine, assets: &Path, cfg: &Config) ->
             "UPDATE assets SET embedding=?1,caption=?2,ai_state='done',ai_error=?3 WHERE hash=?4",
             params![fingerprint::compact(&avg), text, caption_error, h],
         )?;
+        crate::edits::apply_rejections(&tx, &h)?;
         db::refresh(&tx, &h)?;
         tx.commit()?;
         Ok(())
     })();
-    if let Err(e) = result {
+    if let Err(e) = &result {
         c.execute(
             "UPDATE assets SET ai_state='error',ai_error=?1 WHERE hash=?2",
             params![e.to_string(), h],
         )?;
     }
-    Ok(true)
+    Ok(Some((h, result.map_err(|e| e.to_string()))))
 }
 pub fn available(assets: &Path) -> bool {
     ["vision_model.onnx", "yunet.onnx", "sface.onnx"]
@@ -827,25 +822,81 @@ pub fn available(assets: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn scores(v: &[(&str, f32)]) -> Vec<(String, f32)> {
-        v.iter().map(|(l, s)| (l.to_string(), *s)).collect()
+    /// Prints what the face pipeline finds in the files listed in TAGS_PROBE (one per line):
+    /// `cargo test --release probe_faces -- --ignored --nocapture`.
+    #[cfg(feature = "ai")]
+    #[test]
+    #[ignore]
+    fn probe_faces() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let mut e = Engine::new(&root).unwrap();
+        for p in std::env::var("TAGS_PROBE").unwrap_or_default().lines().filter(|l| !l.is_empty()) {
+            let im = crate::media::read_image(Path::new(p), &root).unwrap();
+            let r = e.image(&im).unwrap();
+            let tags: Vec<String> = r.labels.iter().map(|(l, c)| format!("{l} {c:.2}")).collect();
+            println!("TAGS\t{p}\t{}\t{}", r.face_count, tags.join(", "));
+            let (faces, n) = e.faces(&im).unwrap();
+            for (bbox, v, score) in faces {
+                println!("FACE\t{p}\t{bbox}\t{score}\t{}", serde_json::to_string(&v).unwrap());
+            }
+            println!("COUNT\t{p}\t{n}");
+        }
+    }
+    fn score(label: &str, cos: f32, mean: f32) -> Score<'_> {
+        Score { label, cos, mean }
     }
     #[test]
-    fn keeps_clear_top_match_and_implies_parent() {
-        let t = select_labels(&scores(&[
-            ("cat", 0.111),
-            ("kitten", 0.088),
-            ("sky", 0.080),
-        ]));
+    fn prefers_specific_labels_and_adds_parents() {
+        let t = select_labels(&[
+            score("person", 0.120, 0.078),
+            score("gift box", 0.112, 0.020),
+            score("Christmas tree", 0.110, 0.025),
+            score("sky", 0.060, 0.062),
+        ], &Evidence::default());
         let names: Vec<_> = t.iter().map(|x| x.0.as_str()).collect();
-        assert_eq!(names, ["cat", "pet"]);
+        assert_eq!(names[..2], ["gift box", "Christmas tree"]);
+        assert!(!names.contains(&"sky"));
+        assert!(t[0].1 == 1.);
+    }
+    #[test]
+    fn screen_labels_need_a_screen() {
+        let portrait = select_labels(&[
+            score("smiling person", 0.124, 0.050),
+            score("code editor", 0.101, 0.010),
+        ], &Evidence::default());
+        assert!(portrait.iter().all(|x| x.0 != "code editor"));
+        let shot = select_labels(&[
+            score("web page", 0.151, 0.012),
+            score("smiling person", 0.090, 0.050),
+        ], &Evidence::default());
+        assert_eq!(shot[0].0, "web page");
+        assert!(shot.iter().any(|x| x.0 == "screenshot"));
+    }
+    #[test]
+    fn specific_dishes_need_a_food_picture() {
+        let selfie = select_labels(&[
+            score("selfie", 0.117, 0.064),
+            score("dosa", 0.102, 0.040),
+            score("food", 0.045, 0.050),
+        ], &Evidence::default());
+        assert!(selfie.iter().all(|x| x.0 != "dosa" && x.0 != "food"));
+        let plate = select_labels(&[score("dosa", 0.15, 0.040), score("food", 0.14, 0.050)], &Evidence::default());
+        assert_eq!(plate[0].0, "dosa");
+    }
+    #[test]
+    fn other_sources_overrule_the_image_model() {
+        let scores = [score("couple", 0.12, 0.02), score("people hugging", 0.118, 0.02), score("selfie", 0.115, 0.03)];
+        let one = select_labels(&scores, &Evidence { faces: Some(1), colorful: None });
+        assert!(one.iter().all(|(l, _)| l != "couple" && l != "people hugging"), "{one:?}");
+        assert!(one.iter().any(|(l, _)| l == "selfie"));
+        let two = select_labels(&scores, &Evidence { faces: Some(2), colorful: None });
+        assert!(two.iter().any(|(l, _)| l == "couple"));
+        let holi = [score("Holi", 0.12, 0.02), score("festival", 0.118, 0.02)];
+        assert!(select_labels(&holi, &Evidence { faces: None, colorful: Some(false) }).iter().all(|(l, _)| l != "Holi"));
+        assert!(select_labels(&holi, &Evidence { faces: None, colorful: Some(true) }).iter().any(|(l, _)| l == "Holi"));
     }
     #[test]
     fn rejects_weak_matches() {
-        assert!(select_labels(&scores(&[("beach", 0.07), ("ocean", 0.065)])).is_empty());
-    }
-    #[test]
-    fn calibrated_probability_is_monotonic() {
-        assert!(probability(0.15) > 0.5 && probability(0.10) < 0.01);
+        assert!(select_labels(&[score("beach", 0.05, 0.0), score("ocean", 0.045, 0.0)], &Evidence::default()).is_empty());
     }
 }

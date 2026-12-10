@@ -1,12 +1,39 @@
 "use strict";
-/* Tags — local images and videos indexer. Dependency-free UI served from the Rust binary. */
+/* Tags — local images and videos indexer. Dependency-free UI rendered in the native
+   window; requests go to Rust over the private tags:// scheme, never the network. */
 
 const $ = (id) => document.getElementById(id);
-const token = location.hash.length > 20 ? location.hash.slice(1) : sessionStorage.getItem("tagsToken") || "";
-if (token) {
-  sessionStorage.setItem("tagsToken", token);
-  history.replaceState(null, "", location.pathname);
+
+/* ---------- native bridge ---------- */
+const nativeWaits = new Map();
+let nativeSeq = 0;
+const hasNative = !!(window.ipc && window.ipc.postMessage);
+function native(cmd, extra = {}) {
+  if (!hasNative) return Promise.resolve(undefined);
+  const id = ++nativeSeq;
+  return new Promise((resolve) => {
+    nativeWaits.set(id, resolve);
+    window.ipc.postMessage(JSON.stringify({ id, cmd, ...extra }));
+  });
 }
+window.__native = (id, value) => {
+  const f = nativeWaits.get(id);
+  nativeWaits.delete(id);
+  if (f) f(value);
+};
+function post(cmd) {
+  if (hasNative) window.ipc.postMessage(JSON.stringify({ cmd }));
+}
+// Drag the window from the title areas; double-click zooms, as in any Mac app.
+document.addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
+  const zone = e.target.closest("[data-drag]");
+  if (!zone || e.target.closest("button, input, select, a, kbd, label, [data-nodrag]")) return;
+  if (e.detail === 2) post("zoom");
+  else post("drag");
+});
+if (hasNative) document.documentElement.classList.add("native");
+if (/Mac/.test(navigator.platform)) document.documentElement.classList.add("mac");
 
 const PAGE = 120;
 const WALL_VIEWS = ["library", "images", "videos", "duplicates", "missing"];
@@ -50,19 +77,100 @@ const ICON = {
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
 };
 let toastTimer;
-function toast(message) {
+/** A short message at the bottom; `action` adds a button such as Undo. */
+function toast(message, action) {
   const t = $("toast");
-  t.textContent = String(message);
+  // Modal dialogs sit in the top layer above the page: show the toast inside the open one.
+  const top = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
+  if (t.parentElement !== top) top.append(t);
+  t.replaceChildren(el("span", "", String(message)));
+  if (action) {
+    const b = el("button", "toast-action", action.label);
+    b.type = "button";
+    b.onclick = guard(async () => {
+      t.hidden = true;
+      $("selectionBar").style.visibility = "";
+      await action.run();
+    });
+    t.append(b);
+  }
   t.hidden = false;
   $("selectionBar").style.visibility = "hidden";
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     t.hidden = true;
     $("selectionBar").style.visibility = "";
-  }, 3800);
+  }, action ? 7000 : 3800);
+}
+/** Toast for an edit that can be taken back. */
+const undoable = (message) => toast(message, { label: "Undo", run: undo });
+let lastUndo = 0;
+/** ⌘Z: text undo while typing, otherwise take back the latest library edit. */
+async function undo() {
+  const f = document.activeElement;
+  if (f && (f.tagName === "TEXTAREA" || (f.tagName === "INPUT" && f.type !== "checkbox"))) {
+    document.execCommand("undo");
+    return;
+  }
+  if (Date.now() - lastUndo < 350) return; // the menu and the key handler can both fire
+  lastUndo = Date.now();
+  const r = await api("undo", {});
+  if (!r.label) return toast("Nothing to undo");
+  toast(r.next ? `Undid ${r.label}. ⌘Z undoes more.` : `Undid ${r.label}`);
+  await afterEdit();
+}
+/** Re-read whatever is on screen after tags or people changed. */
+async function afterEdit() {
+  state.people = null;
+  tiles.clear();
+  const jobs = [loadTagStrip().catch(() => {})];
+  if (state.view === "people") jobs.push(renderPeople());
+  else if (WALL_VIEWS.includes(state.view)) jobs.push(refreshLive());
+  if ($("viewer").open) {
+    const h = state.items[state.viewerIndex]?.hash;
+    if (h) jobs.push(renderPanel(h));
+  }
+  if ($("tagEditor").open) jobs.push(renderTagEditor());
+  await Promise.all(jobs);
+}
+/* In-app confirmation sheet (system confirm() is not available in the app window). */
+function ask(title, body, yes = "OK", danger = false) {
+  return new Promise((resolve) => {
+    const d = $("ask");
+    $("askTitle").textContent = title;
+    $("askBody").textContent = body || "";
+    $("askYes").textContent = yes;
+    $("askYes").className = danger ? "danger-fill" : "primary";
+    const done = (v) => {
+      d.close();
+      resolve(v);
+    };
+    $("askYes").onclick = () => done(true);
+    $("askNo").onclick = () => done(false);
+    d.oncancel = (e) => {
+      e.preventDefault();
+      done(false);
+    };
+    d.showModal();
+    $("askYes").focus();
+  });
+}
+/* Folder choice: the system panel in the app; the built-in browser otherwise. */
+async function pickFolder(title = "Choose a folder") {
+  if (hasNative) return (await native("pick-folder", { title })) || null;
+  return new Promise((resolve) => browse(resolve));
+}
+async function addFolder() {
+  const path = await pickFolder("Add a folder to your library");
+  if (!path) return;
+  const cfg = state.config || (await api("config"));
+  if (cfg.roots.includes(path)) return toast("That folder is already in your library");
+  await saveRoots([...cfg.roots, path], true);
+  if (state.view === "settings") await renderSettings();
+  openQueue();
 }
 async function api(path, data) {
-  const opts = { headers: { "X-Indexer-Token": token } };
+  const opts = { headers: {} };
   if (data !== undefined) {
     opts.method = "POST";
     opts.headers["Content-Type"] = "application/json";
@@ -73,14 +181,14 @@ async function api(path, data) {
   try {
     v = await r.json();
   } catch {
-    throw Error(r.status === 403 ? "This session has expired. Reopen Tags from its menu or launcher." : "Tags isn't responding.");
+    throw Error("Tags isn't responding.");
   }
   if (!r.ok) throw Error(v.error || "Something went wrong.");
   return v;
 }
 const guard = (fn) => (...a) => Promise.resolve(fn(...a)).catch((e) => toast(e.message));
 function previewUrl(hash, extra = {}) {
-  return "/api/preview?" + new URLSearchParams({ hash, token, ...extra });
+  return "/api/preview?" + new URLSearchParams({ hash, ...extra });
 }
 function image(hash, extra, alt = "") {
   const i = el("img");
@@ -127,6 +235,31 @@ function tagChip(name, kind = "", onClick, count) {
   return t;
 }
 
+/** A row of colour swatches above the tags: click one to show pictures with that colour. */
+async function loadColorStrip() {
+  const colours = await api("colors").catch(() => []);
+  const strip = $("colorStrip");
+  strip.replaceChildren();
+  const order = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "beige", "white", "gray", "black", "black and white", "colorful"];
+  colours.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name));
+  for (const c of colours) {
+    const on = state.special.tag === c.name;
+    const b = el("button", "color-dot" + (on ? " on" : ""));
+    b.type = "button";
+    b.title = `${titleCase(c.name)}: ${plural(c.count, "item")}`;
+    b.setAttribute("aria-label", b.title);
+    b.dataset.c = c.name;
+    if (!["black and white", "colorful"].includes(c.name)) b.style.setProperty("--c", c.name);
+    b.onclick = guard(async () => {
+      state.special = on ? {} : { tag: c.name, label: c.name };
+      renderActiveFilters();
+      loadTagStrip();
+      await refresh();
+    });
+    strip.append(b);
+  }
+}
+
 /* ---------- status & engine ---------- */
 async function status() {
   let v;
@@ -150,24 +283,34 @@ async function status() {
   const w = v.worker || {};
   const phase = String(w.phase || "");
   const total = s.assets || 0;
+  const queued = s.queued || 0;
   const analysed = s.ai_done + s.ai_errors;
   let title = "Up to date",
-    detail = `${plural(total, "item")} indexed`,
+    detail = total ? `${plural(total, "item")} indexed` : "No folders yet",
     progress = 1,
-    busy = false;
+    busy = false,
+    stage = "";
   if (w.paused) {
     title = "Paused";
-    detail = "Indexing is on hold";
+    detail = queued ? `${queued.toLocaleString()} files waiting` : "Indexing is on hold";
     progress = total ? analysed / total : 0;
-  } else if (phase === "indexing") {
+  } else if (phase === "discovering") {
+    title = "Finding files";
+    detail = w.path ? filename(w.path) : "Looking through your folders";
+    busy = true;
+    stage = "discover";
+    progress = 0.08;
+  } else if (phase === "indexing" || (queued > 0 && phase !== "waiting for resources")) {
     title = "Reading files";
-    detail = filename(w.path);
+    detail = `${queued.toLocaleString()} left`;
     busy = true;
-    progress = 0.15;
-  } else if (phase === "AI tagging" || (v.ai_assets && s.ai_pending > 0 && phase !== "idle")) {
+    stage = "index";
+    progress = total + queued ? total / (total + queued) : 0;
+  } else if (phase === "AI tagging" || (v.ai_assets && s.ai_pending > 0 && phase !== "idle" && phase !== "waiting for resources")) {
     title = "Tagging";
-    detail = `${analysed.toLocaleString()} of ${total.toLocaleString()} analysed`;
+    detail = `${s.ai_pending.toLocaleString()} left`;
     busy = true;
+    stage = "ai";
     progress = total ? analysed / total : 0;
   } else if (phase === "waiting for resources") {
     title = "Waiting";
@@ -177,9 +320,17 @@ async function status() {
     title = "Stopped";
     detail = phase.replace("worker stopped: ", "");
     progress = 0;
-  } else if (!v.ai_assets) {
-    detail = "AI models not installed";
+  } else if (!v.ai_assets && total) {
+    detail = `${plural(total, "item")}, AI models not installed`;
   }
+  const order = ["discover", "index", "ai"];
+  document.querySelectorAll("#engineSteps i").forEach((i) => {
+    const k = order.indexOf(i.dataset.step);
+    i.className = !stage ? (busy ? "" : "done") : k < order.indexOf(stage) ? "done" : k === order.indexOf(stage) ? "now" : "";
+  });
+  state.busy = busy;
+  if (v.data_dir && $("dataDir")) $("dataDir").textContent = v.data_dir;
+  if (v.version && $("appVersion")) $("appVersion").textContent = v.version;
   $("phase").textContent = title;
   $("phaseDetail").textContent = detail;
   $("engine").classList.toggle("busy", busy);
@@ -193,9 +344,28 @@ async function status() {
   state.lastAssets = s.assets;
   state.lastDone = s.ai_done;
   if (WALL_VIEWS.includes(state.view) && !$("viewer").open) {
-    if (changedAssets && window.scrollY < 400) await refresh();
+    // New items slot into the wall in place: tiles are reused, so nothing flickers.
+    if ((changedAssets || (state.items.length === 0 && total > 0)) && !state.selected.size) await refreshLive();
     else if (changedTags) loadTagStrip();
     updateSubtitle();
+  } else if (changedAssets && state.view === "people") {
+    state.people = null;
+  }
+}
+async function refreshLive() {
+  if (state.loading || filtersActive()) return;
+  const want = Math.min(Math.max(PAGE, state.items.length), 600);
+  const id = ++state.seq;
+  state.loading = true;
+  try {
+    const rows = await api("search", { ...filterBody(), offset: 0, limit: want });
+    if (id !== state.seq) return;
+    state.items = rows;
+    state.offset = rows.length;
+    state.done = rows.length < want;
+    renderWall(false);
+  } finally {
+    if (id === state.seq) state.loading = false;
   }
 }
 
@@ -315,8 +485,26 @@ function renderWall(animate) {
   renderEmpty();
   updateSubtitle();
 }
+const tiles = new Map(); // hash -> element, so re-renders keep loaded images in place
 function tile(it, w, h, index) {
+  const key = it.focus ? `${it.hash}@${state.special.person}` : it.hash;
+  const open = (e) => {
+    // ⌘-click or ⇧-click selects, like Finder; a plain click opens.
+    if (e && (e.metaKey || e.ctrlKey || e.shiftKey)) return toggleSelect(it.hash, tiles.get(key));
+    if (state.selected.size && e) return toggleSelect(it.hash, tiles.get(key));
+    openViewer(index);
+  };
+  const cached = tiles.get(key);
+  if (cached) {
+    cached.style.width = w + "px";
+    cached.style.height = h + "px";
+    cached.onclick = open;
+    cached.classList.toggle("selected", state.selected.has(it.hash));
+    return cached;
+  }
   const t = el("div", "tile");
+  if (tiles.size > 4000) tiles.clear();
+  tiles.set(key, t);
   t.style.width = w + "px";
   t.style.height = h + "px";
   t.tabIndex = 0;
@@ -325,12 +513,13 @@ function tile(it, w, h, index) {
   t.dataset.hash = it.hash;
   t.classList.toggle("selected", state.selected.has(it.hash));
   t.append(image(it.hash, {}, filename(it.path)));
-  const open = () => openViewer(index);
+  // In a person's photos, ring them and dim everyone else when the picture has several faces.
+  if (it.focus && it.faces > 1 && it.kind !== "video") t.append(spotlight(it.focus, w, h));
   t.onclick = open;
   t.onkeydown = (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      open();
+      t.onclick();
     }
   };
   const pick = el("button", "pick");
@@ -354,6 +543,91 @@ function tile(it, w, h, index) {
   if (it.tags) shade.append(el("div", "tags", it.tags));
   t.append(shade);
   return t;
+}
+/* ---------- tag editing ---------- */
+let vocabulary = null;
+async function loadVocabulary() {
+  if (vocabulary) return vocabulary;
+  vocabulary = await api("tags/vocabulary").catch(() => []);
+  $("tagVocabulary").replaceChildren(...vocabulary.map((v) => Object.assign(document.createElement("option"), { value: v })));
+  return vocabulary;
+}
+const editing = { hashes: [] };
+/** Tag editor for one or many pictures: remove a tag from all, add one to all. */
+async function openTagEditor(hashes) {
+  editing.hashes = [...hashes];
+  loadVocabulary();
+  await renderTagEditor();
+  if (!$("tagEditor").open) $("tagEditor").showModal();
+  $("tagEditorInput").value = "";
+  $("tagEditorInput").focus();
+}
+async function renderTagEditor() {
+  const n = editing.hashes.length;
+  if (!n) return;
+  const r = await api("tags/common?hashes=" + editing.hashes.join(","));
+  $("tagEditorTitle").textContent = n === 1 ? "Edit tags" : `Edit tags on ${n} items`;
+  $("tagEditorNote").textContent = n === 1 ? "Remove a wrong tag or add your own. Removed tags stay removed, even after analysing again." : "Changes apply to every selected item. Removed tags stay removed, even after analysing again.";
+  const list = $("tagEditorList");
+  list.replaceChildren();
+  const kinds = { ai: "Found by AI", user: "Yours", color: "Colour", format: "File type", "event-inferred": "From the event" };
+  for (const t of r.tags) {
+    const row = el("div", "tag-edit");
+    const name = el("span", "tag-edit-name", t.name);
+    const meta = el("span", "tag-edit-meta", [kinds[t.source] || "", n > 1 ? `${t.count} of ${n}` : ""].filter(Boolean).join(" · "));
+    const btns = el("span", "tag-edit-btns");
+    if (n > 1 && t.count < n) {
+      const all = el("button", "quiet", "Add to all");
+      all.type = "button";
+      all.onclick = guard(() => editTags({ add: [t.name] }));
+      btns.append(all);
+    }
+    const rm = el("button", "quiet danger-text", n > 1 ? "Remove from all" : "Remove");
+    rm.type = "button";
+    rm.onclick = guard(() => editTags({ remove: [t.name] }));
+    btns.append(rm);
+    row.append(name, meta, btns);
+    list.append(row);
+  }
+  if (!r.tags.length) list.append(el("p", "note", "No tags yet."));
+  // Quick picks: common tags people use, not already on everything.
+  const have = new Set(r.tags.filter((t) => t.count === n).map((t) => t.name));
+  const picks = (state.tagCounts || []).map((t) => t.name).filter((x) => !have.has(x)).slice(0, 10);
+  $("tagEditorSuggest").replaceChildren(...picks.map((x) => tagChip("+ " + x, "suggest", () => editTags({ add: [x] }))));
+}
+async function editTags({ add = [], remove = [] }, hashes = editing.hashes) {
+  const r = await api("tags/edit", { hashes, add, remove });
+  const what = add.length ? `Added “${add[0]}”` : `Removed “${remove[0]}”`;
+  undoable(hashes.length > 1 ? `${what} on ${plural(r.items, "item")}` : what);
+  await afterEdit();
+}
+$("tagEditorAdd").onsubmit = guard(async (e) => {
+  e.preventDefault();
+  const names = $("tagEditorInput").value.split(",").map((x) => x.trim()).filter(Boolean);
+  if (!names.length) return;
+  $("tagEditorInput").value = "";
+  await editTags({ add: names });
+});
+$("editTags").onclick = guard(() => openTagEditor(state.selected));
+$("selectAll").onclick = () => {
+  for (const it of state.items) state.selected.add(it.hash);
+  document.querySelectorAll(".tile").forEach((t) => t.classList.toggle("selected", state.selected.has(t.dataset.hash)));
+  updateSelection();
+};
+
+/** A ring around one face with the rest of the picture slightly shaded. bbox: [x, y, w, h] in 0..1. */
+function spotlight(b, w, h) {
+  const cx = (b[0] + b[2] / 2) * w;
+  const cy = (b[1] + b[3] / 2) * h;
+  const r = Math.max(b[2] * w, b[3] * h) * 0.78 + 4;
+  const ring = el("span", "spot");
+  ring.style.left = ((cx - r) / w) * 100 + "%";
+  ring.style.top = ((cy - r) / h) * 100 + "%";
+  ring.style.width = ((2 * r) / w) * 100 + "%";
+  ring.style.height = ((2 * r) / h) * 100 + "%";
+  const wrap = el("span", "spot-wrap");
+  wrap.append(ring);
+  return wrap;
 }
 function toggleSelect(hash, tileEl) {
   state.selected.has(hash) ? state.selected.delete(hash) : state.selected.add(hash);
@@ -393,9 +667,22 @@ function renderEmpty() {
     empty.append(b);
   };
   if (noScope) {
-    empty.append(el("h2", "", "Choose a folder to begin"));
-    action("Choose folder", () => browse((path) => saveRoots([...(state.config.roots || []), path], true)));
-  } else if (filtersActive()) {
+    empty.classList.add("welcome");
+    empty.append(el("div", "eyebrow", "Welcome to Tags"));
+    empty.append(el("h2", "", "Your photos, quietly organised."));
+    empty.append(el("p", "", "Choose a folder and Tags finds every photo and video in it, then reads, tags and groups them on this Mac. Nothing is uploaded and nothing is moved."));
+    action("Choose a folder", addFolder);
+    const pts = el("ul", "points");
+    for (const [b, t] of [["Private", "Runs entirely on this computer"], ["Fast", "Files appear as they are found"], ["Smart", "Tags, faces and events, on-device"]]) {
+      const li = el("li");
+      li.append(el("b", "", b), el("span", "", t));
+      pts.append(li);
+    }
+    empty.append(pts);
+    return;
+  }
+  empty.classList.remove("welcome");
+  if (filtersActive()) {
     empty.append(el("h2", "", "No matches"));
     action("Clear search", clearAll, "");
   } else if (state.view === "duplicates") {
@@ -403,7 +690,9 @@ function renderEmpty() {
   } else if (state.view === "missing") {
     empty.append(el("h2", "", "Nothing moved or deleted"));
   } else {
-    empty.append(el("h2", "", "Indexing…"));
+    empty.append(el("h2", "", "Finding your photos…"));
+    empty.append(el("p", "", "They appear here as they are read."));
+    action("Show progress", openQueue, "");
   }
 }
 function filtersActive() {
@@ -429,15 +718,36 @@ async function clearAll() {
   loadTagStrip();
   await refresh();
 }
+/** File-type tags (from the extension), shown after the descriptive tags. */
+const FORMATS = new Set(["jpeg", "png", "gif", "heic", "webp", "avif", "tiff", "bmp", "svg", "raw", "mp4", "mov", "mkv", "webm", "avi", "3gp"]);
 async function loadTagStrip() {
   if (!WALL_VIEWS.slice(0, 3).includes(state.view)) {
     $("tagStrip").replaceChildren();
+    $("colorStrip").replaceChildren();
     return;
   }
-  const tags = await api("tags").catch(() => []);
+  const [, tags] = await Promise.all([loadColorStrip(), api("tags").catch(() => [])]);
+  state.tagCounts = tags.filter((t) => !FORMATS.has(t.name));
   const strip = $("tagStrip");
   strip.replaceChildren();
-  for (const t of tags.slice(0, 22)) {
+  // File types sit at the end of the colour row, so the tag strip keeps its two rows for meaning.
+  const types = tags.filter((t) => FORMATS.has(t.name));
+  if (types.length) {
+    const row = $("colorStrip");
+    row.querySelector(".format-group")?.remove();
+    const group = el("span", "format-group");
+    for (const t of types) {
+      const on = state.special.tag === t.name;
+      group.append(tagChip(t.name, "format" + (on ? " on" : ""), async () => {
+        state.special = on ? {} : { tag: t.name, label: t.name };
+        renderActiveFilters();
+        loadTagStrip();
+        await refresh();
+      }, t.count));
+    }
+    row.append(group);
+  }
+  for (const t of state.tagCounts.slice(0, 22)) {
     const on = state.special.tag === t.name;
     strip.append(
       tagChip(t.name, (t.user ? "user " : "") + (on ? "on" : ""), async () => {
@@ -459,6 +769,11 @@ async function show(view, keepSpecial = false) {
   }
   document.querySelectorAll(".nav button[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   for (const id of ["library", "people", "events", "settings", "errors"]) $(id).hidden = true;
+  if (view !== "people" && merging.on) {
+    merging.on = false;
+    merging.ids = [];
+    $("mergeBar").hidden = true;
+  }
   window.scrollTo({ top: 0 });
   if (WALL_VIEWS.includes(view)) {
     $("library").hidden = false;
@@ -475,6 +790,7 @@ async function show(view, keepSpecial = false) {
   } else if (view === "settings") {
     $("settings").hidden = false;
     renderThemes();
+    renderPrefs();
     await renderSettings();
   } else if (view === "errors") {
     $("errors").hidden = false;
@@ -513,30 +829,226 @@ function inlineName(current, placeholder, save) {
   };
   return b;
 }
+const merging = { on: false, ids: [] };
 async function renderPeople() {
-  const list = await api("people");
+  const [list, ideas] = await Promise.all([api("people"), api("people/suggestions").catch(() => [])]);
   state.people = list;
   const often = list.filter((p) => p.count > 1 || p.name);
   const once = list.filter((p) => !(p.count > 1 || p.name));
   $("peopleMeta").textContent = list.length ? plural(list.length, "person", "people") : "";
+  $("mergeMode").hidden = list.length < 2;
+  $("mergeMode").textContent = merging.on ? "Done" : "Merge…";
+  $("people").classList.toggle("merging", merging.on);
   const card = (p) => {
-    const c = el("div", "person");
+    const c = el("div", "person" + (merging.ids.includes(p.id) ? " picked" : ""));
     const face = el("button", "face");
     face.type = "button";
-    face.setAttribute("aria-label", `Show photos of ${p.name || "this person"}`);
+    face.setAttribute("aria-label", merging.on ? `Select ${p.name || "this person"}` : `Show photos of ${p.name || "this person"}`);
     face.append(image(p.hash, { face: p.face }, ""));
-    face.onclick = guard(() => filterBy({ person: p.id, label: p.name || "this person" }));
+    face.onclick = guard(() => {
+      if (!merging.on) return filterBy({ person: p.id, label: p.name || "this person" });
+      const i = merging.ids.indexOf(p.id);
+      i >= 0 ? merging.ids.splice(i, 1) : merging.ids.push(p.id);
+      c.classList.toggle("picked", i < 0);
+      mergeBar();
+    });
     const name = el("div", "pname" + (p.name ? "" : " unnamed"));
     name.append(inlineName(p.name, "Add a name", async (v) => {
       await api("person", { id: p.id, name: v });
       await renderPeople();
     }));
-    c.append(face, name, el("div", "psub", plural(p.count, "photo")));
+    const same = el("button", "same-as", "Same as…");
+    same.type = "button";
+    same.title = "This is the same person as someone else";
+    same.onclick = guard(() => sameAs(p, renderPeople));
+    const acts = el("div", "person-acts");
+    acts.append(same);
+    if (p.merged > 0) {
+      const un = el("button", "same-as", "Unmerge…");
+      un.type = "button";
+      un.title = "Take out people that were combined into this one";
+      un.onclick = guard(() => unmergeSheet(p));
+      acts.append(un);
+    }
+    c.append(face, name, el("div", "psub", plural(p.count, "photo")), acts);
+    // Drag a face onto another to say they are the same person.
+    if (!merging.on) {
+      face.draggable = true;
+      face.addEventListener("dragstart", (e) => {
+        e.dataTransfer.setData("text/x-person", String(p.id));
+        e.dataTransfer.effectAllowed = "move";
+        c.classList.add("dragging");
+        $("people").classList.add("drag-active");
+      });
+      face.addEventListener("dragend", () => {
+        c.classList.remove("dragging");
+        $("people").classList.remove("drag-active");
+        document.querySelectorAll(".person.drop").forEach((x) => x.classList.remove("drop"));
+      });
+      c.addEventListener("dragover", (e) => {
+        if (![...e.dataTransfer.types].includes("text/x-person") || c.classList.contains("dragging")) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        c.classList.add("drop");
+      });
+      c.addEventListener("dragleave", (e) => {
+        if (!c.contains(e.relatedTarget)) c.classList.remove("drop");
+      });
+      c.addEventListener("drop", guard(async (e) => {
+        e.preventDefault();
+        c.classList.remove("drop");
+        const id = Number(e.dataTransfer.getData("text/x-person"));
+        const other = state.people.find((x) => x.id === id);
+        if (!other || other.id === p.id) return;
+        // The person dropped on keeps their name unless only the dragged one has one.
+        const [into, from] = p.name || !other.name ? [p, other] : [other, p];
+        await mergeInto(into, [from]);
+      }));
+    }
     return c;
   };
+  // "Might be the same person": near misses the automatic grouping left apart.
+  const box = $("mergeIdeas");
+  box.replaceChildren();
+  box.hidden = !ideas.length || merging.on;
+  if (ideas.length) {
+    box.append(el("h2", "section-title", "Might be the same person"));
+    const row = el("div", "ideas");
+    for (const s of ideas.slice(0, 6)) {
+      const idea = el("div", "idea");
+      const pair = el("div", "pair");
+      for (const p of [s.a, s.b]) {
+        const f = el("span", "face");
+        f.append(image(p.hash, { face: p.face }, ""));
+        f.title = `${p.name || "Unnamed"} · ${plural(p.count, "photo")}`;
+        pair.append(f);
+      }
+      const yes = el("button", "primary", "Same person");
+      yes.type = "button";
+      yes.onclick = guard(async () => {
+        const [into, from] = keeper(s.a, s.b);
+        await mergeInto(into, [from]);
+      });
+      const no = el("button", "quiet", "Not the same");
+      no.type = "button";
+      no.onclick = guard(async () => {
+        await api("people/not-same", { a: s.a.id, b: s.b.id });
+        undoable("Kept apart");
+        await renderPeople();
+      });
+      const acts = el("div", "idea-actions");
+      acts.append(yes, no);
+      idea.append(pair, acts);
+      row.append(idea);
+    }
+    box.append(row);
+  }
   $("peopleGrid").replaceChildren(...often.map(card));
   $("peopleOnce").replaceChildren(...once.map(card));
   $("onceTitle").hidden = !once.length || !often.length;
+  mergeBar();
+}
+/** Which of two people survives a merge: the named one, else the one with more photos. */
+function keeper(a, b) {
+  const score = (p) => (p.name ? 1e9 : 0) + p.count;
+  return score(a) >= score(b) ? [a, b] : [b, a];
+}
+function mergeBar() {
+  const bar = $("mergeBar");
+  bar.hidden = !merging.on;
+  const n = merging.ids.length;
+  $("mergeCount").textContent = n ? `${plural(n, "person", "people")} selected` : "Select the faces that are one person";
+  $("mergeGo").disabled = n < 2;
+}
+$("mergeMode").onclick = guard(async () => {
+  merging.on = !merging.on;
+  merging.ids = [];
+  await renderPeople();
+});
+$("mergeCancel").onclick = guard(async () => {
+  merging.on = false;
+  merging.ids = [];
+  await renderPeople();
+});
+$("mergeGo").onclick = guard(async () => {
+  const chosen = merging.ids.map((id) => state.people.find((p) => p.id === id)).filter(Boolean);
+  if (chosen.length < 2) return;
+  const into = chosen.reduce((a, b) => keeper(a, b)[0]);
+  merging.on = false;
+  merging.ids = [];
+  await mergeInto(into, chosen.filter((p) => p !== into));
+});
+/** Combine people into `into`, with Undo on the toast. */
+async function mergeInto(into, from, after) {
+  const r = await api("people/merge", { into: into.id, from: from.map((p) => p.id) });
+  state.people = null;
+  const who = into.name || from.find((p) => p.name)?.name;
+  undoable(who ? `Merged into ${who}` : `Merged ${plural(from.length + 1, "person", "people")} into one`);
+  if (after) await after();
+  else if (state.view === "people") await renderPeople();
+  return r;
+}
+/** People that were merged into `person`, each with an Unmerge button. */
+async function unmergeSheet(person) {
+  const d = $("unmergeSheet");
+  $("unmergeFace").replaceChildren(image(person.hash, { face: person.face }, ""));
+  $("unmergeTitle").textContent = person.name ? `Unmerge from ${person.name}` : "Unmerge";
+  const list = $("unmergeList");
+  const fill = async () => {
+    const rows = await api("people/merges?id=" + person.id);
+    list.replaceChildren();
+    if (!rows.length) list.append(el("p", "note", "Nothing left to take out."));
+    for (const m of rows) {
+      const row = el("div", "same-row");
+      const f = el("span", "face");
+      f.append(image(m.hash, { face: m.face }, ""));
+      const t = el("span", "same-text");
+      t.append(el("b", "", m.name || "Unnamed"), el("span", "", `${plural(m.faces, "face")} · merged ${new Date(m.created * 1000).toLocaleDateString()}`));
+      const b = el("button", "quiet", "Unmerge");
+      b.type = "button";
+      b.onclick = guard(async () => {
+        await api("people/unmerge", { merge: m.merge });
+        toast(`${m.name || "That person"} is separate again`);
+        state.people = null;
+        await fill();
+        if (state.view === "people") await renderPeople();
+      });
+      row.append(f, t, b);
+      list.append(row);
+    }
+  };
+  list.replaceChildren(el("p", "note", "Loading…"));
+  if (!d.open) d.showModal();
+  await fill();
+}
+/** "Same as…": pick who this person really is; the most alike people are listed first. */
+async function sameAs(person, after) {
+  const d = $("sameAs");
+  const list = $("sameAsList");
+  $("sameAsFace").replaceChildren(image(person.hash, { face: person.face }, ""));
+  $("sameAsTitle").textContent = person.name ? `${person.name} is the same as…` : "This person is the same as…";
+  list.replaceChildren(el("p", "note", "Comparing faces…"));
+  if (!d.open) d.showModal();
+  const others = await api("people/similar?id=" + person.id);
+  list.replaceChildren();
+  if (!others.length) list.append(el("p", "note", "Nobody else yet."));
+  for (const o of others) {
+    const b = el("button", "same-row");
+    b.type = "button";
+    const f = el("span", "face");
+    f.append(image(o.hash, { face: o.face }, ""));
+    const t = el("span", "same-text");
+    t.append(el("b", "", o.name || "Unnamed"), el("span", "", plural(o.count, "photo")));
+    b.append(f, t);
+    if (o.similarity >= 0.36) b.append(el("span", "likely", "Likely match"));
+    else if (o.similarity >= 0.26) b.append(el("span", "likely maybe", "Possible"));
+    b.onclick = guard(async () => {
+      const [into, from] = keeper(o, person);
+      d.close();
+      await mergeInto(into, [from], after);
+    });
+    list.append(b);
+  }
 }
 
 /* ---------- events ---------- */
@@ -594,26 +1106,270 @@ async function openViewer(index) {
     video.playsInline = true;
     video.preload = "metadata";
     video.poster = previewUrl(it.hash, { size: "large" });
-    video.src = "/api/file?" + new URLSearchParams({ hash: it.hash, token });
+    video.src = "/api/file?" + new URLSearchParams({ hash: it.hash });
     stage.append(video);
+    zoom.img = null;
+    zoom.s = 1;
+    $("stage").classList.remove("zoomed");
   } else {
-    // Show the cached grid thumbnail at once, then swap in the sharp version.
+    // Cached thumbnail at once, then the 1600 px preview, then the original at full
+    // resolution (formats the web view draws), each swapped in only once decoded.
     const img = el("img");
     img.alt = filename(it.path);
+    img.draggable = false;
     img.src = previewUrl(it.hash);
-    const large = new Image();
-    large.onload = () => {
-      if (state.viewerIndex === index) img.src = large.src;
+    const swap = (url, full) => {
+      const next = new Image();
+      next.src = url;
+      return next.decode().then(
+        () => {
+          if (state.viewerIndex !== index || zoom.img !== img || (img.dataset.full && !full)) return;
+          img.src = next.src;
+          if (full) img.dataset.full = "1";
+        },
+        () => {},
+      );
     };
-    large.src = previewUrl(it.hash, { size: "large" });
-    stage.append(img);
+    stage.append(img, zoomBar());
+    zoom.attach(img, it);
+    swap(previewUrl(it.hash, { size: "large" }), false).then(() => {
+      if (sharpOriginal(it)) swap("/api/file?" + new URLSearchParams({ hash: it.hash }), true);
+    });
+  }
+  // Warm the neighbours so the arrow keys feel instant.
+  for (const n of [index + 1, index - 1]) {
+    const x = state.items[n];
+    if (x && x.kind !== "video") new Image().src = previewUrl(x.hash, { size: "large" });
   }
   await renderPanel(it.hash);
   if (index >= state.items.length - 3 && !state.done) loadMore();
 }
+/** Show the original file straight away when it is sharper than the 1600 px preview, the web
+ * view can draw it, and it isn't huge (those load when zoomed in). */
+function sharpOriginal(it) {
+  const ext = (it.path || "").split(".").pop().toLowerCase();
+  const drawable = ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff"].includes(ext);
+  return drawable && Math.max(it.width || 0, it.height || 0) > 1600 && (it.width || 0) * (it.height || 0) <= 60e6 && (it.size || 0) <= 80e6;
+}
+/* Zoom and pan. Pinch, ⌘/Ctrl-scroll or +/− zoom around the pointer; double-click toggles
+   between fit and 2×; drag or scroll to pan while zoomed; 0 fits again. Past the preview's
+   sharpness the original file is loaded (formats the web view can draw). */
+const zoom = {
+  img: null,
+  item: null,
+  s: 1,
+  x: 0,
+  y: 0,
+  attach(img, item) {
+    Object.assign(this, { img, item, s: 1, x: 0, y: 0 });
+    this.apply(false);
+  },
+  reset() {
+    if (this.img) {
+      this.s = 1;
+      this.x = this.y = 0;
+      this.apply(true);
+    }
+  },
+  /** Scale by `f` keeping the stage point (cx, cy) fixed. */
+  by(f, cx, cy) {
+    if (!this.img) return;
+    const r = $("stageMedia").getBoundingClientRect();
+    if (cx === undefined) [cx, cy] = [r.left + r.width / 2, r.top + r.height / 2];
+    const next = Math.min(12, Math.max(1, this.s * f));
+    const k = next / this.s;
+    const ox = cx - (r.left + r.width / 2);
+    const oy = cy - (r.top + r.height / 2);
+    this.x = ox - (ox - this.x) * k;
+    this.y = oy - (oy - this.y) * k;
+    this.s = next;
+    this.apply(false);
+  },
+  pan(dx, dy) {
+    if (this.s <= 1) return;
+    this.x += dx;
+    this.y += dy;
+    this.apply(false);
+  },
+  apply(animate) {
+    const img = this.img;
+    if (!img) return;
+    if (this.s <= 1.001) this.s = 1;
+    // Keep the picture over the stage: no panning past its edges.
+    const w = img.offsetWidth * this.s;
+    const h = img.offsetHeight * this.s;
+    const r = $("stageMedia").getBoundingClientRect();
+    const mx = Math.max(0, (w - r.width) / 2);
+    const my = Math.max(0, (h - r.height) / 2);
+    this.x = this.s === 1 ? 0 : Math.min(mx, Math.max(-mx, this.x));
+    this.y = this.s === 1 ? 0 : Math.min(my, Math.max(-my, this.y));
+    img.style.transition = animate ? "transform 0.25s var(--ease)" : "none";
+    img.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.s})`;
+    $("stage").classList.toggle("zoomed", this.s > 1);
+    const pct = $("zoomPct");
+    if (pct) pct.textContent = this.s === 1 ? "Fit" : `${Math.round(this.s * 100)}%`;
+    // Shown larger than the 1600 px preview: switch to the original once.
+    if (this.s > 1.2 && !img.dataset.full && this.item?.kind === "image") {
+      img.dataset.full = "1";
+      const full = new Image();
+      full.onload = () => {
+        if (this.img === img) img.src = full.src;
+      };
+      full.src = "/api/file?" + new URLSearchParams({ hash: this.item.hash });
+    }
+  },
+};
+function zoomBar() {
+  const bar = el("div", "zoom-bar");
+  const b = (label, title, fn) => {
+    const x = el("button", "", label);
+    x.type = "button";
+    x.title = title;
+    x.onclick = (e) => {
+      e.stopPropagation();
+      fn();
+    };
+    return x;
+  };
+  const pct = el("span", "zoom-pct", "Fit");
+  pct.id = "zoomPct";
+  bar.append(b("−", "Zoom out (−)", () => zoom.by(1 / 1.5)), pct, b("+", "Zoom in (+)", () => zoom.by(1.5)), b("Fit", "Fit to window (0)", () => zoom.reset()));
+  return bar;
+}
+(() => {
+  const stage = $("stage");
+  // Over the picture the wheel works like a map: a mouse wheel or a pinch zooms around the
+  // pointer; a two-finger trackpad swipe pans once zoomed in. The side panel scrolls as usual.
+  const mouseWheel = (e) => e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY));
+  stage.addEventListener(
+    "wheel",
+    (e) => {
+      if (!zoom.img || !$("viewer").open) return;
+      e.preventDefault();
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      if (e.ctrlKey || e.metaKey) {
+        // Trackpad pinch arrives as a wheel with ctrlKey: small, smooth steps.
+        zoom.by(Math.exp(-dy * 0.012), e.clientX, e.clientY);
+      } else if (zoom.s > 1 && !mouseWheel(e)) {
+        zoom.pan(-e.deltaX, -e.deltaY);
+      } else {
+        zoom.by(Math.exp(-Math.max(-120, Math.min(120, dy)) * 0.0045), e.clientX, e.clientY);
+      }
+    },
+    { passive: false },
+  );
+  // Touch screens: two fingers pinch and move, one finger pans when zoomed in.
+  const touches = new Map();
+  let pinch = null;
+  stage.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "touch" || !zoom.img) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    stage.setPointerCapture?.(e.pointerId);
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+    }
+  });
+  stage.addEventListener("pointermove", (e) => {
+    const t = touches.get(e.pointerId);
+    if (!t) return;
+    e.preventDefault();
+    const dx = e.clientX - t.x;
+    const dy = e.clientY - t.y;
+    t.x = e.clientX;
+    t.y = e.clientY;
+    if (touches.size >= 2 && pinch) {
+      const [a, b] = [...touches.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const cx = (a.x + b.x) / 2;
+      const cy = (a.y + b.y) / 2;
+      zoom.by(d / pinch.d, cx, cy);
+      zoom.pan(cx - pinch.cx, cy - pinch.cy);
+      pinch = { d, cx, cy };
+    } else if (touches.size === 1 && zoom.s > 1) {
+      zoom.pan(dx, dy);
+    }
+  });
+  const lift = (e) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
+  };
+  stage.addEventListener("pointerup", lift);
+  stage.addEventListener("pointercancel", lift);
+  // Trackpad pinch in WebKit arrives as gesture events.
+  // Older WebKit sends pinches as gesture events instead of ctrl-wheel; use them only then.
+  let base = 1;
+  let viaWheel = false;
+  stage.addEventListener("wheel", (e) => e.ctrlKey && (viaWheel = true), { passive: true });
+  stage.addEventListener("gesturestart", (e) => {
+    e.preventDefault();
+    base = zoom.s;
+  });
+  stage.addEventListener("gesturechange", (e) => {
+    e.preventDefault();
+    if (!viaWheel) zoom.by((base * e.scale) / zoom.s, e.clientX, e.clientY);
+  });
+  stage.addEventListener("gestureend", (e) => e.preventDefault());
+  stage.addEventListener("dblclick", (e) => {
+    if (!zoom.img || e.target !== zoom.img) return;
+    if (zoom.s > 1) zoom.reset();
+    else {
+      zoom.by(2, e.clientX, e.clientY);
+      zoom.img.style.transition = "transform 0.25s var(--ease)";
+    }
+  });
+  let drag = null;
+  stage.addEventListener("mousedown", (e) => {
+    if (zoom.s > 1 && e.target === zoom.img && e.button === 0) {
+      drag = { x: e.clientX, y: e.clientY, moved: false };
+      stage.classList.add("panning");
+      e.preventDefault();
+    }
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!drag) return;
+    zoom.pan(e.clientX - drag.x, e.clientY - drag.y);
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+  });
+  window.addEventListener("mouseup", () => {
+    drag = null;
+    stage.classList.remove("panning");
+  });
+  window.addEventListener("resize", () => zoom.img && zoom.apply(false));
+})();
+/** Short quality label from pixel size, by the longer side (same rule as the library tags). */
+function quality(w, h) {
+  const m = Math.max(w || 0, h || 0);
+  return !m ? "" : m >= 7680 ? "8K" : m >= 3840 ? "4K" : m >= 1920 ? "Full HD" : m >= 1280 ? "HD" : "SD";
+}
 function step(delta) {
   const next = state.viewerIndex + delta;
   if (next >= 0 && next < state.items.length) openViewer(next).catch((e) => toast(e.message));
+}
+/* Viewer sections. Tags and the actions always show; the rest fold. Which ones are open is
+   kept while Tags runs, so moving to the next photo keeps them, and starts closed at launch. */
+const openFolds = new Set();
+function fold(key, title, hint = "") {
+  const s = el("section", "fold" + (openFolds.has(key) ? " open" : ""));
+  const head = el("button", "fold-head");
+  head.type = "button";
+  head.setAttribute("aria-expanded", String(openFolds.has(key)));
+  const h = el("span", "fold-hint", hint);
+  head.append(el("span", "fold-title", title), h, svg('<path d="m9 6 6 6-6 6"/>'));
+  const inner = el("div", "fold-inner");
+  const body = el("div", "fold-body");
+  body.append(inner);
+  Element.prototype.append.call(s, head, body);
+  s.append = (...n) => inner.append(...n);
+  s.hint = (x) => (h.textContent = x);
+  head.onclick = () => {
+    const on = !openFolds.has(key);
+    on ? openFolds.add(key) : openFolds.delete(key);
+    s.classList.toggle("open", on);
+    head.setAttribute("aria-expanded", String(on));
+  };
+  return s;
 }
 function section(title) {
   const s = el("section");
@@ -639,90 +1395,203 @@ async function renderPanel(hash) {
   const present = a.paths.filter((p) => p.present);
   const head = el("div");
   head.append(el("h2", "", filename(present[0]?.path || a.paths[0]?.path)));
+  const badges = el("div", "badges");
+  const q = quality(a.width, a.height);
+  if (q) {
+    const qb = el("span", "badge q-" + q.replace(/\s/g, "").toLowerCase(), q);
+    qb.title = `${a.width.toLocaleString()} × ${a.height.toLocaleString()} pixels`;
+    badges.append(qb);
+  }
+  if (a.width && a.kind !== "video") badges.append(el("span", "badge", `${((a.width * a.height) / 1e6).toFixed(1)} MP`));
+  const ext = (present[0]?.path || a.paths[0]?.path || "").split(".").pop();
+  if (ext && ext.length <= 5) badges.append(el("span", "badge", ext.toUpperCase()));
+  if (a.kind === "video" && a.duration) badges.append(el("span", "badge", duration(a.duration)));
+  if (badges.childElementCount) head.append(badges);
   head.append(el("div", "taken", a.capture_ts ? `${day(a.capture_ts)}, ${fmtTime.format(a.capture_ts * 1000)}` : "Date unknown"));
   if (a.caption) head.append(el("p", "caption", a.caption));
   panel.append(head);
 
-  // Tags
+  // Tags: every chip can be removed (a wrong AI guess included), and removals stick.
   const tagSec = section("Tags");
   const chips = el("div", "chips");
-  const order = { user: 0, ai: 1, "event-inferred": 2, metadata: 3 };
-  // File facts (size band, orientation, date) live under Details; chips show meaning.
-  const tags = [...a.tags].filter((t) => t.name !== "no detected faces" && t.source !== "metadata").sort((x, y) => order[x.source] - order[y.source] || y.confidence - x.confidence);
+  const order = { user: 0, ai: 1, "event-inferred": 2, format: 3, metadata: 4 };
+  // File facts (size band, orientation, date) live under Details; colours have their own row.
+  const tags = [...a.tags].filter((t) => t.name !== "no detected faces" && t.source !== "metadata" && t.source !== "color" && t.source !== "place").sort((x, y) => (order[x.source] ?? 5) - (order[y.source] ?? 5) || y.confidence - x.confidence);
   for (const t of tags) {
-    const kind = t.source === "user" ? "user" : t.source === "metadata" ? "meta" : t.source === "event-inferred" ? "event" : "";
+    const kind = t.source === "user" ? "user" : t.source === "format" ? "format" : t.source === "event-inferred" ? "event" : "";
     const chip = tagChip(t.name, kind, () => {
       $("viewer").close();
       return filterBy({ tag: t.name, label: t.name });
     });
-    chip.title = t.source === "ai" ? `Suggested by on-device AI` : t.source === "user" ? "Added by you" : t.source === "metadata" ? "From the file" : "From the event";
-    if (t.source === "user") {
-      const x = el("span", "x", "×");
-      x.setAttribute("role", "button");
-      x.setAttribute("aria-label", `Remove ${t.name}`);
-      x.onclick = guard(async (e) => {
-        e.stopPropagation();
-        await api("tag", { hash, name: t.name, remove: true });
-        await renderPanel(hash);
-      });
-      chip.append(x);
-    }
+    chip.title = t.source === "ai" ? `Found by on-device AI (${Math.round(t.confidence * 100)}% sure)` : t.source === "user" ? "Added by you" : t.source === "format" ? "File type" : "From the event";
+    const x = el("span", "x", "×");
+    x.setAttribute("role", "button");
+    x.title = `Remove “${t.name}”`;
+    x.setAttribute("aria-label", `Remove ${t.name}`);
+    x.onclick = guard(async (e) => {
+      e.stopPropagation();
+      await editTags({ remove: [t.name] }, [hash]);
+    });
+    chip.append(x);
     chips.append(chip);
   }
   const add = el("form", "add-tag");
   const input = el("input");
-  input.placeholder = "Add your own tag";
-  input.setAttribute("aria-label", "Add your own tag");
-  add.append(input);
+  input.placeholder = "Add a tag";
+  input.setAttribute("aria-label", "Add a tag");
+  input.setAttribute("list", "tagVocabulary");
+  input.onfocus = () => loadVocabulary();
+  const more = el("button", "quiet", "Edit tags…");
+  more.type = "button";
+  more.onclick = guard(() => openTagEditor([hash]));
+  add.append(input, more);
   add.onsubmit = guard(async (e) => {
     e.preventDefault();
-    if (!input.value.trim()) return;
-    await api("tag", { hash, name: input.value.trim() });
-    await renderPanel(hash);
-    loadTagStrip();
+    const names = input.value.split(",").map((x) => x.trim()).filter(Boolean);
+    if (!names.length) return;
+    await editTags({ add: names }, [hash]);
   });
   tagSec.append(chips, add);
   panel.append(tagSec);
 
   // People
   if (a.faces.length) {
-    const ps = section("People");
+    const named = [...new Set(a.faces.map((f) => f.name).filter(Boolean))];
+    const unnamed = a.faces.filter((f) => !f.name).length;
+    const ps = fold("people", "People", [named.slice(0, 2).join(", ") + (named.length > 2 ? ` +${named.length - 2}` : ""), unnamed ? `${unnamed} unnamed` : ""].filter(Boolean).join(" · "));
     const faces = el("div", "faces");
     const people = state.people || (state.people = await api("people").catch(() => []));
+    const personOf = (f) => people.find((x) => x.id === f.person_id) || { id: f.person_id, name: f.name, hash, face: f.id, count: 1 };
     for (const f of a.faces) {
       const chip = el("div", "face-chip");
-      chip.append(image(hash, { face: f.id }, f.name || "Unnamed person"));
+      const avatar = el("span", "face-avatar");
+      avatar.append(image(hash, { face: f.id }, f.name || "Unnamed person"));
+      avatar.title = "Drag onto another face to say they're the same person";
+      chip.append(avatar);
       chip.append(inlineName(f.name, "Add a name", async (v) => {
         await api("person", { id: f.person_id, name: v });
         state.people = null;
         await renderPanel(hash);
       }));
-      const fix = el("select");
-      fix.setAttribute("aria-label", "Correct this person");
-      fix.append(new Option("Change", ""));
+      const acts = el("div", "face-acts");
+      const same = el("button", "mini", "Same as…");
+      same.type = "button";
+      same.title = "This is someone who already has a profile";
+      same.onclick = guard(() => sameAs(personOf(f), () => renderPanel(hash)));
+      const notFace = el("button", "mini", "Not a face");
+      notFace.type = "button";
+      notFace.title = "Remove this detection (a poster, statue or pattern). Analysing again won't bring it back.";
+      notFace.onclick = guard(async () => {
+        await api("face/remove", { face_id: f.id });
+        state.people = null;
+        undoable("Face removed");
+        await renderPanel(hash);
+      });
+      const fix = el("select", "mini-select");
+      fix.setAttribute("aria-label", "Move this face to another person");
+      fix.append(new Option("Move to…", ""));
       for (const p of people.filter((p) => p.id !== f.person_id && p.name)) fix.append(new Option(p.name, p.id));
       fix.append(new Option("Someone new", "0"));
       fix.onchange = guard(async () => {
         if (fix.value === "") return;
         await api("face-reassign", { face_id: f.id, person_id: Number(fix.value), name: "" });
         state.people = null;
+        undoable("Face moved");
         await renderPanel(hash);
       });
-      chip.append(fix);
+      acts.append(same, notFace, fix);
+      chip.append(acts);
+      // Drag one face onto another in this picture: they're the same person.
+      avatar.draggable = true;
+      avatar.addEventListener("dragstart", (e) => {
+        e.dataTransfer.setData("text/x-face", String(f.person_id));
+        e.dataTransfer.effectAllowed = "move";
+        chip.classList.add("dragging");
+      });
+      avatar.addEventListener("dragend", () => {
+        chip.classList.remove("dragging");
+        faces.querySelectorAll(".drop").forEach((x) => x.classList.remove("drop"));
+      });
+      chip.addEventListener("dragover", (e) => {
+        if (![...e.dataTransfer.types].includes("text/x-face") || chip.classList.contains("dragging")) return;
+        e.preventDefault();
+        chip.classList.add("drop");
+      });
+      chip.addEventListener("dragleave", (e) => !chip.contains(e.relatedTarget) && chip.classList.remove("drop"));
+      chip.addEventListener("drop", guard(async (e) => {
+        e.preventDefault();
+        chip.classList.remove("drop");
+        const from = Number(e.dataTransfer.getData("text/x-face"));
+        if (!from || from === f.person_id) return toast("Already the same person");
+        const other = a.faces.find((x) => x.person_id === from);
+        const [into, gone] = keeper(personOf(f), other ? personOf(other) : { id: from, name: "", count: 1 });
+        await mergeInto(into, [gone], () => renderPanel(hash));
+      }));
       faces.append(chip);
     }
     ps.append(faces);
+    if (a.faces.length > 1) ps.append(el("p", "note face-hint", "Drag a face onto another to merge them into one person."));
     panel.append(ps);
   }
 
   // Details
-  const det = section("Details");
+  const det = fold("details", "Details", [a.width ? `${a.width.toLocaleString()} × ${a.height.toLocaleString()}` : "", size(a.size)].filter(Boolean).join(" · "));
   const swatches = el("div", "swatches");
-  for (const c of (a.colors || "").split(",").filter(Boolean)) {
-    const s = el("span");
-    s.style.background = /^#[0-9a-f]{6}$/i.test(c) ? c : "transparent";
+  for (const c of (a.colors || "").split(",").filter((x) => /^#[0-9a-f]{6}$/i.test(x))) {
+    const s = el("button", "swatch-btn");
+    s.type = "button";
+    s.style.background = c;
+    const value = () => colorAs(c, prefs.get("colorCopy", "hex"));
+    s.title = `${value()}: click to copy`;
+    s.setAttribute("aria-label", `Copy ${value()}`);
+    s.onmouseenter = () => (s.title = `${value()}: click to copy`);
+    s.onclick = guard(async () => {
+      await copyText(value());
+      s.classList.add("copied");
+      setTimeout(() => s.classList.remove("copied"), 900);
+      toast(`Copied ${value()}`);
+    });
     swatches.append(s);
   }
+  // Named colours measured from the pixels, with the share of the picture each covers.
+  const colourTags = a.tags.filter((t) => t.source === "color").sort((x, y) => y.confidence - x.confidence);
+  const colourNames = el("div", "colour-names");
+  for (const t of colourTags) {
+    const chip = tagChip(t.name, "colour", () => {
+      $("viewer").close();
+      return filterBy({ tag: t.name, label: t.name });
+    });
+    if (!["black and white", "colorful"].includes(t.name)) chip.prepend(Object.assign(el("i", "dot-colour"), { style: `--c: ${t.name}` }));
+    chip.title = `${Math.round(t.confidence * 100)}% of the picture`;
+    colourNames.append(chip);
+  }
+  // Place: the town named offline from GPS, plus everything taken within about 1 km.
+  let where = "";
+  if (a.lat != null) {
+    where = el("div", "place-cell");
+    const names = a.tags.filter((t) => t.source === "place").map((t) => t.name);
+    if (names.length) {
+      const chips = el("div", "chips");
+      for (const n of names) chips.append(tagChip(n, "place", () => {
+        $("viewer").close();
+        return filterBy({ tag: n, label: n });
+      }));
+      where.append(chips);
+    }
+    const row = el("div", "place-row");
+    row.append(el("span", "coords", `${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`));
+    const near = el("button", "link", "Photos taken nearby");
+    near.type = "button";
+    near.onclick = guard(() => {
+      $("viewer").close();
+      return filterBy({ near: hash, label: names[0] ? `near ${names[0]}` : "nearby" });
+    });
+    row.append(near);
+    where.append(row);
+  }
+  const colourCell = el("div", "colour-cell");
+  if (swatches.childElementCount) colourCell.append(swatches);
+  if (colourNames.childElementCount) colourCell.append(colourNames);
   det.append(
     facts([
       ["Type", a.kind === "video" ? `Video, ${duration(a.duration)}` : "Photo"],
@@ -731,14 +1600,26 @@ async function renderPanel(hash) {
       ["Camera", a.device.trim()],
       ["Codec", a.codec],
       ["Date from", a.date_source.replace(" (fallback)", "").replace("exif (local wall time)", "camera metadata").replace("filesystem modified", "file modified time").replace("container", "video metadata")],
-      ["Location", a.lat != null ? `${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}` : ""],
-      ["Colours", swatches.childElementCount ? swatches : ""],
+      ["Place", where],
+      ["Quality", q ? `${q}${a.width ? ` · ${((a.width * a.height) / 1e6).toFixed(1)} megapixels` : ""}` : ""],
+      ["Colours", colourCell.childElementCount ? colourCell : ""],
     ]),
   );
   panel.append(det);
+  // Camera settings and file dates, read from the file when the viewer opens.
+  const meta = fold("camera", "Camera & file", a.device.trim());
+  panel.append(meta);
+  api("metadata?hash=" + encodeURIComponent(hash))
+    .then((m) => {
+      if (state.items[state.viewerIndex]?.hash !== hash) return;
+      const when = (t) => (t ? `${day(t)}, ${fmtTime.format(t * 1000)}` : "");
+      const rows = [...m.camera, ["File name", m.name], ["Format", m.format], ["Created", when(m.created)], ["Modified", when(m.modified)]];
+      meta.append(facts(rows));
+    })
+    .catch(() => meta.remove());
 
   // Similar
-  const sim = section("Looks similar");
+  const sim = fold("similar", "Looks similar");
   const grid = el("div", "similar");
   sim.append(grid);
   panel.append(sim);
@@ -746,6 +1627,7 @@ async function renderPanel(hash) {
     .then((list) => {
       const others = list.filter((s) => s.hash !== hash).slice(0, 9);
       if (!others.length) return sim.remove();
+      sim.hint(String(others.length));
       for (const s of others) {
         const b = el("button");
         b.type = "button";
@@ -763,7 +1645,8 @@ async function renderPanel(hash) {
     .catch(() => sim.remove());
 
   // Files
-  const files = section(a.paths.length > 1 ? `Stored in ${a.paths.length} places` : "Stored at");
+  const where0 = (present[0]?.path || a.paths[0]?.path || "").split("/").slice(-2, -1)[0] || "";
+  const files = fold("files", a.paths.length > 1 ? `Stored in ${a.paths.length} places` : "Stored at", where0);
   const paths = el("div", "paths");
   for (const p of a.paths) {
     const row = el("div");
@@ -773,32 +1656,7 @@ async function renderPanel(hash) {
   files.append(paths);
   panel.append(files);
 
-  // Actions + technical
-  const act = section("");
-  const actions = el("div", "actions");
-  const mk = (label, fn, cls = "quiet") => {
-    const b = el("button", cls, label);
-    b.type = "button";
-    b.onclick = guard(fn);
-    return b;
-  };
-  actions.append(
-    mk(state.selected.has(hash) ? "Selected" : "Select", async () => {
-      toggleSelect(hash, document.querySelector(`.tile[data-hash="${hash}"]`));
-      await renderPanel(hash);
-    }),
-    mk("Check file integrity", async () => {
-      const r = await api("verify", { hash });
-      toast(r.match ? "Intact. The file matches its fingerprint exactly." : "This file has changed since it was indexed.");
-    }),
-    mk("Analyse again", async () => {
-      await api("retry-ai", { hash });
-      toast("Queued for analysis");
-    }),
-  );
-  act.append(actions);
-  const tech = el("details");
-  tech.append(el("summary", "", "Technical details"));
+  const tech = fold("tech", "Technical details", a.ai_state === "done" ? "" : a.ai_state);
   tech.append(
     facts([
       ["Content hash", a.hash],
@@ -809,7 +1667,63 @@ async function renderPanel(hash) {
       ...a.history.slice(0, 6).map((h) => [new Date(h.observed * 1000).toLocaleDateString(), `${h.action}: ${h.path}`]),
     ]),
   );
-  act.append(tech);
+  panel.append(tech);
+
+  // Actions, always shown at the bottom.
+  const act = section("");
+  act.classList.add("act-sec");
+  const actions = el("div", "actions");
+  const AICON = {
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+    inspect: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+    select: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+    finder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+    verify: '<path d="M12 3.5 5 6.5v5c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9v-5z"/><path d="m9 12 2 2 4-4"/>',
+    again: '<path d="M4.5 12a7.5 7.5 0 0 1 12.8-5.3L19.5 9"/><path d="M19.5 4.5V9H15"/><path d="M19.5 12a7.5 7.5 0 0 1-12.8 5.3L4.5 15"/><path d="M4.5 19.5V15H9"/>',
+  };
+  const mk = (label, fn, cls = "quiet", icon) => {
+    const b = el("button", cls);
+    b.type = "button";
+    if (icon) b.append(svg(AICON[icon]));
+    b.append(el("span", "", label));
+    b.onclick = guard(fn);
+    return b;
+  };
+  const onDisk = a.paths.find((x) => x.present);
+  state.viewerKeys = {};
+  if (a.kind !== "video" && onDisk) {
+    state.viewerKeys.e = () => openEditor({ hash, path: onDisk.path, width: a.width, height: a.height });
+    const b = mk("Edit", state.viewerKeys.e, "primary edit-btn", "edit");
+    b.append(el("kbd", "", "E"));
+    b.title = "Edit a copy (E)";
+    actions.append(b);
+  }
+  if (prefs.get("experimental", false) && onDisk) {
+    state.viewerKeys.i = () => inspectItem(hash, onDisk.path);
+    const b = mk("Inspect for hidden content", state.viewerKeys.i, "quiet exp-btn", "inspect");
+    b.title = "Experimental (I)";
+    actions.append(b);
+  }
+  actions.append(
+    mk(state.selected.has(hash) ? "Selected" : "Select", async () => {
+      toggleSelect(hash, document.querySelector(`.tile[data-hash="${hash}"]`));
+      await renderPanel(hash);
+    }, "quiet", "select"),
+    mk(/Mac/.test(navigator.platform) ? "Show in Finder" : "Show in folder", async () => {
+      const p = a.paths.find((x) => x.present);
+      if (!p) return toast("No copy of this file is on disk");
+      await api("reveal", { path: p.path });
+    }, "quiet", "finder"),
+    mk("Check integrity", async () => {
+      const r = await api("verify", { hash });
+      toast(r.match ? "Intact. The file matches its fingerprint exactly." : "This file has changed since it was indexed.");
+    }, "quiet", "verify"),
+    mk("Analyse again", async () => {
+      await api("retry-ai", { hash });
+      toast("Queued for analysis");
+    }, "quiet", "again"),
+  );
+  act.append(actions);
   panel.append(act);
 }
 
@@ -826,6 +1740,7 @@ function renderRoots() {
     rm.onclick = () => {
       state.roots.splice(i, 1);
       renderRoots();
+      settingsDirty(true);
     };
     row.append(rm);
     list.append(row);
@@ -838,16 +1753,47 @@ async function renderSettings() {
   for (const f of $("settingsForm").elements) {
     if (!f.name) continue;
     if (f.type === "checkbox") f.checked = !!cfg[f.name];
-    else f.value = cfg[f.name] ?? "";
+    else if (f.type === "number" && typeof cfg[f.name] === "number") {
+      // Stored as f32: show 0.38, not 0.379999…
+      const places = (f.step.split(".")[1] || "").length;
+      f.value = String(Number(cfg[f.name].toFixed(places)));
+    } else f.value = cfg[f.name] ?? "";
   }
   renderRoots();
-  $("saveNote").textContent = "";
+  settingsDirty(false);
+  requestAnimationFrame(settingsSpy);
 }
+/** The floating save bar shows only while there are unsaved changes. */
+function settingsDirty(on) {
+  $("setSave").hidden = !on;
+  $("saveNote").textContent = "Unsaved changes";
+}
+$("settingsForm").addEventListener("input", (e) => e.target.name && settingsDirty(true));
+$("settingsForm").addEventListener("change", (e) => e.target.name && settingsDirty(true));
+$("setRevert").onclick = guard(renderSettings);
+// Category list: jump to a group, and follow along while scrolling.
+$("setNav").addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-set]");
+  if (!a) return;
+  e.preventDefault();
+  $("set-" + a.dataset.set).scrollIntoView({ behavior: "smooth", block: "start" });
+});
+function settingsSpy() {
+  if ($("settings").hidden) return;
+  const line = innerHeight * 0.3;
+  const groups = [...document.querySelectorAll(".set-group")];
+  const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 4;
+  let cur = groups[0];
+  for (const g of groups) if (g.getBoundingClientRect().top <= line) cur = g;
+  if (atEnd) cur = groups[groups.length - 1];
+  document.querySelectorAll("#setNav a").forEach((a) => a.classList.toggle("on", "set-" + a.dataset.set === cur.id));
+}
+addEventListener("scroll", settingsSpy, { passive: true });
 async function saveRoots(roots, scan) {
   await api("config", { roots });
   state.config = await api("config");
   if (scan) await api("scan", {});
-  toast(scan ? "Folder added. Indexing has started." : "Saved");
+  toast(scan ? "Folder added. Finding photos now." : "Saved");
   if (WALL_VIEWS.includes(state.view)) await refresh();
 }
 
@@ -870,11 +1816,131 @@ async function renderDiagnostics() {
   add("Analysis errors", s.ai_errors.toLocaleString(), s.ai_errors === 0);
   const list = $("errorList");
   list.replaceChildren();
-  if (!errors.length) list.append(el("p", "note", "None"));
-  for (const e of errors) {
+  const files = errors.files || [];
+  const btn = (label, fn, cls = "quiet") => {
+    const b = el("button", cls, label);
+    b.type = "button";
+    b.onclick = guard(async () => {
+      b.disabled = true;
+      try {
+        await fn();
+      } finally {
+        b.disabled = false;
+      }
+    });
+    return b;
+  };
+  const retry = async (body, note) => {
+    await api("errors/retry", body);
+    toast(note);
+    await renderDiagnostics();
+    status();
+  };
+  if (files.length > 1)
+    list.append(btn("Retry all", () => retry({ files: true }, "Looking again. Anything still unreadable will show up here.")));
+  if (!files.length) list.append(el("p", "note", "None"));
+  if (files.some((e) => e.protected)) {
+    const tip = el("div", "err-tip");
+    tip.append(
+      el("p", "", "macOS keeps some folders private, such as the Photos and Photo Booth libraries. To include them, give Tags Full Disk Access, then choose Retry. Otherwise choose Ignore and Tags will stop trying."),
+      btn("Open Privacy Settings", () => api("privacy", {})),
+    );
+    list.append(tip);
+  }
+  for (const e of files) {
     const row = el("div", "err");
-    row.append(el("b", "", e.path), el("span", "", e.message));
+    const text = el("div", "err-text");
+    text.append(el("b", "", e.path), el("span", "", e.protected ? "macOS doesn't allow Tags to read this folder" : e.message));
+    const acts = el("div", "err-actions");
+    acts.append(
+      btn("Retry", () => retry({ path: e.path }, "Looking again")),
+      btn("Ignore", async () => {
+        const r = await api("errors/ignore", { path: e.path });
+        toast(r.removed ? `Ignored. ${plural(r.removed, "file")} from there left the library; nothing on disk changed.` : "Ignored. Tags won't scan it again.");
+        tiles.clear();
+        await renderDiagnostics();
+        status();
+      }),
+    );
+    row.append(text, acts);
     list.append(row);
+  }
+  const ai = $("aiErrorList");
+  ai.replaceChildren();
+  const analysis = errors.analysis || [];
+  $("aiErrorsTitle").hidden = ai.hidden = !analysis.length;
+  if (analysis.length > 1) ai.append(btn("Retry all", () => retry({ analysis: true }, "Queued for analysis")));
+  const ignore = async (path, what) => {
+    const r = await api("errors/ignore", { path });
+    toast(r.removed ? `Ignored ${what}. ${plural(r.removed, "file")} left the library; nothing on disk changed.` : `Ignored ${what}. Tags won't scan it again.`);
+    tiles.clear();
+    await renderDiagnostics();
+    status();
+  };
+  if (analysis.some((e) => /not permitted|os error 1\)/.test(e.message))) {
+    const tip = el("div", "err-tip");
+    tip.append(
+      el("p", "", "These files are in folders macOS keeps private. Give Tags Full Disk Access and choose Retry, or ignore the folder to take its files out of the library (nothing on disk is changed)."),
+      btn("Open Privacy Settings", () => api("privacy", {})),
+    );
+    ai.append(tip);
+  }
+  // Grouped by the folder to ignore: a Photos or Photo Booth library counts as one.
+  const groups = new Map();
+  for (const e of analysis) {
+    const k = e.folder || "";
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  for (const [folder, items] of groups) {
+    const group = el("div", "err-group");
+    if (folder) {
+      const head = el("div", "err err-head");
+      const text = el("div", "err-text");
+      text.append(el("b", "", folder), el("span", "", plural(items.length, "file") + " couldn't be analysed"));
+      const acts = el("div", "err-actions");
+      acts.append(
+        btn("Retry these", async () => {
+          for (const e of items) await api("errors/retry", { hash: e.hash });
+          toast("Queued for analysis");
+          await renderDiagnostics();
+        }),
+        btn("Ignore folder", () => ignore(folder, "the folder")),
+      );
+      head.append(text, acts);
+      group.append(head);
+    }
+    for (const e of items) {
+      const row = el("div", "err err-child");
+      const text = el("div", "err-text");
+      const rel = folder && e.path.startsWith(folder + "/") ? e.path.slice(folder.length + 1) : e.path || e.hash.slice(0, 12);
+      text.append(el("b", "", rel), el("span", "", /not permitted|os error 1\)/.test(e.message) ? "macOS doesn't allow Tags to read this file" : e.message));
+      const acts = el("div", "err-actions");
+      acts.append(btn("Retry", () => retry({ hash: e.hash }, "Queued for analysis")));
+      if (e.path) acts.append(btn("Ignore", () => ignore(e.path, "the file")));
+      row.append(text, acts);
+      group.append(row);
+    }
+    ai.append(group);
+  }
+  const ign = $("ignoredList");
+  ign.replaceChildren();
+  const ignored = errors.ignored || [];
+  $("ignoredTitle").hidden = ign.hidden = !ignored.length;
+  for (const p of ignored) {
+    const row = el("div", "err");
+    const text = el("div", "err-text");
+    text.append(el("b", "", p));
+    const acts = el("div", "err-actions");
+    acts.append(
+      btn("Stop ignoring", async () => {
+        await api("errors/ignore", { path: p, undo: true });
+        toast("Tags will scan it again and bring its files back");
+        await renderDiagnostics();
+      }),
+    );
+    row.append(text, acts);
+    ign.append(row);
   }
 }
 
@@ -947,7 +2013,7 @@ async function suggest() {
     if (!q) {
       data = { people: [], tags: (await api("tags")).slice(0, 16), events: [], items: [], recent: recent() };
     } else {
-      const r = await fetch("/api/suggest?q=" + encodeURIComponent(q), { headers: { "X-Indexer-Token": token }, signal: pal.ctrl.signal });
+      const r = await fetch("/api/suggest?q=" + encodeURIComponent(q), { signal: pal.ctrl.signal });
       data = await r.json();
     }
   } catch {
@@ -1066,29 +2132,213 @@ $("pq").addEventListener("keydown", (e) => {
 $("palette").addEventListener("click", (e) => {
   if (e.target === $("palette")) $("palette").close();
 });
-$("shortcut").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌃T" : "Ctrl K";
+$("shortcut").textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
 
 /* ---------- appearance ---------- */
 const THEMES = [
-  ["graphite", "Graphite", ["#111111", "#1f1f1f", "#e8d2a0"]],
-  ["ink", "Ink", ["#0b1017", "#17202d", "#e8d2a0"]],
-  ["forest", "Forest", ["#0c1310", "#18231e", "#e8d2a0"]],
-  ["paper", "Paper", ["#f5f4f0", "#e4e2dc", "#c29a5b"]],
+  ["graphite", "Graphite", "Warm charcoal"],
+  ["ink", "Ink", "Deep blue night"],
+  ["forest", "Forest", "Quiet green dark"],
+  ["paper", "Paper", "Light and calm"],
 ];
+/** Each card is a miniature window drawn with the theme's own colours (data-theme on the preview). */
+/* ---------- experimental: hidden-content check ---------- */
+async function inspectItem(hash, path) {
+  const body = $("inspectBody");
+  body.replaceChildren(el("p", "note", `Reading ${filename(path)}…`));
+  $("inspectDialog").showModal();
+  let r;
+  try {
+    r = await api("inspect", { hash });
+  } catch (e) {
+    body.replaceChildren(el("p", "note", e.message));
+    return;
+  }
+  const pct = Math.round(r.likelihood * 100);
+  const level = r.likelihood >= 0.85 ? "high" : r.likelihood >= 0.5 ? "mid" : r.likelihood >= 0.2 ? "low" : "none";
+  const head = el("div", "inspect-head " + level);
+  const meter = el("div", "inspect-meter");
+  meter.style.setProperty("--p", pct + "%");
+  head.append(el("b", "", r.verdict), el("span", "", `${pct}% likely something is hidden · ${r.kind}, ${size(r.size)}`), meter);
+  const list = el("ul", "inspect-list");
+  for (const f of r.findings) {
+    const li = el("li", "inspect-" + f.level);
+    const text = el("div");
+    text.append(el("b", "", f.title), el("span", "", f.detail));
+    li.append(text);
+    if (f.offset !== null && f.length) {
+      const x = el("button", "mini", "Extract…");
+      x.type = "button";
+      x.title = `Copy ${size(f.length)} starting at byte ${f.offset} into a new .${f.ext} file`;
+      x.onclick = guard(async () => {
+        const dir = await pickFolder("Save the extracted data in…");
+        if (!dir) return;
+        const out = await api("inspect/extract", { hash, offset: f.offset, length: f.length, ext: f.ext, dir });
+        toast(`Extracted to ${filename(out.path)}`);
+      });
+      li.append(x);
+    }
+    list.append(li);
+  }
+  body.replaceChildren(head, list, el("p", "note", `Checked ${r.scanned}. The file was only read, never changed. ${r.limits}`));
+}
+
+/* ---------- colours ---------- */
+const NAMED = {
+  black: "#000000", white: "#ffffff", gray: "#808080", silver: "#c0c0c0", charcoal: "#36454f",
+  red: "#e53935", maroon: "#800000", crimson: "#dc143c", coral: "#ff7f50", salmon: "#fa8072",
+  orange: "#ff9800", amber: "#ffbf00", gold: "#ffd700", yellow: "#ffeb3b", beige: "#f5f5dc",
+  cream: "#fffdd0", ivory: "#fffff0", khaki: "#c3b091", tan: "#d2b48c", brown: "#795548",
+  chocolate: "#7b3f00", olive: "#808000", lime: "#cddc39", green: "#4caf50", "forest green": "#228b22",
+  mint: "#98ff98", teal: "#008080", turquoise: "#40e0d0", cyan: "#00bcd4", "sky blue": "#87ceeb",
+  blue: "#2196f3", navy: "#000080", indigo: "#3f51b5", lavender: "#e6e6fa", purple: "#9c27b0",
+  violet: "#8f00ff", magenta: "#ff00ff", pink: "#f48fb1", "hot pink": "#ff69b4", rose: "#ff007f",
+};
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+/** A colour written as hex, rgb(), hsl() or its nearest common name. */
+function colorAs(hex, format) {
+  const [r, g, b] = rgbOf(hex);
+  if (format === "rgb") return `rgb(${r}, ${g}, ${b})`;
+  if (format === "hsl") {
+    const [R, G, B] = [r / 255, g / 255, b / 255];
+    const max = Math.max(R, G, B), min = Math.min(R, G, B), l = (max + min) / 2, d = max - min;
+    let h = 0;
+    const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    if (d) h = max === R ? ((G - B) / d) % 6 : max === G ? (B - R) / d + 2 : (R - G) / d + 4;
+    return `hsl(${Math.round(((h * 60) + 360) % 360)}, ${Math.round(sat * 100)}%, ${Math.round(l * 100)}%)`;
+  }
+  if (format === "name") {
+    let best = "", dist = Infinity;
+    for (const [n, h] of Object.entries(NAMED)) {
+      const [x, y, z] = rgbOf(h);
+      // Weighted RGB distance, closer to how eyes judge colour than plain RGB.
+      const dd = 2 * (x - r) ** 2 + 4 * (y - g) ** 2 + 3 * (z - b) ** 2;
+      if (dd < dist) [best, dist] = [n, dd];
+    }
+    return best;
+  }
+  return hex.toUpperCase();
+}
+/** Clipboard: the async API where the web view allows it, else the classic copy command. */
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return;
+  } catch {}
+  const t = Object.assign(document.createElement("textarea"), { value: text });
+  t.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+  document.body.append(t);
+  t.select();
+  const ok = document.execCommand("copy");
+  t.remove();
+  if (!ok) throw new Error("Couldn't copy to the clipboard");
+}
+
+/* ---------- preferences kept in this window (like the theme) ---------- */
+const prefs = (() => {
+  let v = {};
+  try {
+    v = JSON.parse(localStorage.getItem("tagsPrefs") || "{}") || {};
+  } catch {}
+  return {
+    get: (k, d) => (v[k] === undefined ? d : v[k]),
+    set(k, x) {
+      v[k] = x;
+      try {
+        localStorage.setItem("tagsPrefs", JSON.stringify(v));
+      } catch {}
+    },
+  };
+})();
+const NAV_ITEMS = [
+  ["images", "Photos"],
+  ["videos", "Videos"],
+  ["people", "People"],
+  ["events", "Events"],
+  ["duplicates", "Duplicates"],
+  ["missing", "Moved or deleted"],
+];
+/** A small segmented control. */
+function seg(host, options, current, onPick) {
+  host.replaceChildren(
+    ...options.map(([value, label]) => {
+      const b = el("button", value === current ? "on" : "", label);
+      b.type = "button";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", value === current);
+      b.onclick = () => {
+        onPick(value);
+        seg(host, options, value, onPick);
+      };
+      return b;
+    }),
+  );
+}
+/** Sidebar sections: shown, shown on hover, or hidden behind More. */
+function applyNav() {
+  const modes = prefs.get("nav", {});
+  let hidden = 0;
+  for (const [view] of NAV_ITEMS) {
+    const b = document.querySelector(`.nav button[data-view="${view}"]`);
+    if (!b) continue;
+    const m = modes[view] || "show";
+    b.classList.toggle("nav-hover", m === "hover");
+    b.classList.toggle("nav-hidden", m === "hide");
+    if (m === "hide") hidden++;
+  }
+  $("navMore").hidden = !hidden;
+  $("navMore").querySelector("span").textContent = $("nav").classList.contains("reveal") ? "Less" : `More (${hidden})`;
+}
+$("navMore").onclick = () => {
+  $("nav").classList.toggle("reveal");
+  applyNav();
+};
+function renderPrefs() {
+  const modes = prefs.get("nav", {});
+  $("navPrefs").replaceChildren(
+    ...NAV_ITEMS.map(([view, label]) => {
+      const row = el("div", "card-row");
+      const host = el("span", "seg");
+      host.setAttribute("role", "radiogroup");
+      host.setAttribute("aria-label", label);
+      seg(host, [["show", "Shown"], ["hover", "On hover"], ["hide", "Hidden"]], modes[view] || "show", (m) => {
+        const next = { ...prefs.get("nav", {}), [view]: m };
+        prefs.set("nav", next);
+        applyNav();
+      });
+      const rt = el("span", "rt");
+      rt.append(el("b", "", label));
+      row.append(rt, host);
+      return row;
+    }),
+  );
+  seg($("colorCopy"), [["hex", "Hex"], ["rgb", "RGB"], ["hsl", "HSL"], ["name", "Name"]], prefs.get("colorCopy", "hex"), (f) => prefs.set("colorCopy", f));
+  $("experimental").checked = !!prefs.get("experimental", false);
+}
+$("experimental").onchange = () => {
+  prefs.set("experimental", $("experimental").checked);
+  toast($("experimental").checked ? "Inspect for hidden content is now in the viewer" : "Experimental check turned off");
+};
 function renderThemes() {
   const current = document.documentElement.dataset.theme || "graphite";
   $("themes").replaceChildren(
-    ...THEMES.map(([id, name, [bg, raised, accent]]) => {
+    ...THEMES.map(([id, name, note]) => {
       const b = el("button", "theme" + (id === current ? " on" : ""));
       b.type = "button";
-      const sw = el("span", "swatch");
-      sw.style.background = bg;
-      for (const c of [raised, accent]) {
-        const i = el("i");
-        i.style.background = c;
-        sw.append(i);
-      }
-      b.append(sw, document.createTextNode(name));
+      b.setAttribute("aria-pressed", id === current);
+      const pv = el("span", "tp");
+      pv.dataset.theme = id;
+      const rail = el("span", "tp-rail");
+      rail.append(el("i", "tp-logo"), el("i", "tp-nav on"), el("i", "tp-nav"), el("i", "tp-nav"), el("i", "tp-nav"));
+      const main = el("span", "tp-main");
+      const grid = el("span", "tp-grid");
+      for (let i = 0; i < 6; i++) grid.append(el("i", "tp-tile t" + i));
+      main.append(el("i", "tp-search"), el("span", "tp-chips"), grid);
+      main.querySelector(".tp-chips").append(el("i", "on"), el("i"), el("i"));
+      pv.append(rail, main);
+      const label = el("span", "theme-label");
+      label.append(el("b", "", name), el("span", "", note));
+      b.append(pv, label);
       b.onclick = () => {
         document.documentElement.dataset.theme = id;
         try {
@@ -1120,7 +2370,8 @@ $("filtersBtn").onclick = () => {
 $("clear").onclick = guard(clearAll);
 $("scan").onclick = guard(async () => {
   await api("scan", {});
-  toast("Scanning your folders");
+  toast("Looking for new and changed files");
+  setTimeout(status, 400);
 });
 $("pause").onclick = guard(async () => {
   await api("pause", { paused: !state.stats?.worker?.paused });
@@ -1134,19 +2385,21 @@ $("settingsForm").onsubmit = guard(async (e) => {
     body[f.name] = f.type === "checkbox" ? f.checked : f.type === "number" ? Number(f.value) || 0 : f.value;
   }
   body.roots = state.roots;
-  if (body.allow_remote && !state.config.allow_remote && !confirm("A remote service will receive reduced copies of your photos. Allow this?")) return;
+  if (body.allow_remote && !state.config.allow_remote && !(await ask("Allow a remote endpoint?", "A remote service will receive reduced copies of your photos.", "Allow"))) return;
   await api("config", body);
   state.config = await api("config");
-  $("saveNote").textContent = "Saved. Changes apply right away.";
-  toast("Settings saved");
+  settingsDirty(false);
+  toast("Settings saved. Changes apply right away.");
 });
-$("browse").onclick = guard(() =>
-  browse((path) => {
-    if (!state.roots.includes(path)) state.roots.push(path);
-    renderRoots();
-    $("saveNote").textContent = "Save settings to start indexing this folder.";
-  }),
-);
+$("browse").onclick = guard(async () => {
+  const path = await pickFolder("Add a folder to your library");
+  if (!path) return;
+  if (!state.roots.includes(path)) state.roots.push(path);
+  renderRoots();
+  // Start right away: discovery is cheap, so there is no reason to wait for Save.
+  await saveRoots(state.roots, true);
+});
+$("addFolderTop").onclick = guard(addFolder);
 $("parent").onclick = guard(() => browse(null, browseAt.parent));
 $("choose").onclick = guard(async () => {
   $("browseDialog").close();
@@ -1165,9 +2418,8 @@ $("retry").onclick = guard(async () => {
   toast("Failed items queued again");
 });
 $("stop").onclick = guard(async () => {
-  if (!confirm("Quit Tags? Indexing stops until you open it again.")) return;
+  if (!(await ask("Quit Tags?", "Indexing stops until you open Tags again.", "Quit", true))) return;
   await api("stop", {});
-  toast("Tags has quit. You can close this tab.");
 });
 $("clearSelection").onclick = () => {
   state.selected.clear();
@@ -1181,13 +2433,13 @@ $("organize").onclick = () => {
   $("orgCount").textContent = plural(state.selected.size, "item");
   $("organizeDialog").showModal();
 };
-$("pickDest").onclick = guard(() =>
-  browse((path) => {
-    $("organizeForm").elements.destination.value = path;
-    plan = null;
-    $("execute").disabled = true;
-  }),
-);
+$("pickDest").onclick = guard(async () => {
+  const path = await pickFolder("Choose where to put the files");
+  if (!path) return;
+  $("organizeForm").elements.destination.value = path;
+  plan = null;
+  $("execute").disabled = true;
+});
 $("organizeForm").onchange = () => {
   plan = null;
   $("execute").disabled = true;
@@ -1211,7 +2463,7 @@ $("organizeForm").onsubmit = guard(async (e) => {
 $("execute").onclick = guard(async () => {
   if (!plan) return;
   const verb = plan.operation === "move" ? "Move" : "Copy";
-  if (!confirm(`${verb} ${plural(plan.hashes.length, "file")} to ${plan.destination}?`)) return;
+  if (!(await ask(`${verb} ${plural(plan.hashes.length, "file")}?`, `To ${plan.destination}`, verb, plan.operation === "move"))) return;
   $("execute").disabled = true;
   const r = await api("organize", { ...plan, execute: true });
   planRows(r.results, true);
@@ -1226,16 +2478,53 @@ $("prevItem").onclick = () => step(-1);
 $("nextItem").onclick = () => step(1);
 $("viewer").addEventListener("close", () => {
   state.viewerIndex = -1;
+  zoom.img = null;
+  $("stage").classList.remove("zoomed");
   $("stageMedia").replaceChildren();
+});
+// Escape while zoomed returns to fit first; a second Escape closes the viewer.
+$("viewer").addEventListener("cancel", (e) => {
+  if (zoom.s > 1) {
+    e.preventDefault();
+    zoom.reset();
+  }
 });
 $("stage").addEventListener("click", (e) => {
   if (e.target === $("stage") || e.target === $("stageMedia")) $("viewer").close();
 });
 document.addEventListener("keydown", (e) => {
+  if (typeof editorKey === "function" && editorKey(e)) return;
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+    const f = document.activeElement;
+    if (!(f && (f.tagName === "TEXTAREA" || f.tagName === "INPUT"))) {
+      e.preventDefault();
+      undo().catch((x) => toast(x.message));
+      return;
+    }
+  }
+  if (e.key === "Escape" && !$("queue").hidden && !document.querySelector("dialog[open]")) {
+    closeQueue();
+    return;
+  }
   const typingField = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
+  if ($("viewer").open && !typingField && !e.metaKey && !e.ctrlKey && !e.altKey && !document.querySelector("dialog.sheet[open]")) {
+    const k = state.viewerKeys?.[e.key.toLowerCase()];
+    if (k) {
+      e.preventDefault();
+      guard(k)();
+      return;
+    }
+  }
   if ($("viewer").open && !typingField) {
-    if (e.key === "ArrowLeft") step(-1);
-    if (e.key === "ArrowRight") step(1);
+    if (zoom.s === 1 && e.key === "ArrowLeft") step(-1);
+    if (zoom.s === 1 && e.key === "ArrowRight") step(1);
+    if (zoom.s > 1 && e.key.startsWith("Arrow")) {
+      const d = 80;
+      zoom.pan(e.key === "ArrowLeft" ? d : e.key === "ArrowRight" ? -d : 0, e.key === "ArrowUp" ? d : e.key === "ArrowDown" ? -d : 0);
+    }
+    if (e.key === "+" || e.key === "=") zoom.by(1.5);
+    if (e.key === "-" || e.key === "_") zoom.by(1 / 1.5);
+    if (e.key === "0") zoom.reset();
     return;
   }
   // Instant search: Control-T (Mac), Command/Control-K anywhere, or "/" when not typing.
@@ -1267,5 +2556,192 @@ new ResizeObserver(() => {
   }
   await status();
   await show("library");
-  setInterval(status, 3000);
+  const tick = async () => {
+    await status().catch(() => {});
+    setTimeout(tick, state.busy ? 1500 : 3000);
+  };
+  setTimeout(tick, 1500);
 })();
+
+/* ---------- indexing queue ---------- */
+const STAGE = { index: "Reading", ai: "Tagging" };
+let queueTimer = null;
+function openQueue() {
+  $("queue").hidden = false;
+  requestAnimationFrame(() => $("queue").classList.add("open"));
+  renderQueue();
+}
+function closeQueue() {
+  $("queue").classList.remove("open");
+  clearTimeout(queueTimer);
+  queueTimer = null;
+  setTimeout(() => {
+    if (!$("queue").classList.contains("open")) $("queue").hidden = true;
+  }, 260);
+}
+function folderOf(p) {
+  const parts = (p || "").split(/[\\/]/);
+  parts.pop();
+  return parts.slice(-2).join("/") || "/";
+}
+function ago(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 5) return "just now";
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return `${Math.round(s / 3600)} h ago`;
+}
+function pace(perMin) {
+  if (!perMin) return "";
+  return perMin >= 240 ? `${Math.round(perMin / 60).toLocaleString()}/s` : `${Math.round(perMin)}/min`;
+}
+function eta(left, perMin) {
+  if (!left || !perMin) return "";
+  const m = left / perMin;
+  if (m < 1) return "under a minute";
+  if (m < 60) return `about ${Math.round(m)} min`;
+  return `about ${(m / 60).toFixed(m < 600 ? 1 : 0)} h`;
+}
+function qrow(item, opts = {}) {
+  const row = el("div", "q-row" + (opts.cls ? " " + opts.cls : ""));
+  const thumb = el("div", "q-thumb" + (item.kind === "video" ? " video" : ""));
+  if (item.hash) thumb.append(image(item.hash, {}, ""));
+  else thumb.append(svg(item.kind === "video" ? '<rect x="3.5" y="5.5" width="12" height="13" rx="2"/><path d="m15.5 10.5 5-3v9l-5-3"/>' : '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/>'));
+  const text = el("div", "q-text");
+  text.append(el("b", "", filename(item.path)), el("span", "", opts.sub ?? folderOf(item.path)));
+  row.append(thumb, text);
+  if (opts.right) row.append(el("span", "q-right" + (opts.rightCls ? " " + opts.rightCls : ""), opts.right));
+  if (item.hash && opts.open) {
+    row.classList.add("clickable");
+    row.onclick = opts.open;
+  }
+  return row;
+}
+async function renderQueue() {
+  clearTimeout(queueTimer);
+  if ($("queue").hidden) return;
+  let q;
+  try {
+    q = await api("queue");
+  } catch (e) {
+    $("queueBody").replaceChildren(el("p", "note", e.message));
+    queueTimer = setTimeout(renderQueue, 2000);
+    return;
+  }
+  const p = q.progress, w = q.worker || {};
+  const now = Date.now();
+  const paused = !!w.paused;
+  const phase = paused ? "paused" : w.phase || "idle";
+  const d = p.discovery || {};
+  const indexLeft = q.index_pending, aiLeft = q.ai_pending || 0;
+  const label = { discovering: "Finding files", indexing: "Reading files", "AI tagging": "Tagging", idle: "Up to date", paused: "Paused", "waiting for resources": "Waiting for a quieter moment" }[phase] || phase;
+  $("queueMeta").textContent = label;
+
+  // Pipeline: three steps, each with its own count and pace.
+  const step = (key, name, big, sub, state_) => {
+    const s = el("div", "step " + state_);
+    s.dataset.step = key;
+    const dot = el("span", "step-dot");
+    s.append(dot, el("div", "step-name", name), el("div", "step-big", big), el("div", "step-sub", sub));
+    return s;
+  };
+  const discState = d.running ? "now" : d.finished ? "done" : "";
+  const idxState = phase === "indexing" ? "now" : indexLeft ? "" : d.finished ? "done" : "";
+  const aiState = !q.ai_enabled ? "off" : phase === "AI tagging" ? "now" : aiLeft ? "" : "done";
+  $("pipeline").replaceChildren(
+    step("discover", "Find", d.running ? d.found.toLocaleString() : (d.found || 0).toLocaleString(), d.running ? `found in ${filename(d.root)}` : d.finished ? `files, checked ${ago(now - d.finished)}` : "not run yet", discState),
+    step("index", "Read", indexLeft.toLocaleString(), indexLeft ? `waiting${p.index.per_min ? ` · ${pace(p.index.per_min)}` : ""}${eta(indexLeft, p.index.per_min) ? ` · ${eta(indexLeft, p.index.per_min)}` : ""}` : `all read${p.index.session ? ` · ${p.index.session.toLocaleString()} this session` : ""}`, idxState),
+    step("ai", "Tag", q.ai_enabled ? aiLeft.toLocaleString() : "Off", !q.ai_enabled ? "AI is off or not installed" : aiLeft ? `waiting${p.ai.per_min ? ` · ${pace(p.ai.per_min)}` : ""}${eta(aiLeft, p.ai.per_min) ? ` · ${eta(aiLeft, p.ai.per_min)}` : ""}` : `all tagged${p.ai.session ? ` · ${p.ai.session.toLocaleString()} this session` : ""}`, aiState),
+  );
+
+  const body = $("queueBody");
+  const frag = document.createDocumentFragment();
+  const group = (title, note) => {
+    const g = el("section", "q-group");
+    const h = el("h3", "", title);
+    if (note) h.append(el("small", "", note));
+    g.append(h);
+    frag.append(g);
+    return g;
+  };
+  if (p.active.length) {
+    const g = group("Working on", p.active.length > 1 ? `${p.active.length} at once` : "");
+    for (const a of p.active.slice().sort((x, y) => x.started - y.started)) {
+      g.append(qrow({ path: a.path, hash: a.hash }, { cls: "live", right: `${STAGE[a.stage] || a.stage} · ${((now - a.started) / 1000).toFixed(1)}s` }));
+    }
+  } else if (d.running) {
+    const g = group("Working on");
+    g.append(qrow({ path: d.root + "/" }, { sub: `Looking through ${d.root}`, right: `${d.found.toLocaleString()} found`, cls: "live" }));
+  }
+  if (q.index_upcoming.length) {
+    const mix = q.index_mix || {};
+    const g = group("Up next to read", `${plural(indexLeft, "file")}${mix.bytes ? `, ${size(mix.bytes)}` : ""}`);
+    for (const it of q.index_upcoming.slice(0, 25)) g.append(qrow(it, { right: size(it.size) }));
+    if (indexLeft > 25) g.append(el("p", "q-more", `and ${(indexLeft - 25).toLocaleString()} more`));
+  }
+  if (q.ai_enabled && q.ai_upcoming.length) {
+    const g = group("Up next to tag", plural(aiLeft, "item"));
+    const grid = el("div", "q-grid");
+    for (const it of q.ai_upcoming.slice(0, 18)) {
+      const b = el("div", "q-cell");
+      b.title = filename(it.path);
+      b.append(image(it.hash, {}, ""));
+      grid.append(b);
+    }
+    g.append(grid);
+  }
+  if (p.recent.length) {
+    const g = group("Just finished");
+    for (const r of p.recent.slice(0, 20)) {
+      g.append(
+        qrow({ path: r.path, hash: r.ok ? r.hash : "" }, {
+          sub: r.ok ? `${STAGE[r.stage]} · ${r.ms < 1000 ? r.ms + " ms" : (r.ms / 1000).toFixed(1) + " s"} · ${ago(now - r.at)}` : r.error,
+          right: r.ok ? "" : "Failed",
+          rightCls: "bad",
+          cls: r.ok ? "" : "failed",
+        }),
+      );
+    }
+  }
+  if (!frag.childNodes.length) {
+    const e = el("div", "q-empty");
+    e.append(el("b", "", "Nothing waiting"), el("span", "", state.config?.roots?.length ? "New and changed files are picked up automatically." : "Add a folder to start."));
+    frag.append(e);
+  }
+  body.replaceChildren(frag);
+  $("queuePause").textContent = paused ? "Resume" : "Pause";
+  queueTimer = setTimeout(renderQueue, 1000);
+}
+$("openQueue").onclick = () => ($("queue").hidden ? openQueue() : closeQueue());
+$("closeQueue").onclick = closeQueue;
+$("queuePause").onclick = guard(async () => {
+  await api("pause", { paused: $("queuePause").textContent === "Pause" });
+  await status();
+  renderQueue();
+});
+$("queueScan").onclick = guard(async () => {
+  await api("scan", {});
+  setTimeout(() => {
+    renderQueue();
+    status();
+  }, 300);
+});
+
+/* ---------- menu commands from the native app ---------- */
+window.tagsCommand = (what) => {
+  const run = {
+    undo: () => (ed.open ? editorUndo() : undo()),
+    redo: () => (ed.open ? editorRedo() : document.execCommand("redo")),
+    settings: () => show("settings"),
+    search: () => openPalette(),
+    queue: () => ($("queue").hidden ? openQueue() : closeQueue()),
+    scan: () => $("scan").onclick(),
+    add: () => addFolder(),
+    library: () => show("library"),
+    people: () => show("people"),
+    events: () => show("events"),
+  }[what];
+  if (run) Promise.resolve(run()).catch((e) => toast(e.message));
+};
+// Sidebar sections as chosen in Settings (after prefs above is defined).
+applyNav();

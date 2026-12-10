@@ -1,0 +1,347 @@
+# Changelog
+
+All notable changes to Tags. Versions follow [Semantic Versioning](https://semver.org); the
+version is set in `Cargo.toml` and shown in **Tags → About Tags**.
+
+## 0.0.2 (2026-12-10)
+
+A photo editor with on-device AI, an experimental hidden-content check, a cleaner viewer and a
+redesigned Settings.
+
+### Viewer
+
+- **Folding sections.** Only the tags and the actions are always shown. People, Details, Camera &
+  file, Looks similar, Stored at and Technical details fold into one line each, with a short
+  summary on the right (names, size, camera, folder…). All start folded when Tags opens; a
+  section you open stays open as you move between photos, until Tags quits.
+- **Actions** are a tidy grid of icon buttons: a full-width **Edit** (with its **E** shortcut
+  shown), then Select, Show in Finder, Check integrity and Analyse again.
+- **Zoom** works like a map: over the picture the mouse wheel and the trackpad pinch zoom in
+  around the pointer, two-finger swipes pan once zoomed, touch screens pinch and drag; elsewhere
+  the page scrolls normally. Also double-click (2×), `+` `−` `0`, and arrow keys to pan.
+- **Sharpness**: the thumbnail shows at once, then the 1600 px preview, then the original file
+  for large pictures, each swapped in only after it has decoded; neighbours are preloaded.
+- **Click a colour to copy it** as Hex (default), RGB, HSL or the nearest colour name
+  (Settings → Appearance → Colours).
+- Faces: *Same as…* (merge into an existing person), *Move to…*, drag one face onto another to
+  merge them, or **Not a face** for posters, statues and patterns. A removed face is remembered
+  by its position, so analysing again doesn't bring it back; ⌘Z restores it.
+- **Edit** (or **E**) opens the photo editor.
+
+### Photo editor
+
+- Opens the original at full resolution (formats the web view can't draw open as the 1600 px
+  preview, and the editor says so). Edits stay a recipe until saved, so the preview stays quick.
+- **Adjust**: exposure (in linear light), brightness, contrast, highlights, shadows, saturation,
+  warmth, tint, sharpness (unsharp mask), grain, vignette and blur. Double-click a slider to
+  reset it.
+- **Filters**: Vivid, Warm, Cool, Chrome, Drama, Fade, Matte, Vintage, Sepia, Mono and Noir,
+  previewed on the picture and added on top of your adjustments.
+- **Crop**: free, original, square, 4:5, 3:2, 16:9 and 9:16; rotate left or right, flip, and
+  straighten up to ±45° (zooming just enough to keep the corners filled).
+- **Markup**: pen, box and arrow in eight colours or any colour, adjustable thickness, and
+  *Hide area*, which pixelates faces, plates or text.
+- **AI** (on this Mac, only when clicked):
+  - *Enhance ×2* and *×4* with **Real-ESRGAN General x4v3** (1.2 M parameters, 4.8 MB), in
+    128 px tiles with 8 px of overlap so no seams show. For pictures up to 2.1 MP (×2) or 1 MP
+    (×4); about 6 s for a 0.25 MP picture.
+  - *Remove background* with **BiRefNet-lite** (about 56 M parameters, 224 MB) at 1024 × 1024, mask
+    scaled back to full size; about 9–10 s on the CPU. Saves as PNG with transparency.
+  - Both replace the working picture and can be undone like any edit.
+- **Compare** (hold) shows the original; **⌘Z / ⇧⌘Z** undo and redo inside the editor; **⌘S**
+  saves; Esc twice discards.
+- **Save as copy** draws everything once more at full resolution and writes a new file beside
+  the original, `name (edited).jpg`, then `(edited 2)` and so on: JPEG at quality 95 or
+  maximum, or lossless PNG. **The original is never opened for writing.** The copy keeps the
+  original's EXIF (date, camera, place) with orientation reset, since rotation is applied. In a
+  Photos or Photo Booth library, or a folder that can't be written, copies go to
+  *Pictures › Tags edits*. The folder watcher indexes the copy like any new file.
+
+### Experimental: hidden-content check
+
+- Off by default (Settings → Experimental). When it's off nothing about it is shown; when it's
+  on, the viewer gets *Inspect for hidden content* (**I**). It runs only when clicked, on one
+  file, and only reads it.
+- JPEG: walks every segment; reports comments, unknown APP segments and data after the end
+  marker. Normal extras are recognised and labelled: EXIF, XMP, colour profiles, MPF extra
+  pictures (depth maps, HDR gain maps), Google/Samsung motion-photo videos, Samsung trailers,
+  Content Credentials (C2PA), and the camera tuning data vivo, OPPO, Xiaomi and MediaTek phones
+  write.
+- PNG: every chunk with its checksum; text chunks shown; unknown or private chunks; data after
+  `IEND`. GIF: comments, unknown application blocks, data after the trailer. WebP/RIFF: data
+  past the declared size. MP4/MOV: top-level boxes walked without reading the media; unknown
+  boxes, filler boxes with content, and data after the last box.
+- Archives, PDFs, programs and databases embedded anywhere (ZIP, RAR, 7z, PDF, ELF, Mach-O,
+  Windows PE, PGP, SQLite), each signature sanity-checked so random bytes rarely match.
+- Lossless pictures (PNG, BMP, TIFF): a chi-square test on the lowest colour bit (Westfeld &
+  Pfitzmann) over the first 5%, 10%, 25%, 50% and all of the picture, giving the probability
+  of sequential LSB hiding.
+- Gives an overall likelihood and verdict; anything found can be **extracted** into a folder
+  you choose as a new file.
+- It can't see hiding done inside JPEG compression (steghide, F5, OutGuess) or data spread
+  through video frames, and it says so.
+
+### Settings
+
+- Redesigned: a category list on the left (Library, Appearance, Indexing, People & AI,
+  Captions, Experimental, About) that follows as you scroll, and each group as a card of rows,
+  each with a title, a one-line explanation and its control on the right: toggles, numbers with
+  their unit (%, MB, sec, min), segmented choices.
+- Changes are no longer saved with a button at the bottom of a long form: a floating bar
+  appears only when something has changed, with **Save changes** and **Revert**.
+- About shows the version, the data folder, open at login, quit, and the credits.
+- **Sidebar**: each section (Photos, Videos, People, Events, Duplicates, Moved or deleted) can
+  be *Shown*, shown *On hover* over the sidebar, or *Hidden* behind **More**.
+
+### Look and feel
+
+- The Tags logo swings on its string, with a passing shine, when you point at it (skipped with
+  *Reduce motion*).
+- File-type chips (JPEG, PNG, GIF…) are solid, so unselected ones no longer look cut off.
+- Grid thumbnails are **768 px** (was 512) with a Catmull-Rom filter at JPEG quality 86, sharp on
+  Retina screens. Older thumbnails are remade a few at a time while Tags is idle.
+
+### Diagnostics
+
+- Ignoring a folder removes everything at or under it from the library: files, read errors,
+  queued work and analysis errors, including subfolders (also re-applied at every start).
+- Items that couldn't be analysed are grouped by folder (a Photos or Photo Booth library counts
+  as one folder) with *Retry these* and **Ignore folder**, and each file has Retry and
+  **Ignore**.
+
+### Fixes
+
+- Quitting no longer makes macOS report a crash: ONNX Runtime's C++ globals aborted while the
+  process tore them down, so once the runtime is loaded Tags now ends the process before that
+  step.
+- `scripts/setup.sh` expected an outdated checksum for `labels.json` and stopped there; it now
+  verifies every file. Its closing hint no longer says Tags opens in the browser.
+- Messages shown while a dialog (such as the editor) is open now appear above it.
+
+### Data format
+
+- New tables (created on first launch, `user_version` stays 5): `rejected_faces` (removed faces:
+  picture, box, frame, and enough to restore them) and `thumb_v` (which thumbnails are already
+  768 px).
+- Window preferences (sidebar sections, colour copy format, experimental check) are stored in
+  the web view's local storage, like the theme. Which viewer sections are open is kept in memory
+  only.
+
+### API
+
+- `GET /api/edit/tools`, `POST /api/edit/enhance`, `/api/edit/cutout`, `/api/edit/save`,
+  `/api/inspect`, `/api/inspect/extract`, `/api/face/remove` (see `docs/API.md`).
+
+### Models and data files (SHA-256)
+
+| File | SHA-256 | Source and licence |
+|---|---|---|
+| `assets/models/real_esrgan_general_x4v3.onnx` | `604aa55f73e84ffc2e423289c5e3973478476a67c8bf0b6ac85d8ed1958dd35e` | Real-ESRGAN General x4v3 (Xintao Wang et al.), BSD-3-Clause; ONNX export by Qualcomm AI Hub v0.68.0 (zip `b9201fd659b77335fcd746bde63d30a989c86a6f479744127a7678df806682c5`) |
+| `assets/models/real_esrgan_general_x4v3.data` | `512d0ec9940c2e9d85d27f2952f12a0b77b7841dc22df4ce9f3ea458bc98f37f` | its weights, same zip |
+| `assets/models/birefnet_lite.onnx` | `5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333` | BiRefNet-lite (Peng Zheng et al.), MIT; onnx-community/BiRefNet_lite-ONNX revision `de15b22b` |
+
+### Measured
+
+- **Enhance**, 24 Flickr30k photos shrunk 4× and restored: PSNR 22.70 dB vs 22.97 dB for
+  bicubic (PSNR penalises the detail a GAN-trained model invents). Side by side it gives clearly
+  crisper edges and lettering but smooths fine texture such as grass and stubble, so it's
+  offered for small or soft pictures.
+- **Remove background**: clean cut-outs on portraits, pets, sports, crowds and a wedding group
+  in a visual check of Flickr30k photos; 7.9–8.7 s per picture (fp32), against 10–15 s for the
+  half-size fp16 file, which is why fp32 ships. Core ML was tried and took over 10 minutes to
+  compile the model, so it isn't used.
+- **Hidden-content check** on all 22 pictures in the test library: no false alarms (phone
+  camera data recognised as normal); unit tests confirm it finds an appended ZIP or PDF and
+  random LSB embedding (probability above 0.9; a photo-like clean picture stays below 0.2).
+
+### Known limits
+
+- Remove background treats things in front of the subject (bars, fences) as background, which
+  can leave gaps; Enhance can't recover detail that isn't there and may smooth textures.
+- The editor draws on a canvas, so very large pictures (beyond about 60 MP) may be slow or
+  refused by the web view; animated GIFs are saved as one frame.
+
+## 0.0.1 (2026-12-10)
+
+The first numbered version. It collects everything built so far (internal builds were labelled
+0.1 to 0.4 before numbering was reset to 0.0.1).
+
+### App
+
+- Native Mac app in Rust: its own window (tao + wry, the system WKWebView), native menus (muda)
+  and folder pickers (rfd). No local server and no network port: the page talks to Rust over a
+  private `tags://` scheme, under a strict content security policy.
+- One instance at a time; launching again brings the running window forward. Closing the window
+  keeps indexing in the background; **⌘Q** quits. Optional *Open Tags at login*.
+- Data lives in `~/.tags` (`library.sqlite3`, `thumbs/`, `config.json`); override with `--data`
+  or `TAGS_DATA`. Libraries from older locations are moved there on first launch.
+- Command line: `tags`, `--hidden`, `scan`, `doctor`, `status`, `verify <hash>`,
+  `autostart install|remove`, `serve`.
+- Packaged as `dist/Tags.app` by `scripts/bundle_macos.sh` (ad-hoc signed; see *Known limits*).
+
+### Indexing
+
+- Three stages, each draining its queue before the next: **Find** (names, sizes, dates; cheap,
+  starts the moment a folder is added), **Read** (hash, metadata, thumbnail; up to 6 files at
+  once) and **Tag** (on-device AI, one item at a time).
+- The queue is stored in the database, so it survives restarts. Folder changes are watched live.
+- **Indexing queue** panel (click the sidebar status card or press **⌘J**): counts per stage, the
+  item being worked on, what's next, recent results, pace, time left, pause and resume.
+- A resource governor pauses work while other programs keep the CPU busy or memory is short.
+
+### Search and browsing
+
+- Instant search (**⌘K**, **⌘F**, Ctrl-T or `/`): people, tags, events and photos as you type,
+  under 10 ms per keystroke on a 100,000-item test library (SQLite FTS5 with prefix indexes).
+- Justified photo wall grouped by month, infinite scroll, sort by date or size.
+- Filters: type, colour, camera, date range, file size, duration, resolution, codec, orientation,
+  person, event, tag, duplicates, missing files, and **near** (taken within about 1 km).
+- Colour row above the tags: click a colour to see pictures containing it.
+- Tag strip: the most common tags, then file types (JPEG, PNG, GIF…).
+
+### Viewer
+
+- Full-screen viewer with arrow-key navigation; videos stream in place (range requests).
+- Zoom: pinch, ⌘-scroll, double-click, `+` `−` `0`.
+- Badges: quality (**8K / 4K / Full HD / HD / SD** by the longer side: ≥7680, ≥3840, ≥1920,
+  ≥1280, smaller), megapixels, file format, duration.
+- **Camera & file** details read from the file: lens, aperture, shutter, ISO, focal length (and
+  35 mm equivalent), exposure, metering, flash, white balance, scene, orientation, colour space,
+  altitude, direction, time zone, software, artist, copyright, description, file dates.
+- Colours with how much of the picture each covers.
+- Place name and *Photos taken nearby*.
+- Faces in the picture: name them, or *Change ▾* to move a face to another person.
+- Show in Finder, check file integrity, analyse again, technical details (all hashes).
+
+### Tags and on-device AI
+
+- **Image model**: SigLIP 2 base/16-224 (ONNX, CPU). 540-label vocabulary (`src/vocab.rs`):
+  scenes, objects, clothing, food, animals, documents, screenshots and more. Text vectors are
+  precomputed in `assets/models/labels.json` (format 2), so the text model never ships.
+- **Selection rule**: rank by *cosine − 0.5 × the label's average cosine over 1,000 everyday
+  photos* (Flickr30k test set), so specific labels beat ones that match everything; keep up to 6
+  within 0.02 of the best; never below max(0.07, top − 0.03). Broader tags are added (ramen adds
+  food, couple adds people).
+- **Decisions from several sources**: the image model is overruled when another measurement
+  disagrees.
+  - Face detector: "couple", "friends", "people hugging" and other group labels need two or more
+    faces; "passport photo" and "close-up of a face" can't have three or more; "smiling person"
+    needs a visible face.
+  - Measured colours: "Holi" needs three or more vivid colours in the pixels.
+  - Visible evidence (gates): dishes need "food" or "meal"; festivals and "engagement" need a
+    festival, party, wedding or ceremony, and Diwali needs lamps, lights or fireworks, Christmas a
+    tree, lights or gifts, engagement a ring or flowers, a birthday party a cake or balloons;
+    saree, lehenga, kurta, hijab and turban need "traditional clothing". Nothing is inferred from
+    who is in the picture. No gender or age labels.
+  - Screen labels (code editor, web page…) only when the picture is a screen.
+- **Colours** measured from pixels (96×96, HSV): red, orange, yellow, green, teal, blue, purple,
+  pink, brown, beige, black, white, gray, plus "black and white" and "colorful". Small areas
+  count (3% for vivid colours), so a red umbrella is found by "red".
+- **File-type tags**: jpeg, png, gif, heic, webp, avif, tiff, bmp, svg, raw, mp4, mov, mkv, webm,
+  avi, 3gp. "meme" and "screenshot" come from the image model.
+- **Places**: GPS coordinates are named offline from 31,812 GeoNames towns and cities
+  (`assets/places.tsv`): city, region and country tags. Distance is weighed against size, so
+  central Paris is "Paris" rather than a district. Searchable like any tag.
+- **Edit tags** on one picture or many: select with ⌘-click, ⇧-click or the tick; *Edit tags*
+  in the selection bar; *Select all*. Remove any tag (AI, file type, place or your own), add your
+  own or pick from the vocabulary. Removed tags stay removed when a picture is analysed again.
+- Optional captions (off by default): bundled SmolVLM, local Florence-2, or an OpenAI-compatible
+  endpoint you choose (HTTPS and explicit consent required).
+
+### People
+
+- **Faces**: YuNet detection (each face re-detected in a close crop on large photos), 5-point
+  alignment, SFace identity (128-d, stored as int8). Faces under 40 px count towards the people
+  tag but aren't used for identity.
+- **Grouping**: a face joins the person whose closest face scores ≥ **0.38** (*Face match strictness* in Settings);
+  in the same picture only at ≥ 0.45, or when another photo matches at ≥ 0.55. Named people
+  win ties. After each analysis run, people whose faces match at ≥ 0.60 are joined, unless you
+  said they are different.
+- **Merging**: drag one face onto another; *Same as…* on any person or face (likely matches
+  first); *Merge…* to pick several; *Might be the same person* suggestions with *Same person*
+  and *Not the same* (remembered).
+- **Unmerge**: people combined into someone can be taken out again from *Unmerge…*, even after
+  later edits; they are then kept apart automatically.
+- In a person's photos, a picture with several faces rings that person and shades the rest.
+- Face crops fall back to the saved thumbnail when the original can't be read.
+
+### Undo
+
+- **⌘Z** (Edit → Undo) or *Undo* on the message after each change takes back tag edits, merges,
+  "not the same" and moved faces, newest first, up to 200 steps. While typing, ⌘Z undoes text.
+
+### Events, duplicates, organizing
+
+- Events: photos close in time, from the same camera and place, named from their content.
+- Duplicates: byte-identical copies anywhere are one item with several paths; near-duplicates
+  under *Looks similar* (perceptual hash and image embedding).
+- Organize: copy or move selected items into a folder, or People / Non-people folders, with a
+  preview first; nothing is overwritten and moves are verified byte for byte.
+
+### Diagnostics and settings
+
+- Diagnostics lists folders and files that couldn't be read, with **Retry**, **Ignore** and
+  *Retry all*; ignored paths with *Stop ignoring*.
+  Folders macOS protects explain why and open *Privacy & Security → Full Disk Access*.
+- Settings: folders, themes (Graphite, Ink, Forest, Paper, each previewed as a miniature
+  window), face match strictness, captions, open at login.
+
+### Formats
+
+- JPEG, PNG, WebP, GIF, TIFF, BMP, AVIF and common video formats; on a Mac also HEIC, ProRAW/DNG
+  and camera RAW (CR2, CR3, NEF, ARW, RAF, ORF, RW2…) through macOS's own decoder.
+
+### Hashes and identifiers
+
+| What | How | Used for |
+|---|---|---|
+| Content hash | **BLAKE3** of the whole file, 64 hex characters | The item's identity: copies anywhere are one item; *Check file integrity* re-hashes and compares |
+| Visual hash | 64-bit **DCT perceptual hash** (32×32 grey, 8×8 low frequencies, median split), 16 hex | Near-duplicates (Hamming distance) |
+| Frame hashes | Perceptual hash per sampled video frame | Similar videos |
+| Fingerprint | **BLAKE3** of a summary of how the item looks: visual and frame hashes, palette, size, capture time, camera | Shown under *Technical details*, a stable summary of the picture independent of its file bytes |
+| Image embedding | SigLIP 2, 768-d, stored as int8 | Tags, *Looks similar* |
+| Face embedding | SFace, 128-d, stored as int8 | People |
+
+### Data format
+
+- SQLite `user_version` **5**. Tables: `assets`, `locations`, `path_history`, `tags`, `people`,
+  `faces`, `events`, `queue`, `search_index` (FTS5), `not_same`, `merges`, `rejected_tags`,
+  `undo_log`.
+- Tag sources: `ai`, `user`, `color`, `format`, `place`, `metadata`, `event-inferred`.
+- Migrations: schema 4 re-analyses everything with the 540-label vocabulary and coverage colours,
+  and replaces old resolution tags with 8K / 4K / Full HD / HD / SD; schema 5 adds file-type
+  tags. Names, merges and your own tags are kept.
+
+### Models and data files (SHA-256)
+
+| File | SHA-256 | Source and licence |
+|---|---|---|
+| `assets/models/vision_model.onnx` | `8517ae360bc546c43559d552ae5894ec576138755f313d26157d9271fc68b485` | SigLIP 2 base/16-224 ONNX (upshift export of google/siglip2-base-patch16-224), Apache-2.0 |
+| `assets/models/vision_model.onnx_data` | `c97378996ce898160a3f93b6a65cbf3c9bfa112a5926fc11c718e6f43548f54a` | as above |
+| `assets/models/labels.json` | `7848e3462e0798849d6dd450d06cb304a6a0218f3e992ac7a5cb0b9fef92fd1d` | 540 label vectors from the SigLIP 2 text model, `scripts/precompute_labels.py` |
+| `assets/models/yunet.onnx` | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` | OpenCV Zoo YuNet, MIT |
+| `assets/models/sface.onnx` | `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79` | OpenCV Zoo SFace, Apache-2.0 |
+| `assets/places.tsv` | `dc4a3e5fa16b74fe3097e231609f8a0c31f30b353768fdf54c1e88837e2e4bc5` | GeoNames cities15000, CC BY 4.0, `scripts/build_places.py` |
+| `assets/bin/libonnxruntime.dylib` | `10b8fdb6c3541cf2c2d170264e0501f284658719e1441e0922c34e6e9b45cf7c` | ONNX Runtime 1.22.0, MIT |
+| `assets/bin/ffmpeg` | `a2ad6f0fc42a3c8f5183ef1d53e906d6bb35478d14a6b67175c30ce6c17e9214` | FFmpeg static build |
+| `assets/bin/ffprobe` | `c846d5db9d3b5bc33f987725e21f3ea14953931221c191575918e907ad6c18ff` | FFprobe static build |
+
+### Measured
+
+- **Faces**, LFW (6,000 standard pairs): SFace 99.43% best accuracy; only 0.1% of
+  different-people pairs score above 0.35. AuraFace (ArcFace ResNet-100, 260 MB) was tested
+  as a replacement or second opinion and scored 99.35%, and lower on a hand-labelled personal
+  library (separation 0.960 vs SFace 0.995), so it isn't used.
+- **Tags**, a second image model (CLIP ViT-B/32) combined with SigLIP 2 on 500 Flickr30k photos
+  scored against human captions: top tag right 55.4% vs 52.4%, top-3 0.374 vs 0.361, but every
+  95% interval included no change, so it isn't shipped (it would add 89 MB and time per photo).
+- Search: 3 ms per library page and 4 to 9 ms per text search on 100,000 items.
+- Indexing: about 0.6 s per photo for tags and faces on one laptop-class CPU core.
+### Known limits
+
+- Each rebuild of the app is signed ad hoc, so macOS forgets its Full Disk Access; protected
+  folders (Photo Booth, Photos library) fail with "Operation not permitted" until access is
+  granted again, then *Diagnostics → Retry all*. Signing with a stable certificate fixes this.
+- Very blurry, masked or extreme side-on faces may still form their own person; merge them by
+  dragging.
+- Face groups are for organizing your own photos, not identity verification.

@@ -25,7 +25,18 @@ pub struct Config {
     pub external_url: String,
     pub external_model: String,
     pub allow_remote: bool,
+    /// Files read in parallel while indexing (0 = automatic).
+    pub index_threads: usize,
+    /// CPU threads given to the on-device AI (0 = automatic).
+    pub ai_threads: usize,
+    /// Folders and files never scanned (Diagnostics → Ignore).
+    pub ignored: Vec<PathBuf>,
 }
+/// Closest-face SFace similarity for "same person". Measured on LFW (6,000 pairs): only 0.1% of
+/// different-people pairs score above 0.35. On a hand-labelled personal library, side profiles
+/// matched the same person's other photos at 0.39-0.57 and anyone else at no more than 0.34.
+/// Earlier defaults (0.50, then 0.40) split profiles off and are migrated to this value.
+pub const FACE_THRESHOLD: f32 = 0.38;
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -40,11 +51,14 @@ impl Default for Config {
             event_gap_minutes: 45,
             device_id: Uuid::new_v4().simple().to_string(),
             device_marker: false,
-            face_threshold: 0.50,
+            face_threshold: FACE_THRESHOLD,
             caption_mode: "off".into(),
             external_url: String::new(),
             external_model: String::new(),
             allow_remote: false,
+            index_threads: 0,
+            ai_threads: 0,
+            ignored: vec![],
         }
     }
 }
@@ -52,7 +66,11 @@ impl Config {
     pub fn load(dir: &Path) -> Result<Self> {
         let p = dir.join("config.json");
         if p.exists() {
-            Ok(serde_json::from_slice(&fs::read(p)?)?)
+            let mut c: Self = serde_json::from_slice(&fs::read(p)?)?;
+            if c.face_threshold == 0.50 || c.face_threshold == 0.40 {
+                c.face_threshold = FACE_THRESHOLD;
+            }
+            Ok(c)
         } else {
             let c = Self::default();
             c.save(dir)?;
@@ -69,14 +87,52 @@ impl Config {
         Ok(())
     }
 }
+fn cores() -> usize {
+    std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
+}
+impl Config {
+    /// Parallel readers for the index stage: half the cores, at least 2, at most 6.
+    pub fn index_workers(&self) -> usize {
+        if self.index_threads > 0 {
+            self.index_threads.min(16)
+        } else {
+            (cores() / 2).clamp(2, 6)
+        }
+    }
+    /// Threads for model inference: half the cores, at most 4.
+    pub fn ai_workers(&self) -> usize {
+        if self.ai_threads > 0 {
+            self.ai_threads.min(16)
+        } else {
+            (cores() / 2).clamp(1, 4)
+        }
+    }
+}
+/// The library lives in `~/.tags` (override with `TAGS_DATA` or `--data`). A library kept in
+/// the old per-platform location is moved here once.
 pub fn data_dir() -> Result<PathBuf> {
     if let Some(p) = std::env::var_os("TAGS_DATA") {
         return Ok(p.into());
     }
-    Ok(directories::ProjectDirs::from("app", "Tags", "Tags")
-        .context("No user data directory")?
-        .data_local_dir()
-        .to_path_buf())
+    let home = directories::BaseDirs::new()
+        .context("No home directory")?
+        .home_dir()
+        .to_path_buf();
+    let dir = home.join(".tags");
+    if !dir.exists() {
+        if let Some(old) = directories::ProjectDirs::from("app", "Tags", "Tags")
+            .map(|d| d.data_local_dir().to_path_buf())
+            .filter(|p| p.join("library.sqlite3").is_file())
+        {
+            if fs::rename(&old, &dir).is_ok() {
+                for stale in ["instance.lock", "instance.url"] {
+                    let _ = fs::remove_file(dir.join(stale));
+                }
+                eprintln!("Moved the library from {} to {}", old.display(), dir.display());
+            }
+        }
+    }
+    Ok(dir)
 }
 pub fn assets_dir(data: &Path) -> Result<PathBuf> {
     if let Some(p) = std::env::var_os("TAGS_ASSETS") {
@@ -104,6 +160,11 @@ pub fn assets_dir(data: &Path) -> Result<PathBuf> {
     // Look beside the executable first (packaged builds), then walk up from it so that
     // `cargo run` inside the project finds the repository's assets/ folder.
     let exe = std::env::current_exe()?;
+    if let Some(res) = exe.parent().and_then(|p| p.parent()).map(|p| p.join("Resources/assets")) {
+        if res.join("models").is_dir() || res.join("bin").is_dir() {
+            return Ok(res);
+        }
+    }
     for dir in exe.ancestors().skip(1).take(5) {
         let candidate = dir.join("assets");
         if candidate.join("models").is_dir() || candidate.join("bin").is_dir() {

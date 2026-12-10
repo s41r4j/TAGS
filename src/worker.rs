@@ -1,5 +1,6 @@
 use crate::{ai, config::Config, db, events, fingerprint, media};
 use anyhow::Result;
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
@@ -27,6 +28,112 @@ pub struct State {
     pub people_cache: Mutex<Option<(Instant, u64, std::sync::Arc<Value>)>>,
     /// Bumped whenever the worker commits library changes; caches compare against it.
     pub generation: std::sync::atomic::AtomicU64,
+    /// Live view of the pipeline for the queue panel.
+    pub progress: Mutex<Progress>,
+    /// Set by the window: asks the app to quit.
+    pub on_quit: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// The worker has stopped.
+    pub finished: AtomicBool,
+}
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+#[derive(Clone, Default, Serialize)]
+pub struct Active {
+    pub stage: &'static str,
+    pub path: String,
+    pub hash: String,
+    pub started: i64,
+}
+#[derive(Clone, Default, Serialize)]
+pub struct Finished {
+    pub stage: &'static str,
+    pub path: String,
+    pub hash: String,
+    pub ms: i64,
+    pub ok: bool,
+    pub error: String,
+    pub at: i64,
+}
+#[derive(Clone, Default, Serialize)]
+pub struct Discovery {
+    pub running: bool,
+    pub root: String,
+    pub found: u64,
+    pub queued: u64,
+    pub started: i64,
+    pub finished: i64,
+}
+/// Items per minute, smoothed.
+#[derive(Clone, Default, Serialize)]
+pub struct Rate {
+    pub per_min: f64,
+    pub session: u64,
+    #[serde(skip)]
+    window: std::collections::VecDeque<i64>,
+}
+impl Rate {
+    fn tick(&mut self) {
+        let t = now_ms();
+        self.session += 1;
+        self.window.push_back(t);
+        while self.window.front().is_some_and(|x| t - x > 60_000) {
+            self.window.pop_front();
+        }
+        let span = (t - self.window.front().copied().unwrap_or(t)).max(1) as f64;
+        self.per_min = if self.window.len() < 2 {
+            0.
+        } else {
+            (self.window.len() - 1) as f64 * 60_000. / span
+        };
+    }
+}
+#[derive(Clone, Default, Serialize)]
+pub struct Progress {
+    pub discovery: Discovery,
+    pub active: Vec<Active>,
+    pub recent: std::collections::VecDeque<Finished>,
+    pub index: Rate,
+    pub ai: Rate,
+    pub index_workers: usize,
+}
+impl Progress {
+    fn start(&mut self, stage: &'static str, path: &str, hash: &str) {
+        self.active.retain(|a| a.path != path);
+        self.active.push(Active {
+            stage,
+            path: path.into(),
+            hash: hash.into(),
+            started: now_ms(),
+        });
+    }
+    fn finish(&mut self, stage: &'static str, path: &str, hash: &str, err: Option<String>) {
+        let started = self
+            .active
+            .iter()
+            .find(|a| a.path == path && a.stage == stage)
+            .map(|a| a.started)
+            .unwrap_or_else(now_ms);
+        self.active.retain(|a| !(a.path == path && a.stage == stage));
+        if stage == "index" {
+            self.index.tick()
+        } else {
+            self.ai.tick()
+        }
+        self.recent.push_front(Finished {
+            stage,
+            path: path.into(),
+            hash: hash.into(),
+            ms: now_ms() - started,
+            ok: err.is_none(),
+            error: err.unwrap_or_default(),
+            at: now_ms(),
+        });
+        self.recent.truncate(40);
+    }
 }
 impl State {
     pub fn new(data: PathBuf, assets: PathBuf, cfg: Config) -> Self {
@@ -43,6 +150,9 @@ impl State {
             tag_cache: Mutex::new(None),
             people_cache: Mutex::new(None),
             generation: std::sync::atomic::AtomicU64::new(0),
+            progress: Mutex::new(Progress::default()),
+            on_quit: std::sync::OnceLock::new(),
+            finished: AtomicBool::new(false),
         }
     }
     pub fn config(&self) -> Config {
@@ -102,9 +212,16 @@ impl State {
     pub fn status(&self, phase: &str, path: &str, cpu: f32, mem: u64) {
         *self.status.lock().unwrap() = json!({"phase":phase,"path":path,"cpu":cpu,"available_mb":mem,"paused":self.paused.load(Ordering::Relaxed)})
     }
+    fn halt(&self) -> bool {
+        self.stopping.load(Ordering::Relaxed) || self.paused.load(Ordering::Relaxed)
+    }
 }
+/// Decides when background work may run. CPU load is measured for other programs only:
+/// counting Tags' own work made indexing pause itself and stutter.
 struct Governor {
     sys: System,
+    pid: sysinfo::Pid,
+    cores: f32,
     last: Instant,
     cpu: f32,
     mem: u64,
@@ -114,49 +231,63 @@ impl Governor {
         let mut s = System::new();
         s.refresh_cpu_usage();
         s.refresh_memory();
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4) as f32;
         Self {
             sys: s,
+            pid: sysinfo::Pid::from_u32(std::process::id()),
+            cores,
             last: Instant::now() - Duration::from_secs(2),
             cpu: 0.,
             mem: 0,
         }
     }
     fn refresh(&mut self) {
-        if self.last.elapsed() > Duration::from_millis(800) {
+        if self.last.elapsed() > Duration::from_millis(900) {
             self.sys.refresh_cpu_usage();
             self.sys.refresh_memory();
-            self.cpu = self.sys.global_cpu_usage();
-            self.mem = self.sys.available_memory() / 1048576;
+            self.sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[self.pid]), true);
+            let own = self
+                .sys
+                .process(self.pid)
+                .map(|p| p.cpu_usage() / self.cores)
+                .unwrap_or(0.);
+            self.cpu = (self.sys.global_cpu_usage() - own).max(0.);
+            self.mem = available_mb(&self.sys);
             self.last = Instant::now();
         }
     }
     fn allowed(&mut self, state: &State) -> bool {
         self.refresh();
         let c = state.config();
-        !state.paused.load(Ordering::Relaxed)
-            && !state.stopping.load(Ordering::Relaxed)
-            && self.cpu < c.max_cpu
-            && self.mem >= c.min_available_mb
+        !state.halt() && self.cpu < c.max_cpu && self.mem >= c.min_available_mb
     }
-    fn wait(&mut self, state: &State) -> bool {
-        while !self.allowed(state) {
-            if state.stopping.load(Ordering::Relaxed) {
-                return false;
-            }
-            state.status(
-                if state.paused.load(Ordering::Relaxed) {
-                    "paused"
-                } else {
-                    "waiting for resources"
-                },
-                "",
-                self.cpu,
-                self.mem,
-            );
-            thread::sleep(Duration::from_millis(800));
+}
+/// Memory that can be used without hurting the system. macOS keeps RAM full on purpose
+/// (cache and compressed pages), so "available bytes" is often below any fixed floor even
+/// when there is no pressure at all; that stalled indexing for minutes. There we use the
+/// kernel's own free-memory level, the figure behind Activity Monitor's pressure graph.
+fn available_mb(sys: &System) -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        let mut level: libc::c_int = 0;
+        let mut len = std::mem::size_of::<libc::c_int>();
+        let name = c"kern.memorystatus_level";
+        let ok = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                &mut level as *mut _ as *mut libc::c_void,
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        } == 0;
+        if ok && (0..=100).contains(&level) {
+            return sys.total_memory() / 1048576 * level as u64 / 100;
         }
-        true
     }
+    sys.available_memory() / 1048576
 }
 pub fn roots(c: &Config) -> Vec<PathBuf> {
     let mut v = c.roots.clone();
@@ -189,8 +320,42 @@ pub fn roots(c: &Config) -> Vec<PathBuf> {
     }
     clean
 }
-fn skip(p: &Path, state: &State, whole: bool) -> bool {
+/// Thumbnails written before Tags 0.0.1's 768 px size are remade from the original, oldest
+/// first, `n` per call; returns how many were remade (0 when none are left). Unreadable
+/// originals keep their old thumbnail. Progress lives in the `thumb_v` table.
+fn sharpen_thumbs(c: &rusqlite::Connection, state: &State, n: usize) -> Result<usize> {
+    let rows: Vec<(String, String)> = c
+        .prepare(
+            "SELECT a.hash, l.path FROM assets a JOIN locations l ON l.hash=a.hash AND l.present=1
+             WHERE a.kind='image' AND a.copies>0 AND NOT EXISTS(SELECT 1 FROM thumb_v t WHERE t.hash=a.hash AND t.v>=2)
+             GROUP BY a.hash ORDER BY a.rowid LIMIT ?1",
+        )?
+        .query_map([n as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut done = 0;
+    for (h, p) in rows {
+        if state.requested.load(Ordering::Relaxed) || state.stopping.load(Ordering::Relaxed) {
+            break;
+        }
+        // Small originals already had full-size thumbnails; only bigger ones gain.
+        if let Ok(im) = media::read_image(Path::new(&p), &state.assets) {
+            if im.width().max(im.height()) > 512 {
+                if let Some(b) = media::small(&im) {
+                    media::save_thumb(&state.data, &h, &b)?;
+                }
+            }
+        }
+        c.execute("INSERT OR REPLACE INTO thumb_v(hash, v) VALUES (?1, 2)", [&h])?;
+        done += 1;
+    }
+    Ok(done)
+}
+fn skip(p: &Path, state: &State, cfg: &Config) -> bool {
+    let whole = cfg.whole_computer;
     if p.starts_with(&state.data) || p.starts_with(&state.assets) {
+        return true;
+    }
+    if cfg.ignored.iter().any(|x| p.starts_with(x)) {
         return true;
     }
     let n = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
@@ -256,6 +421,8 @@ fn skip(p: &Path, state: &State, whole: bool) -> bool {
     }
     false
 }
+/// Index one queued file: content hash, metadata, thumbnail, then a database row.
+/// Returns the content hash and whether the library changed.
 fn one(
     c: &rusqlite::Connection,
     p: &Path,
@@ -263,20 +430,18 @@ fn one(
     seen: i64,
     state: &State,
     cfg: &Config,
-) -> Result<bool> {
+) -> Result<(String, bool)> {
     let path = p
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("Non-UTF8 path not supported"))?;
-    let k = media::kind(p).unwrap();
+    let k = media::kind(p).ok_or_else(|| anyhow::anyhow!("Not a photo or video"))?;
     let (size, mt) = media::mtime(p)?;
     if let Some(h) = db::known(c, path, size, mt)? {
-        // Unchanged file: just mark it seen. A path that had gone missing (for example on a
-        // reconnected drive) is restored through link(), which also refreshes search.
         if db::touch(c, path, seen)? == 0 {
             db::link(c, path, &h, size, mt, root, seen)?;
-            return Ok(true);
+            return Ok((h, true));
         }
-        return Ok(false);
+        return Ok((h, false));
     }
     let h = fingerprint::exact(p)?;
     let exists = db::has(c, &h)?;
@@ -300,67 +465,134 @@ fn one(
         Some(m)
     };
     if media::mtime(p)? != (size, mt) {
-        return Err(anyhow::anyhow!("Changed during scan; retry next scan"));
+        return Err(anyhow::anyhow!("Changed while reading; it will be read again"));
     }
-    if let Some(t) = metadata.as_ref().and_then(|m| m.thumb.as_ref()) {
-        let _ = media::save_thumb(&state.data, &h, t);
-    }
-    let tx = c.unchecked_transaction()?;
+    let fresh_thumb = metadata
+        .as_ref()
+        .and_then(|m| m.thumb.as_ref())
+        .is_some_and(|t| media::save_thumb(&state.data, &h, t).is_ok());
+    // IMMEDIATE: several readers write in parallel; take the write lock up front so a
+    // read-then-write upgrade can never fail with SQLITE_BUSY.
+    let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
     if let Some(m) = metadata {
         db::insert_asset(&tx, &h, &m)?;
     }
     db::link(&tx, path, &h, size, mt, root, seen)?;
     tx.execute("DELETE FROM errors WHERE path=?1", [path])?;
+    if fresh_thumb {
+        tx.execute("INSERT OR REPLACE INTO thumb_v(hash, v) VALUES (?1, 2)", [&h])?;
+    }
     tx.commit()?;
-    Ok(true)
+    Ok((h, true))
 }
-fn scan(c: &rusqlite::Connection, state: &State, g: &mut Governor) -> Result<()> {
+
+/// Stage 1, discovery: walk the folders in a fixed order (sorted by name) and only look at
+/// file names and sizes. Unchanged files are marked seen; new and changed ones join the
+/// queue. Cheap and deterministic, so it runs first and is never throttled for CPU.
+fn discover(c: &rusqlite::Connection, state: &State) -> Result<bool> {
     let cfg = state.config();
-    let seen = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
+    let seen = now_ms();
+    let roots = roots(&cfg);
     let mut changed = false;
-    for root in roots(&cfg) {
+    {
+        let mut p = state.progress.lock().unwrap();
+        p.discovery = Discovery {
+            running: true,
+            started: seen,
+            ..Default::default()
+        };
+    }
+    // Forget queued files from folders that are no longer in the library.
+    let names: Vec<String> = roots.iter().map(|r| r.to_string_lossy().into()).collect();
+    let queued_roots: Vec<String> = c
+        .prepare("SELECT DISTINCT root FROM queue")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for r in queued_roots {
+        if !names.contains(&r) {
+            c.execute("DELETE FROM queue WHERE root=?1", [&r])?;
+        }
+    }
+    let (mut found, mut queued) = (0u64, 0u64);
+    for root in roots {
         let r = root.to_string_lossy().to_string();
+        state.progress.lock().unwrap().discovery.root = r.clone();
         let mut complete = true;
+        let mut tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+        let mut pending = 0;
         for entry in WalkDir::new(&root)
             .follow_links(false)
+            .sort_by_file_name()
             .into_iter()
-            .filter_entry(|e| e.depth() == 0 || !skip(e.path(), state, cfg.whole_computer))
+            .filter_entry(|e| e.depth() == 0 || !skip(e.path(), state, &cfg))
         {
-            if !g.wait(state) {
-                return Ok(());
+            if state.stopping.load(Ordering::Relaxed) {
+                tx.commit()?;
+                return Ok(changed);
             }
-            match entry {
-                Ok(e) => {
-                    if !e.file_type().is_file() || media::kind(e.path()).is_none() {
-                        continue;
-                    }
-                    state.status("indexing", &e.path().to_string_lossy(), g.cpu, g.mem);
-                    match one(c, e.path(), &r, seen, state, &cfg) {
-                        Ok(true) => {
-                            changed = true;
-                            state.changed();
-                        }
-                        Ok(false) => {}
-                        Err(err) => {
-                            db::error(c, &e.path().to_string_lossy(), &err.to_string());
-                            complete = false;
-                        }
-                    }
-                }
+            while state.paused.load(Ordering::Relaxed) && !state.stopping.load(Ordering::Relaxed) {
+                state.status("paused", "", 0., 0);
+                thread::sleep(Duration::from_millis(300));
+            }
+            let e = match entry {
+                Ok(e) => e,
                 Err(e) => {
                     complete = false;
-                    db::error(
-                        c,
-                        &e.path()
-                            .map(|p| p.to_string_lossy().to_string())
-                            .unwrap_or(r.clone()),
-                        &e.to_string(),
-                    );
+                    let p = e.path().map(|p| p.to_string_lossy().to_string()).unwrap_or(r.clone());
+                    db::error(&tx, &p, &e.to_string());
+                    continue;
+                }
+            };
+            if !e.file_type().is_file() {
+                continue;
+            }
+            let Some(kind) = media::kind(e.path()) else { continue };
+            let Some(path) = e.path().to_str() else {
+                db::error(&tx, &e.path().to_string_lossy(), "Non-UTF8 path not supported");
+                continue;
+            };
+            let Ok(md) = e.metadata() else {
+                complete = false;
+                continue;
+            };
+            let size = md.len();
+            let mt = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
+                .unwrap_or(0);
+            found += 1;
+            match db::known(&tx, path, size, mt)? {
+                Some(h) => {
+                    if db::touch(&tx, path, seen)? == 0 {
+                        // A path that had gone missing (a reconnected drive) comes back.
+                        db::link(&tx, path, &h, size, mt, &r, seen)?;
+                        changed = true;
+                    }
+                }
+                None => {
+                    // Keep a changed file's old location "seen" until it is re-read.
+                    db::touch(&tx, path, seen)?;
+                    db::enqueue(&tx, path, &r, kind, size, mt, seen)?;
+                    queued += 1;
                 }
             }
+            pending += 1;
+            if pending >= 400 {
+                tx.commit()?;
+                tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+                pending = 0;
+                let mut p = state.progress.lock().unwrap();
+                p.discovery.found = found;
+                p.discovery.queued = queued;
+                drop(p);
+                state.status("discovering", path, 0., 0);
+            }
         }
+        tx.commit()?;
         if complete {
-            let tx = c.unchecked_transaction()?;
+            let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
             let mut s = tx.prepare(
                 "SELECT path,hash FROM locations WHERE root=?1 AND seen!=?2 AND present=1",
             )?;
@@ -379,39 +611,131 @@ fn scan(c: &rusqlite::Connection, state: &State, g: &mut Governor) -> Result<()>
                 )?;
                 db::refresh(&tx, &h)?;
             }
+            // Queued files that vanished before they were read.
+            tx.execute("DELETE FROM queue WHERE root=?1 AND seen!=?2", rusqlite::params![r, seen])?;
             tx.commit()?;
         }
     }
-    // Regrouping events reads the whole library, so only do it when files changed.
+    {
+        let mut p = state.progress.lock().unwrap();
+        p.discovery.found = found;
+        p.discovery.queued = queued;
+        p.discovery.running = false;
+        p.discovery.finished = now_ms();
+    }
     if changed {
         events::correlate(c, cfg.event_gap_minutes)?;
-        state.changed();
+        state.invalidate();
     }
-    Ok(())
+    Ok(changed)
 }
+
+/// Stage 2, indexing: read queued files in discovery order with a few parallel readers.
+/// Each item shows up in the library the moment its row is committed. Returns how many
+/// items changed the library; stops early when discovery or a pause is requested.
+fn index_queue(state: &State, g: &mut Governor) -> Result<usize> {
+    let cfg = state.config();
+    let workers = cfg.index_workers();
+    state.progress.lock().unwrap().index_workers = workers;
+    let c = db::open(&state.data)?;
+    let changed = std::sync::atomic::AtomicUsize::new(0);
+    loop {
+        if state.halt() || state.requested.load(Ordering::Relaxed) || !g.allowed(state) {
+            break;
+        }
+        let batch = db::queue_batch(&c, workers * 8)?;
+        if batch.is_empty() {
+            break;
+        }
+        state.status("indexing", &batch[0].path, g.cpu, g.mem);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        thread::scope(|s| {
+            for _ in 0..workers {
+                s.spawn(|| {
+                    #[cfg(unix)]
+                    unsafe {
+                        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+                    }
+                    let Ok(c) = db::open(&state.data) else { return };
+                    loop {
+                        if state.halt() || state.requested.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(q) = batch.get(i) else { return };
+                        state.progress.lock().unwrap().start("index", &q.path, "");
+                        let r = one(&c, Path::new(&q.path), &q.root, q.seen, state, &cfg);
+                        let _ = c.execute("DELETE FROM queue WHERE id=?1", [q.id]);
+                        match r {
+                            Ok((h, ch)) => {
+                                if ch {
+                                    changed.fetch_add(1, Ordering::Relaxed);
+                                    state.changed();
+                                }
+                                state.progress.lock().unwrap().finish("index", &q.path, &h, None);
+                            }
+                            Err(e) => {
+                                db::error(&c, &q.path, &e.to_string());
+                                state
+                                    .progress
+                                    .lock()
+                                    .unwrap()
+                                    .finish("index", &q.path, "", Some(e.to_string()));
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        state.progress.lock().unwrap().active.retain(|a| a.stage != "index");
+    }
+    Ok(changed.into_inner())
+}
+
 pub fn run(state: Arc<State>) {
     if let Err(e) = inner(&state) {
         state.status(&format!("worker stopped: {e}"), "", 0., 0);
     }
+    state.finished.store(true, Ordering::Relaxed);
 }
 fn inner(state: &Arc<State>) -> Result<()> {
     let c = db::open(&state.data)?;
+    crate::places::load(&state.assets);
+    // Items still listed from folders the user ignores leave the library (files untouched).
+    for p in state.config().ignored {
+        if db::forget_under(&c, &p.to_string_lossy()).unwrap_or(0) > 0 {
+            state.invalidate();
+        }
+    }
+    if let Ok(n) = db::tag_places(&c) {
+        if n > 0 {
+            state.invalidate();
+        }
+    }
     let mut g = Governor::new();
     let mut last = Instant::now() - Duration::from_secs(3600);
     let mut engine: Option<ai::Engine> = None;
     let mut ai_retry = Instant::now() - Duration::from_secs(300);
     let mut last_ai = Instant::now();
     let mut since_events = 0;
+    let mut consolidated = false;
+    let mut thumbs_done = false;
     let (tx, rx) = std::sync::mpsc::channel();
     use notify::Watcher;
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(e) = res {
-            if e.paths.iter().any(|p| media::kind(p).is_some())
-                || matches!(
-                    e.kind,
-                    notify::EventKind::Create(_) | notify::EventKind::Remove(_)
-                )
-            {
+            use notify::{event::ModifyKind, EventKind};
+            // Folders moved or renamed into the library arrive as a rename of the folder
+            // itself (macOS), so structural events count even when no photo is named.
+            let structural = matches!(
+                e.kind,
+                EventKind::Create(_)
+                    | EventKind::Remove(_)
+                    | EventKind::Modify(ModifyKind::Name(_))
+                    | EventKind::Any
+            );
+            let access = matches!(e.kind, EventKind::Access(_));
+            if structural || (!access && e.paths.iter().any(|p| media::kind(p).is_some())) {
                 let _ = tx.send(());
             }
         }
@@ -442,40 +766,59 @@ fn inner(state: &Arc<State>) -> Result<()> {
             while rx.try_recv().is_ok() {}
             dirty = Some(Instant::now());
         }
-        let scan_due = state.requested.load(Ordering::Relaxed)
-            || (cfg.auto_scan
-                && (last.elapsed() > Duration::from_secs(cfg.scan_interval_secs.max(60))
-                    || dirty.is_some_and(|t| t.elapsed() > Duration::from_secs(3))));
-        if !g.allowed(state) {
+        if state.paused.load(Ordering::Relaxed) {
             if let Some(e) = engine.as_mut() {
                 e.release();
             }
-            state.status(
-                if state.paused.load(Ordering::Relaxed) {
-                    "paused"
-                } else {
-                    "waiting for resources"
-                },
-                "",
-                g.cpu,
-                g.mem,
-            );
-            thread::sleep(Duration::from_secs(1));
+            state.status("paused", "", g.cpu, g.mem);
+            thread::sleep(Duration::from_millis(400));
             continue;
         }
-        if scan_due {
+        // 1. Discovery: as soon as folders change or a scan is asked for.
+        let discover_due = state.requested.load(Ordering::Relaxed)
+            || (cfg.auto_scan
+                && (last.elapsed() > Duration::from_secs(cfg.scan_interval_secs.max(60))
+                    || dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(1500))));
+        if discover_due {
             state.requested.store(false, Ordering::Relaxed);
-            if let Some(e) = engine.as_mut() {
-                e.release();
-            }
-            if let Err(e) = scan(&c, state, &mut g) {
-                db::error(&c, "<scan>", &e.to_string());
+            state.status("discovering", "", g.cpu, g.mem);
+            if let Err(e) = discover(&c, state) {
+                db::error(&c, "<discovery>", &e.to_string());
+                state.progress.lock().unwrap().discovery.running = false;
             }
             last = Instant::now();
             dirty = None;
             continue;
         }
+        let queued = db::queue_len(&c)?;
+        let work_left = queued > 0 || (cfg.auto_ai && ai::available(&state.assets));
+        if work_left && !g.allowed(state) {
+            if let Some(e) = engine.as_mut() {
+                e.release();
+            }
+            state.status("waiting for resources", "", g.cpu, g.mem);
+            thread::sleep(Duration::from_millis(800));
+            continue;
+        }
+        // 2. Index: read every queued file before any AI runs, so the library fills fast.
+        if queued > 0 {
+            if let Some(e) = engine.as_mut() {
+                e.release();
+            }
+            let n = index_queue(state, &mut g)?;
+            since_events += n;
+            if since_events >= 500 || db::queue_len(&c)? == 0 {
+                if since_events > 0 {
+                    events::correlate(&c, cfg.event_gap_minutes)?;
+                    state.invalidate();
+                }
+                since_events = 0;
+            }
+            continue;
+        }
+        // 3. AI: tags, faces and captions, one item at a time.
         if cfg.auto_ai && ai::available(&state.assets) {
+            ai::THREADS.store(cfg.ai_workers(), Ordering::Relaxed);
             if engine.is_none() && ai_retry.elapsed() > Duration::from_secs(120) {
                 ai_retry = Instant::now();
                 match ai::Engine::new(&state.assets) {
@@ -484,8 +827,18 @@ fn inner(state: &Arc<State>) -> Result<()> {
                 }
             }
             if let Some(e) = engine.as_mut() {
-                state.status("AI tagging", "", g.cpu, g.mem);
-                if ai::next(&c, e, &state.assets, &cfg)? {
+                let mut current = String::new();
+                let r = ai::next(&c, e, &state.assets, &cfg, &mut |h, p| {
+                    current = p.to_string();
+                    state.status("AI tagging", p, g.cpu, g.mem);
+                    state.progress.lock().unwrap().start("ai", p, h);
+                })?;
+                if let Some((h, outcome)) = r {
+                    state
+                        .progress
+                        .lock()
+                        .unwrap()
+                        .finish("ai", &current, &h, outcome.err());
                     last_ai = Instant::now();
                     since_events += 1;
                     state.changed();
@@ -503,10 +856,34 @@ fn inner(state: &Arc<State>) -> Result<()> {
         if since_events > 0 {
             events::correlate(&c, cfg.event_gap_minutes)?;
             since_events = 0;
-            state.changed();
+            // Faces are grouped one at a time as pictures are analysed, so the result can depend
+            // on the order; once the queue drains, join people that clearly are one person.
+            db::consolidate_people(&c)?;
+            consolidated = true;
+            state.invalidate();
+        }
+        if !consolidated {
+            consolidated = true;
+            if db::consolidate_people(&c)? > 0 {
+                state.invalidate();
+            }
+        }
+        // While idle, remake older, softer image thumbnails a few at a time.
+        if !thumbs_done {
+            match sharpen_thumbs(&c, state, 6) {
+                Ok(0) => thumbs_done = true,
+                Ok(_) => state.invalidate(),
+                Err(_) => thumbs_done = true,
+            }
         }
         state.status("idle", "", g.cpu, g.mem);
-        thread::sleep(Duration::from_millis(900));
+        // Sleep in short steps so a new folder starts discovery right away.
+        for _ in 0..9 {
+            if state.requested.load(Ordering::Relaxed) || state.stopping.load(Ordering::Relaxed) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
     }
     Ok(())
 }

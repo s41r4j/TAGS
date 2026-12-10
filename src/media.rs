@@ -26,7 +26,11 @@ pub struct Meta {
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
     pub colors: String,
+    /// Named colours covering a noticeable share of the picture, largest first, comma-separated.
     pub color: String,
+    /// The same colours with the share of the frame each covers (0–1).
+    #[serde(default)]
+    pub color_cover: Vec<(String, f32)>,
     pub phash: String,
     pub frame_hashes: Vec<String>,
     pub frame_times: Vec<f64>,
@@ -36,8 +40,27 @@ pub struct Meta {
     #[serde(skip)]
     pub thumb: Option<Vec<u8>>,
 }
+impl Meta {
+    pub fn set_colors(&mut self, im: &DynamicImage) {
+        let named = fingerprint::color_names(im);
+        self.color = named.iter().map(|x| x.0).collect::<Vec<_>>().join(",");
+        self.color_cover = named.into_iter().map(|(n, s)| (n.to_string(), s)).collect();
+    }
+}
+/// Short quality label from pixel size, by the longer side: 8K, 4K, Full HD, HD or SD.
+pub fn quality(width: u32, height: u32) -> &'static str {
+    match width.max(height) {
+        0 => "",
+        7680.. => "8K",
+        3840.. => "4K",
+        1920.. => "Full HD",
+        1280.. => "HD",
+        _ => "SD",
+    }
+}
 /// Longest side of stored grid thumbnails: sharp on Retina tiles up to ~256 px tall.
-pub const THUMB_MAX: u32 = 512;
+/// Longest side of grid thumbnails: sharp on Retina screens for tiles up to about 380 points.
+pub const THUMB_MAX: u32 = 768;
 pub fn thumb_path(data: &Path, hash: &str) -> Option<std::path::PathBuf> {
     if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
@@ -57,13 +80,14 @@ pub fn save_thumb(data: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
     t.persist(&p).map_err(|e| e.error)?;
     Ok(())
 }
-fn small(im: &DynamicImage) -> Option<Vec<u8>> {
+pub fn small(im: &DynamicImage) -> Option<Vec<u8>> {
     let im = if im.width().max(im.height()) > THUMB_MAX {
-        im.resize(THUMB_MAX, THUMB_MAX, image::imageops::FilterType::Triangle)
+        // Catmull-Rom keeps edges crisp where the old triangle filter blurred them.
+        im.resize(THUMB_MAX, THUMB_MAX, image::imageops::FilterType::CatmullRom)
     } else {
         im.clone()
     };
-    encode_jpeg(&im, 78).ok()
+    encode_jpeg(&im, 86).ok()
 }
 pub fn kind(p: &Path) -> Option<&'static str> {
     match p.extension()?.to_str()?.to_lowercase().as_str() {
@@ -272,6 +296,56 @@ fn exif(p: &Path, m: &mut Meta) {
         }
     }
 }
+/// Camera and capture details for the viewer, read from the file on demand (nothing extra is
+/// stored). Pairs of (label, value) in a fixed order; absent fields are left out.
+pub fn camera_details(p: &Path) -> Vec<(String, String)> {
+    use exif::{In, Tag};
+    let Ok(f) = File::open(p) else { return vec![] };
+    let parsed = exif::Reader::new()
+        .continue_on_error(true)
+        .read_from_container(&mut BufReader::new(f))
+        .or_else(|e| e.distill_partial_result(|_| {}));
+    let Ok(e) = parsed else { return vec![] };
+    let show = |tag: Tag| -> Option<String> {
+        let f = e.get_field(tag, In::PRIMARY)?;
+        let v = f.display_value().with_unit(&e).to_string();
+        let v = v.trim_matches(|c: char| c == '"' || c.is_whitespace()).to_string();
+        (!v.is_empty() && v != "unknown").then_some(v)
+    };
+    let mut out = vec![];
+    let mut push = |label: &str, v: Option<String>| {
+        if let Some(v) = v {
+            out.push((label.to_string(), v));
+        }
+    };
+    push("Lens", show(Tag::LensModel).or_else(|| show(Tag::LensMake)));
+    push("Aperture", show(Tag::FNumber));
+    push("Shutter", show(Tag::ExposureTime));
+    push("ISO", show(Tag::PhotographicSensitivity));
+    let focal = show(Tag::FocalLength);
+    let equiv = show(Tag::FocalLengthIn35mmFilm).map(|x| format!("{x} (35 mm equivalent)"));
+    push("Focal length", match (focal, equiv) {
+        (Some(f), Some(e)) => Some(format!("{f}, {e}")),
+        (f, e) => f.or(e),
+    });
+    push("Exposure bias", show(Tag::ExposureBiasValue));
+    push("Exposure program", show(Tag::ExposureProgram));
+    push("Metering", show(Tag::MeteringMode));
+    push("Flash", show(Tag::Flash));
+    push("White balance", show(Tag::WhiteBalance));
+    push("Scene", show(Tag::SceneCaptureType));
+    push("Orientation", show(Tag::Orientation));
+    push("Colour space", show(Tag::ColorSpace));
+    push("Altitude", show(Tag::GPSAltitude));
+    push("Direction", show(Tag::GPSImgDirection));
+    push("Taken", show(Tag::DateTimeOriginal));
+    push("Time zone", show(Tag::OffsetTimeOriginal));
+    push("Software", show(Tag::Software));
+    push("Artist", show(Tag::Artist));
+    push("Copyright", show(Tag::Copyright));
+    push("Description", show(Tag::ImageDescription));
+    out
+}
 fn probe(p: &Path, assets: &Path, m: &mut Meta) -> Result<()> {
     let mut c = ff(assets, "ffprobe")?;
     c.args([
@@ -357,7 +431,8 @@ pub fn analyze(p: &Path, assets: &Path, k: &str, n: usize) -> Result<Meta> {
                 m.width = w;
                 m.height = h;
                 m.phash = fingerprint::phash(&im);
-                (m.colors, m.color) = fingerprint::palette(&im);
+                (m.colors, _) = fingerprint::palette(&im);
+                m.set_colors(&im);
                 m.thumb = small(&im);
             }
             Err(e) => m.warning = e.to_string(),
@@ -372,7 +447,8 @@ pub fn analyze(p: &Path, assets: &Path, k: &str, n: usize) -> Result<Meta> {
                     m.frame_times.push(t);
                     if m.phash.is_empty() {
                         m.phash = m.frame_hashes[0].clone();
-                        (m.colors, m.color) = fingerprint::palette(&im);
+                        (m.colors, _) = fingerprint::palette(&im);
+                        m.set_colors(&im);
                         m.thumb = small(&im);
                     }
                 }

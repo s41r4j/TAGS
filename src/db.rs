@@ -2,7 +2,7 @@ use crate::{
     fingerprint,
     media::{date_string, Meta},
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
@@ -63,6 +63,38 @@ fn migrate(c: &Connection) -> Result<()> {
              PRAGMA user_version=2;"
         ))?;
     }
+    if version < 4 {
+        // Schema 4: 540-label vocabulary, colours measured by coverage, faces grouped against
+        // every face of a person. Analyse everything again (names and merges are kept), and
+        // replace the old resolution tags with 8K / 4K / Full HD / HD / SD.
+        tx.execute_batch(&format!(
+            "UPDATE assets SET ai_state='pending', ai_error='' WHERE ai_state IN ('done','error');
+             DELETE FROM tags WHERE source='metadata' AND name IN ('4K or larger','HD or larger','small resolution');
+             INSERT OR REPLACE INTO tags(hash,name,source,confidence)
+               SELECT hash, CASE WHEN max(width,height)>=7680 THEN '8K' WHEN max(width,height)>=3840 THEN '4K'
+                 WHEN max(width,height)>=1920 THEN 'Full HD' WHEN max(width,height)>=1280 THEN 'HD' ELSE 'SD' END,
+                 'metadata', 1 FROM assets WHERE width>0;
+             DELETE FROM search_index;
+             INSERT INTO search_index(rowid,hash,content) SELECT a.rowid, a.hash, {SEARCH_CONTENT} FROM assets a;
+             PRAGMA user_version=4;"
+        ))?;
+    }
+    if version < 5 {
+        // File-type tags for files indexed before they existed.
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS rejected_tags(hash TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(hash, name));")?;
+        let rows: Vec<(String, String)> = tx
+            .prepare("SELECT path, hash FROM locations")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (p, h) in rows {
+            tag_format(&tx, &p, &h)?;
+        }
+        tx.execute_batch(&format!(
+            "DELETE FROM search_index;
+             INSERT INTO search_index(rowid,hash,content) SELECT a.rowid, a.hash, {SEARCH_CONTENT} FROM assets a;
+             PRAGMA user_version=5;"
+        ))?;
+    }
     tx.execute_batch(r#"
 CREATE INDEX IF NOT EXISTS tags_src_name ON tags(source, name);
 CREATE INDEX IF NOT EXISTS a_date_hash ON assets(capture_ts, hash);
@@ -70,6 +102,17 @@ CREATE INDEX IF NOT EXISTS a_size_hash ON assets(size, hash);
 CREATE INDEX IF NOT EXISTS a_copies ON assets(copies);
 CREATE INDEX IF NOT EXISTS tags_name_hash ON tags(name, hash);
 CREATE INDEX IF NOT EXISTS loc_missing ON locations(present, hash);
+CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, root TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, seen INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS queue_root ON queue(root, seen);
+CREATE INDEX IF NOT EXISTS a_ai_created ON assets(ai_state, created);
+CREATE TABLE IF NOT EXISTS not_same(a INTEGER NOT NULL, b INTEGER NOT NULL, PRIMARY KEY(a, b));
+CREATE TABLE IF NOT EXISTS merges(id INTEGER PRIMARY KEY, into_id INTEGER NOT NULL, into_name TEXT NOT NULL DEFAULT '', from_id INTEGER NOT NULL, from_name TEXT NOT NULL DEFAULT '', from_exemplar BLOB, faces TEXT NOT NULL, created INTEGER DEFAULT (unixepoch()));
+CREATE INDEX IF NOT EXISTS merges_into ON merges(into_id);
+CREATE TABLE IF NOT EXISTS rejected_tags(hash TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(hash, name));
+CREATE TABLE IF NOT EXISTS thumb_v(hash TEXT PRIMARY KEY, v INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS rejected_faces(id INTEGER PRIMARY KEY, hash TEXT NOT NULL, bbox TEXT NOT NULL, frame REAL DEFAULT 0, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS rejected_faces_hash ON rejected_faces(hash);
+CREATE TABLE IF NOT EXISTS undo_log(id INTEGER PRIMARY KEY, label TEXT NOT NULL, data TEXT NOT NULL, created INTEGER DEFAULT (unixepoch()));
 CREATE TRIGGER IF NOT EXISTS loc_copies_ins AFTER INSERT ON locations BEGIN
   UPDATE assets SET copies=(SELECT count(*) FROM locations l WHERE l.hash=NEW.hash AND l.present=1) WHERE hash=NEW.hash;
 END;
@@ -129,6 +172,68 @@ pub fn known(c: &Connection, path: &str, size: u64, mt: i64) -> Result<Option<St
     )
     .optional()?)
 }
+/// Add a discovered file to the index queue, or refresh it if it is already queued. The row
+/// keeps its place in line, so the queue drains in the order files were found.
+#[allow(clippy::too_many_arguments)]
+pub fn enqueue(
+    c: &Connection,
+    path: &str,
+    root: &str,
+    kind: &str,
+    size: u64,
+    mt: i64,
+    seen: i64,
+) -> Result<()> {
+    c.prepare_cached("INSERT INTO queue(path,root,kind,size,mtime_ns,seen) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT(path) DO UPDATE SET root=excluded.root,kind=excluded.kind,size=excluded.size,mtime_ns=excluded.mtime_ns,seen=excluded.seen")?
+        .execute(params![path, root, kind, size, mt, seen])?;
+    Ok(())
+}
+pub struct Queued {
+    pub id: i64,
+    pub path: String,
+    pub root: String,
+    pub seen: i64,
+}
+pub fn queue_batch(c: &Connection, n: usize) -> Result<Vec<Queued>> {
+    let mut s = c.prepare_cached("SELECT id,path,root,seen FROM queue ORDER BY id LIMIT ?1")?;
+    let rows = s.query_map([n as i64], |r| {
+        Ok(Queued {
+            id: r.get(0)?,
+            path: r.get(1)?,
+            root: r.get(2)?,
+            seen: r.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+pub fn queue_len(c: &Connection) -> Result<i64> {
+    Ok(c.query_row("SELECT count(*) FROM queue", [], |r| r.get(0))?)
+}
+/// What the queue panel shows: files waiting to be read and items waiting for AI.
+pub fn queue_view(c: &Connection, n: usize) -> Result<Value> {
+    let mut s = c.prepare_cached(
+        "SELECT path,kind,size FROM queue ORDER BY id LIMIT ?1",
+    )?;
+    let upcoming = s
+        .query_map([n as i64], |r| {
+            Ok(json!({"path":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"size":r.get::<_,i64>(2)?}))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut s = c.prepare_cached(
+        "SELECT a.hash,a.kind,(SELECT path FROM locations l WHERE l.hash=a.hash AND l.present=1 LIMIT 1) FROM assets a WHERE a.ai_state='pending' AND a.copies>0 ORDER BY a.created, a.rowid LIMIT ?1",
+    )?;
+    let ai = s
+        .query_map([n as i64], |r| {
+            Ok(json!({"hash":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"path":r.get::<_,Option<String>>(2)?.unwrap_or_default()}))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let by_kind = c.query_row(
+        "SELECT COALESCE(sum(kind='image'),0),COALESCE(sum(kind='video'),0),COALESCE(sum(size),0) FROM queue",
+        [],
+        |r| Ok(json!({"images":r.get::<_,i64>(0)?,"videos":r.get::<_,i64>(1)?,"bytes":r.get::<_,i64>(2)?})),
+    )?;
+    Ok(json!({"index_pending":queue_len(c)?,"index_upcoming":upcoming,"index_mix":by_kind,"ai_upcoming":ai}))
+}
 pub fn has(c: &Connection, h: &str) -> Result<bool> {
     Ok(c.query_row(
         "SELECT EXISTS(SELECT 1 FROM assets WHERE hash=?1)",
@@ -139,7 +244,9 @@ pub fn has(c: &Connection, h: &str) -> Result<bool> {
 pub fn insert_asset(c: &Connection, h: &str, m: &Meta) -> Result<()> {
     c.execute("INSERT OR IGNORE INTO assets(hash,kind,size,width,height,duration,codec,capture_ts,date_source,device,lat,lon,colors,color,phash,frame_hashes,frame_times,fingerprint,warning) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",params![h,m.kind,m.size,m.width,m.height,m.duration,m.codec,m.capture_ts,m.date_source,m.device,m.latitude,m.longitude,m.colors,m.color,m.phash,serde_json::to_string(&m.frame_hashes)?,serde_json::to_string(&m.frame_times)?,m.fingerprint,m.warning])?;
     tag(c, h, &m.kind, "metadata", 1.)?;
-    tag(c, h, &m.color, "metadata", 1.)?;
+    for (name, share) in &m.color_cover {
+        tag(c, h, name, "color", *share)?;
+    }
     tag(c, h, &date_string(m.capture_ts), "metadata", 1.)?;
     if m.width > 0 {
         tag(
@@ -155,19 +262,10 @@ pub fn insert_asset(c: &Connection, h: &str, m: &Meta) -> Result<()> {
             "metadata",
             1.,
         )?;
-        tag(
-            c,
-            h,
-            if m.width.max(m.height) >= 3840 {
-                "4K or larger"
-            } else if m.width.max(m.height) >= 1920 {
-                "HD or larger"
-            } else {
-                "small resolution"
-            },
-            "metadata",
-            1.,
-        )?;
+        tag(c, h, crate::media::quality(m.width, m.height), "metadata", 1.)?;
+    }
+    if let (Some(lat), Some(lon)) = (m.latitude, m.longitude) {
+        tag_place(c, h, lat, lon)?;
     }
     tag(
         c,
@@ -185,6 +283,106 @@ pub fn insert_asset(c: &Connection, h: &str, m: &Meta) -> Result<()> {
         1.,
     )?;
     Ok(())
+}
+/// Take everything at or under `prefix` out of the library: its locations are forgotten (the
+/// files are not touched), so items only found there disappear, with their errors. Used when
+/// the user ignores a file or folder; stopping ignoring brings them back on the next scan.
+pub fn forget_under(c: &Connection, prefix: &str) -> Result<usize> {
+    let p = prefix.trim_end_matches('/');
+    let under = format!("{p}/");
+    let tx = c.unchecked_transaction()?;
+    let hashes: Vec<String> = tx
+        .prepare("SELECT DISTINCT hash FROM locations WHERE path=?1 OR substr(path,1,length(?2))=?2")?
+        .query_map(params![p, under], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    tx.execute(
+        "INSERT INTO path_history(path,hash,action) SELECT path,hash,'ignored' FROM locations WHERE path=?1 OR substr(path,1,length(?2))=?2",
+        params![p, under],
+    )?;
+    let n = tx.execute("DELETE FROM locations WHERE path=?1 OR substr(path,1,length(?2))=?2", params![p, under])?;
+    tx.execute("DELETE FROM errors WHERE path=?1 OR substr(path,1,length(?2))=?2", params![p, under])?;
+    tx.execute("DELETE FROM queue WHERE path=?1 OR substr(path,1,length(?2))=?2", params![p, under])?;
+    for h in &hashes {
+        refresh(&tx, h)?;
+    }
+    refresh_event_summaries(&tx)?;
+    tx.commit()?;
+    Ok(n)
+}
+/// Every tag `format_tag` can give.
+pub const FORMAT_TAGS: &[&str] = &[
+    "jpeg", "png", "gif", "heic", "webp", "avif", "tiff", "bmp", "svg", "raw", "mp4", "mov", "mkv",
+    "webm", "avi", "3gp",
+];
+/// File type as a tag ("jpeg", "png", "gif", "heic", "raw", "mp4"…), from the extension.
+pub fn format_tag(p: &str) -> Option<&'static str> {
+    let ext = Path::new(p).extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "jpg" | "jpeg" | "jpe" | "jfif" => "jpeg",
+        "png" => "png",
+        "gif" => "gif",
+        "heic" | "heif" => "heic",
+        "webp" => "webp",
+        "avif" => "avif",
+        "tif" | "tiff" => "tiff",
+        "bmp" => "bmp",
+        "svg" => "svg",
+        "dng" | "cr2" | "cr3" | "nef" | "arw" | "raf" | "orf" | "rw2" | "pef" | "srw" => "raw",
+        "mp4" | "m4v" => "mp4",
+        "mov" => "mov",
+        "mkv" => "mkv",
+        "webm" => "webm",
+        "avi" => "avi",
+        "3gp" => "3gp",
+        _ => return None,
+    })
+}
+fn tag_format(c: &Connection, p: &str, h: &str) -> Result<()> {
+    if let Some(t) = format_tag(p) {
+        c.execute(
+            "INSERT OR IGNORE INTO tags(hash,name,source,confidence) SELECT ?1,?2,'format',1 WHERE NOT EXISTS(SELECT 1 FROM rejected_tags WHERE hash=?1 AND name=?2)",
+            params![h, t],
+        )?;
+    }
+    Ok(())
+}
+/// City, region and country tags for an item with GPS coordinates (offline lookup).
+pub fn tag_place(c: &Connection, h: &str, lat: f64, lon: f64) -> Result<()> {
+    if let Some(p) = crate::places::nearest(lat, lon) {
+        for name in [&p.name, &p.region, &p.country] {
+            if !name.is_empty() {
+                c.execute(
+                    "INSERT OR IGNORE INTO tags(hash,name,source,confidence) SELECT ?1,?2,'place',1 WHERE NOT EXISTS(SELECT 1 FROM rejected_tags WHERE hash=?1 AND name=?2)",
+                    params![h, name],
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+/// Name the places of items indexed before place names existed. Returns how many were named.
+pub fn tag_places(c: &Connection) -> Result<usize> {
+    let rows: Vec<(String, f64, f64)> = c
+        .prepare("SELECT hash, lat, lon FROM assets WHERE lat IS NOT NULL AND lon IS NOT NULL AND NOT EXISTS(SELECT 1 FROM tags t WHERE t.hash=assets.hash AND t.source='place')")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let tx = c.unchecked_transaction()?;
+    let mut n = 0;
+    for (h, lat, lon) in rows {
+        if crate::places::nearest(lat, lon).is_some() {
+            tag_place(&tx, &h, lat, lon)?;
+            refresh(&tx, &h)?;
+            n += 1;
+        }
+    }
+    tx.commit()?;
+    Ok(n)
+}
+#[test]
+fn format_tags_are_listed() {
+    for p in ["a.JPG", "b.png", "c.gif", "d.HEIC", "e.cr3", "f.mov", "g.webm", "h.3gp"] {
+        assert!(FORMAT_TAGS.contains(&format_tag(p).unwrap()), "{p}");
+    }
 }
 pub fn link(
     c: &Connection,
@@ -209,6 +407,7 @@ pub fn link(
         )?;
     }
     c.execute("INSERT INTO locations(path,hash,size,mtime_ns,root,seen,present) VALUES (?1,?2,?3,?4,?5,?6,1) ON CONFLICT(path) DO UPDATE SET hash=excluded.hash,size=excluded.size,mtime_ns=excluded.mtime_ns,root=excluded.root,seen=excluded.seen,present=1",params![p,h,size,mt,root,seen])?;
+    tag_format(c, p, h)?;
     if let Some((old, pr)) = old {
         if old != h {
             refresh(c, &old)?;
@@ -264,6 +463,7 @@ pub fn stats(c: &Connection) -> Result<Value> {
         |r| r.get::<_, i64>(0)
     )?);
     v["errors"] = json!(c.query_row("SELECT count(*) FROM errors", [], |r| r.get::<_, i64>(0))?);
+    v["queued"] = json!(queue_len(c)?);
     Ok(v)
 }
 pub fn detail(c: &Connection, h: &str) -> Result<Value> {
@@ -302,6 +502,8 @@ pub struct Filter {
     pub orientation: String,
     pub person: i64,
     pub event: i64,
+    /// Content hash: only items taken within about 1 km of it.
+    pub near: String,
     pub tag: String,
     pub offset: i64,
     pub limit: i64,
@@ -342,11 +544,11 @@ pub fn search(c: &Connection, f: &Filter) -> Result<Vec<Value>> {
             "a.rowid IN (SELECT rowid FROM search_index WHERE search_index MATCH {p})"
         ));
     }
-    for (col, val) in [
-        ("a.kind", &f.kind),
-        ("a.color", &f.color),
-        ("a.codec", &f.codec),
-    ] {
+    if !f.color.is_empty() {
+        let p = arg(V::Text(format!("%,{},%", f.color)), &mut ps);
+        wh.push(format!("(','||a.color||',') LIKE {p}"));
+    }
+    for (col, val) in [("a.kind", &f.kind), ("a.codec", &f.codec)] {
         if !val.is_empty() {
             let p = arg(V::Text(val.clone()), &mut ps);
             wh.push(format!("{col}={p}"));
@@ -402,7 +604,18 @@ pub fn search(c: &Connection, f: &Filter) -> Result<Vec<Value>> {
         let p = arg(V::Text(f.tag.clone()), &mut ps);
         wh.push(format!("a.hash IN (SELECT hash FROM tags WHERE name={p})"));
     }
-    let selective = f.person > 0 || f.event > 0 || f.missing || f.duplicates;
+    if f.near.len() == 64 {
+        let at: Option<(f64, f64)> = c
+            .query_row("SELECT lat, lon FROM assets WHERE hash=?1 AND lat IS NOT NULL", [&f.near], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let (lat, lon) = at.context("That item has no location")?;
+        let dlon = 0.01 / lat.to_radians().cos().max(0.05);
+        wh.push(format!(
+            "a.lat BETWEEN {} AND {} AND a.lon BETWEEN {} AND {}",
+            lat - 0.01, lat + 0.01, lon - dlon, lon + dlon
+        ));
+    }
+    let selective = f.person > 0 || f.event > 0 || f.missing || f.duplicates || f.near.len() == 64;
     if f.person > 0 {
         let p = arg(V::Integer(f.person), &mut ps);
         wh.push(format!(
@@ -446,7 +659,23 @@ JOIN assets a ON a.hash=page.hash ORDER BY {order}"#,
     let rows = s.query_map(rusqlite::params_from_iter(ps), |r| {
         Ok(json!({"hash":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"size":r.get::<_,i64>(2)?,"width":r.get::<_,i64>(3)?,"height":r.get::<_,i64>(4)?,"duration":r.get::<_,f64>(5)?,"capture_ts":r.get::<_,i64>(6)?,"color":r.get::<_,String>(7)?,"caption":r.get::<_,String>(8)?,"ai_state":r.get::<_,String>(9)?,"path":r.get::<_,String>(10)?,"copies":r.get::<_,i64>(11)?,"tags":r.get::<_,String>(12)?}))
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut out: Vec<Value> = rows.collect::<rusqlite::Result<_>>()?;
+    if f.person > 0 {
+        // Where this person is in each picture, so a group photo can highlight them.
+        let mut s = c.prepare_cached(
+            "SELECT (SELECT bbox FROM faces WHERE hash=?1 AND person_id=?2 ORDER BY score DESC LIMIT 1),
+                    (SELECT count(*) FROM faces WHERE hash=?1 AND frame=(SELECT frame FROM faces WHERE hash=?1 AND person_id=?2 ORDER BY score DESC LIMIT 1))",
+        )?;
+        for it in out.iter_mut() {
+            let h = it["hash"].as_str().unwrap_or_default().to_string();
+            let (bbox, n): (Option<String>, i64) = s.query_row(params![h, f.person], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            if let Some(b) = bbox.and_then(|b| serde_json::from_str::<Value>(&b).ok()) {
+                it["focus"] = b;
+                it["faces"] = json!(n);
+            }
+        }
+    }
+    Ok(out)
 }
 /// Every word must match, each as a prefix ("wed" finds wedding).
 pub fn fts_query(q: &str) -> String {
@@ -545,7 +774,7 @@ pub fn lists(c: &Connection, what: &str) -> Result<Vec<Value>> {
             r#"SELECT p.id, p.name, x.n,
                 (SELECT hash FROM faces WHERE person_id=p.id ORDER BY score DESC, id LIMIT 1),
                 (SELECT id FROM faces WHERE person_id=p.id ORDER BY score DESC, id LIMIT 1),
-                0, 0, ''
+                (SELECT count(*) FROM merges WHERE into_id=p.id), 0, ''
               FROM (SELECT f.person_id pid, count(DISTINCT f.hash) n FROM faces f JOIN assets a ON a.hash=f.hash AND a.copies>0 GROUP BY f.person_id) x
               JOIN people p ON p.id=x.pid
               ORDER BY (p.name!='') DESC, x.n DESC, p.id"#
@@ -560,7 +789,14 @@ pub fn lists(c: &Connection, what: &str) -> Result<Vec<Value>> {
     let rows = s.query_map([], |r| {
         Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"count":r.get::<_,i64>(2)?,"hash":r.get::<_,String>(3)?,"face":r.get::<_,i64>(4)?,"start":r.get::<_,i64>(5)?,"end":r.get::<_,i64>(6)?,"tags":r.get::<_,String>(7)?}))
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut out: Vec<Value> = rows.collect::<rusqlite::Result<_>>()?;
+    if what == "people" {
+        // Column 5 carries how many people were merged into this one (for "Unmerge").
+        for p in out.iter_mut() {
+            p["merged"] = p["start"].clone();
+        }
+    }
+    Ok(out)
 }
 /// Instant-search suggestions: named people and events matching any word prefix.
 pub fn suggest_people(c: &Connection, q: &str) -> Result<Vec<Value>> {
@@ -592,6 +828,21 @@ pub fn suggest_events(c: &Connection, q: &str) -> Result<Vec<Value>> {
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
+/// Assign a face to a person. A person's identity is every face already filed under them, not
+/// one sample face: the same person seen from the front, in profile or wearing a mask can differ
+/// a lot from any single picture, but is usually close to at least one of them. A face joins a
+/// person when its closest face there reaches `threshold` (SFace cosine; its authors'
+/// same-person cut-off is 0.363).
+///
+/// Faces in one picture are usually different people, so a person who already has a face in
+/// this picture (or video) is only joined on stronger evidence: that face itself is close
+/// (≥ SAME_PICTURE), or a face in another picture is very close (≥ STRONG). That keeps two
+/// friends in a selfie apart but lets a triptych or photo strip of one person stay one person.
+///
+/// Among the candidates named people come first, then the closest; the face's previous person
+/// (`previous`, when the picture is analysed again) gets a small edge so groups stay stable.
+/// With no match it returns to a previous person, else starts a new one, so re-analysis keeps
+/// names and "same as" merges.
 pub fn face_cluster(
     c: &Connection,
     h: &str,
@@ -600,36 +851,288 @@ pub fn face_cluster(
     emb: &[u8],
     score: f32,
     threshold: f32,
-    exclude: &[i64],
+    previous: &[i64],
 ) -> Result<i64> {
-    let mut s = c.prepare_cached("SELECT id,exemplar FROM people WHERE exemplar IS NOT NULL")?;
-    let mut rows = s.query([])?;
-    let mut best = (0, threshold);
-    while let Some(r) = rows.next()? {
-        let id: i64 = r.get(0)?;
-        // Two faces in the same picture are never the same person.
-        if exclude.contains(&id) {
-            continue;
-        }
-        let e: Vec<u8> = r.get(1)?;
-        let sim = fingerprint::cosine(&e, emb);
-        if sim > best.1 {
-            best = (id, sim)
+    const SAME_PICTURE: f32 = 0.45;
+    const STRONG: f32 = 0.55;
+    // person -> (closest face elsewhere, closest face in this picture, named)
+    let mut close: std::collections::HashMap<i64, (f32, f32, bool)> = Default::default();
+    {
+        let mut s = c.prepare_cached(
+            "SELECT f.person_id, f.embedding, f.hash=?1, p.name!='' FROM faces f JOIN people p ON p.id=f.person_id",
+        )?;
+        let mut rows = s.query([h])?;
+        while let Some(r) = rows.next()? {
+            let e: Vec<u8> = r.get(1)?;
+            let sim = fingerprint::cosine(&e, emb);
+            let x = close.entry(r.get(0)?).or_insert((-1., -1., r.get(3)?));
+            if r.get::<_, bool>(2)? {
+                x.1 = x.1.max(sim);
+            } else {
+                x.0 = x.0.max(sim);
+            }
         }
     }
-    drop(rows);
-    drop(s);
-    let id = if best.0 == 0 {
-        c.execute("INSERT INTO people(exemplar) VALUES (?1)", [emb])?;
-        c.last_insert_rowid()
-    } else {
-        best.0
+    let usable = |(other, same, _): &(f32, f32, bool)| {
+        let in_picture = *same > -1.;
+        other.max(*same) >= threshold && (!in_picture || *same >= SAME_PICTURE || *other >= STRONG)
+    };
+    let pick = close
+        .iter()
+        .filter(|(_, x)| usable(x))
+        .max_by(|a, b| {
+            let rank = |(id, (other, same, named)): &(&i64, &(f32, f32, bool))| {
+                let edge = if previous.contains(id) { 0.05 } else { 0. };
+                (*named, other.max(*same) + edge)
+            };
+            let (ra, rb) = (rank(a), rank(b));
+            ra.0.cmp(&rb.0).then(ra.1.total_cmp(&rb.1))
+        })
+        .map(|(id, _)| *id);
+    let reuse = || -> Result<Option<i64>> {
+        for id in previous {
+            // Not a person already holding a different face of this picture.
+            if close.get(id).is_some_and(|x| x.1 > -1.) {
+                continue;
+            }
+            if c.query_row("SELECT EXISTS(SELECT 1 FROM people WHERE id=?1)", [id], |r| r.get(0))? {
+                return Ok(Some(*id));
+            }
+        }
+        Ok(None)
+    };
+    let id = match pick {
+        Some(id) => id,
+        None => match reuse()? {
+            Some(id) => id,
+            None => {
+                c.execute("INSERT INTO people(exemplar) VALUES (?1)", [emb])?;
+                c.last_insert_rowid()
+            }
+        },
     };
     c.execute(
         "INSERT INTO faces(hash,person_id,bbox,frame,embedding,score) VALUES (?1,?2,?3,?4,?5,?6)",
         params![h, id, bbox, frame, emb, score],
     )?;
     Ok(id)
+}
+/// Other people ranked by how alike their closest faces are to this person's, for "Same as…".
+pub fn similar_people(c: &Connection, id: i64) -> Result<Vec<Value>> {
+    let mut s = c.prepare_cached(
+        "SELECT f.person_id, f.embedding FROM faces f JOIN assets a ON a.hash=f.hash AND a.copies>0 WHERE f.person_id IS NOT NULL",
+    )?;
+    let rows: Vec<(i64, Vec<u8>)> = s
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mine: Vec<&Vec<u8>> = rows.iter().filter(|r| r.0 == id).map(|r| &r.1).collect();
+    let mut best: std::collections::HashMap<i64, f32> = Default::default();
+    for (pid, e) in rows.iter().filter(|r| r.0 != id) {
+        let sim = mine.iter().map(|m| fingerprint::cosine(m, e)).fold(-1., f32::max);
+        let b = best.entry(*pid).or_insert(-1.);
+        *b = b.max(sim);
+    }
+    let all = lists(c, "people")?;
+    let mut out: Vec<Value> = all
+        .into_iter()
+        .filter(|p| p["id"].as_i64() != Some(id))
+        .map(|mut p| {
+            let sim = best.get(&p["id"].as_i64().unwrap_or(0)).copied().unwrap_or(-1.);
+            p["similarity"] = json!((sim * 100.).round() / 100.);
+            p
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b["similarity"].as_f64().unwrap_or(-1.).total_cmp(&a["similarity"].as_f64().unwrap_or(-1.))
+    });
+    Ok(out)
+}
+/// Pairs of people who may be one person: their closest faces are alike but fell short of the
+/// automatic threshold. Compares up to eight clearest faces per person; pairs the user marked
+/// "not the same" are left out.
+pub fn merge_suggestions(c: &Connection, threshold: f32) -> Result<Vec<Value>> {
+    let people = lists(c, "people")?;
+    let mut faces: Vec<(i64, Vec<u8>)> = vec![];
+    {
+        let mut s = c.prepare_cached(
+            "SELECT f.embedding FROM faces f JOIN assets a ON a.hash=f.hash AND a.copies>0 WHERE f.person_id=?1 ORDER BY f.score DESC LIMIT 8",
+        )?;
+        for p in people.iter().take(400) {
+            let id = p["id"].as_i64().unwrap_or(0);
+            for e in s.query_map([id], |r| r.get::<_, Vec<u8>>(0))? {
+                faces.push((id, e?));
+            }
+        }
+    }
+    let mut no = std::collections::HashSet::new();
+    {
+        let mut s = c.prepare_cached("SELECT a, b FROM not_same")?;
+        for r in s.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+            no.insert(r?);
+        }
+    }
+    let mut best: std::collections::HashMap<(i64, i64), f32> = Default::default();
+    for (i, (a, ea)) in faces.iter().enumerate() {
+        for (b, eb) in &faces[i + 1..] {
+            if a == b {
+                continue;
+            }
+            let key = ((*a).min(*b), (*a).max(*b));
+            if no.contains(&key) {
+                continue;
+            }
+            let sim = fingerprint::cosine(ea, eb);
+            let x = best.entry(key).or_insert(-1.);
+            *x = x.max(sim);
+        }
+    }
+    let lo = (threshold - 0.12).max(0.2);
+    let mut pairs: Vec<((i64, i64), f32)> = best.into_iter().filter(|(_, s)| *s >= lo).collect();
+    pairs.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let find = |id: i64| people.iter().find(|p| p["id"].as_i64() == Some(id)).cloned();
+    Ok(pairs
+        .into_iter()
+        .take(12)
+        .filter_map(|((a, b), sim)| Some(json!({"a":find(a)?,"b":find(b)?,"similarity":(sim * 100.).round() / 100.})))
+        .collect())
+}
+/// Join people who clearly are one person: a face of one is very close (≥ 0.60 SFace cosine) to a
+/// face of the other in a different picture. Different people stay far below that (in Tags'
+/// test library at most 0.27), so this only repairs splits left by the order in which pictures
+/// were analysed, such as one person's triptych analysed before their other photos. Pairs the
+/// user marked "not the same" are never joined. Returns how many people were folded in.
+pub fn consolidate_people(c: &Connection) -> Result<usize> {
+    const JOIN: f32 = 0.60;
+    let people = lists(c, "people")?;
+    let mut faces: Vec<(i64, String, Vec<u8>)> = vec![];
+    {
+        let mut s = c.prepare_cached(
+            "SELECT f.hash, f.embedding FROM faces f JOIN assets a ON a.hash=f.hash AND a.copies>0 WHERE f.person_id=?1 ORDER BY f.score DESC LIMIT 12",
+        )?;
+        for p in people.iter().take(600) {
+            let id = p["id"].as_i64().unwrap_or(0);
+            for r in s.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)))? {
+                let (h, e) = r?;
+                faces.push((id, h, e));
+            }
+        }
+    }
+    let mut no = std::collections::HashSet::new();
+    {
+        let mut s = c.prepare_cached("SELECT a, b FROM not_same")?;
+        for r in s.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+            no.insert(r?);
+        }
+    }
+    // Union-find over people.
+    let mut parent: std::collections::HashMap<i64, i64> = Default::default();
+    fn root(p: &mut std::collections::HashMap<i64, i64>, x: i64) -> i64 {
+        let mut r = x;
+        while let Some(&n) = p.get(&r) {
+            if n == r {
+                break;
+            }
+            r = n;
+        }
+        p.insert(x, r);
+        r
+    }
+    for (i, (a, ha, ea)) in faces.iter().enumerate() {
+        for (b, hb, eb) in &faces[i + 1..] {
+            if a == b || ha == hb || no.contains(&((*a).min(*b), (*a).max(*b))) {
+                continue;
+            }
+            if fingerprint::cosine(ea, eb) >= JOIN {
+                let (ra, rb) = (root(&mut parent, *a), root(&mut parent, *b));
+                if ra != rb {
+                    parent.insert(ra, ra);
+                    parent.insert(rb, ra);
+                }
+            }
+        }
+    }
+    let ids: Vec<i64> = parent.keys().copied().collect();
+    let mut groups: std::collections::HashMap<i64, Vec<i64>> = Default::default();
+    for id in ids {
+        let r = root(&mut parent, id);
+        groups.entry(r).or_default().push(id);
+    }
+    let info = |id: i64| people.iter().find(|p| p["id"].as_i64() == Some(id));
+    let mut folded = 0;
+    for (_, mut members) in groups.into_iter().filter(|(_, m)| m.len() > 1) {
+        // Keep the named person, else the one with the most photos.
+        members.sort_by_key(|id| {
+            let p = info(*id);
+            let named = p.is_some_and(|p| p["name"].as_str().is_some_and(|n| !n.is_empty()));
+            std::cmp::Reverse((named, p.and_then(|p| p["count"].as_i64()).unwrap_or(0)))
+        });
+        folded += members.len() - 1;
+        merge_people(c, members[0], &members[1..])?;
+    }
+    Ok(folded)
+}
+pub fn not_same(c: &Connection, a: i64, b: i64) -> Result<()> {
+    c.execute("INSERT OR IGNORE INTO not_same(a,b) VALUES (?1,?2)", params![a.min(b), a.max(b)])?;
+    Ok(())
+}
+/// What a merge did, for undo and "Unmerge".
+#[derive(Debug, Default)]
+pub struct Merged {
+    pub faces: usize,
+    /// Rows of the `merges` table written by this merge, one per person folded in.
+    pub records: Vec<i64>,
+}
+/// File every face of the `from` people under `into` ("these are the same person"). The merged
+/// person keeps `into`'s name, or the first name among `from` when `into` has none. Each folded
+/// person is recorded in `merges` (their id, name, sample face and exact faces) so the merge can
+/// be taken back later with `edits::unmerge`, even after other changes.
+pub fn merge_people(c: &Connection, into: i64, from: &[i64]) -> Result<Merged> {
+    let from: Vec<i64> = from.iter().copied().filter(|x| *x != into && *x > 0).collect();
+    let mut out = Merged::default();
+    if from.is_empty() {
+        return Ok(out);
+    }
+    let tx = c.unchecked_transaction()?;
+    let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM people WHERE id=?1)", [into], |r| r.get(0))?;
+    if !exists {
+        anyhow::bail!("That person no longer exists");
+    }
+    let mut hashes = std::collections::BTreeSet::new();
+    for id in &from {
+        let Some((name, exemplar)): Option<(String, Option<Vec<u8>>)> = tx
+            .query_row("SELECT name, exemplar FROM people WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?
+        else {
+            continue;
+        };
+        let into_name: String = tx.query_row("SELECT name FROM people WHERE id=?1", [into], |r| r.get(0))?;
+        let faces: Vec<i64> = tx
+            .prepare("SELECT id FROM faces WHERE person_id=?1")?
+            .query_map([id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        tx.execute(
+            "INSERT INTO merges(into_id, into_name, from_id, from_name, from_exemplar, faces) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![into, into_name, id, name, exemplar, serde_json::to_string(&faces)?],
+        )?;
+        out.records.push(tx.last_insert_rowid());
+        if !name.is_empty() {
+            tx.execute("UPDATE people SET name=?1 WHERE id=?2 AND name=''", params![name, into])?;
+        }
+        {
+            let mut s = tx.prepare("SELECT DISTINCT hash FROM faces WHERE person_id=?1")?;
+            for h in s.query_map([id], |r| r.get::<_, String>(0))? {
+                hashes.insert(h?);
+            }
+        }
+        out.faces += tx.execute("UPDATE faces SET person_id=?1 WHERE person_id=?2", params![into, id])?;
+        tx.execute("DELETE FROM people WHERE id=?1", [id])?;
+        tx.execute("DELETE FROM not_same WHERE a=?1 OR b=?1", [id])?;
+    }
+    for h in &hashes {
+        refresh(&tx, h)?;
+    }
+    tx.commit()?;
+    Ok(out)
 }
 pub fn verify(c: &Connection, h: &str) -> Result<Value> {
     let p = best_path(c, h)?;
@@ -641,9 +1144,9 @@ pub fn verify(c: &Connection, h: &str) -> Result<Value> {
 pub fn tag_counts(c: &Connection) -> Result<Vec<(String, i64, bool)>> {
     let mut s = c.prepare_cached(
         r#"SELECT name, count(*) n, max(source='user') FROM tags
-           WHERE source IN ('ai','user','event-inferred') AND name NOT IN ('no detected faces','person')
+           WHERE source IN ('ai','user','event-inferred','format','place') AND name NOT IN ('no detected faces','person')
              AND name NOT GLOB '*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' 
-           GROUP BY name ORDER BY n DESC, name"#,
+           GROUP BY name ORDER BY max(source='format'), n DESC, name"#,
     )?;
     let rows = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -679,6 +1182,55 @@ mod tests {
             .into_iter()
             .map(|v| v["hash"].as_str().unwrap().to_string())
             .collect()
+    }
+    #[test]
+    fn faces_group_by_closest_face_and_merge() {
+        let (_d, c) = db();
+        let v = |x: &[f32]| fingerprint::compact(x);
+        let h: Vec<String> = (1..=4).map(|n| add(&c, n, &format!("/p/{n}.jpg"), 1, 10)).collect();
+        // Front view, then a profile close to the front view, then a stranger.
+        let front = face_cluster(&c, &h[0], "[]", 0., &v(&[1., 0., 0., 0.]), 0.9, 0.4, &[]).unwrap();
+        let profile = face_cluster(&c, &h[1], "[]", 0., &v(&[0.6, 0.8, 0., 0.]), 0.9, 0.4, &[]).unwrap();
+        assert_eq!(front, profile);
+        // Close to the profile but not to the front view: joins through the profile.
+        let masked = face_cluster(&c, &h[2], "[]", 0., &v(&[0.1, 0.9, 0.42, 0.]), 0.9, 0.4, &[]).unwrap();
+        assert_eq!(masked, front);
+        let stranger = face_cluster(&c, &h[3], "[]", 0., &v(&[0., 0., 0., 1.]), 0.9, 0.4, &[]).unwrap();
+        assert_ne!(stranger, front);
+        rename_person(&c, stranger, "Sam").unwrap();
+        assert!(similar_people(&c, front).unwrap()[0]["id"] == stranger);
+        assert_eq!(merge_people(&c, front, &[stranger]).unwrap().faces, 1);
+        let people = lists(&c, "people").unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!(people[0]["name"], "Sam");
+        assert_eq!(people[0]["count"], 4);
+    }
+    #[test]
+    fn consolidation_joins_clear_splits_only() {
+        let (_d, c) = db();
+        let v = |x: &[f32]| fingerprint::compact(x);
+        let h: Vec<String> = (1..=3).map(|n| add(&c, n, &format!("/p/{n}.jpg"), 1, 10)).collect();
+        let a = face_cluster(&c, &h[0], "[]", 0., &v(&[1., 0., 0.]), 0.9, 0.95, &[]).unwrap();
+        let b = face_cluster(&c, &h[1], "[]", 0., &v(&[0.8, 0.6, 0.]), 0.9, 0.95, &[]).unwrap();
+        let x = face_cluster(&c, &h[2], "[]", 0., &v(&[0., 0., 1.]), 0.9, 0.95, &[]).unwrap();
+        assert!(a != b && b != x);
+        assert_eq!(consolidate_people(&c).unwrap(), 1);
+        assert_eq!(lists(&c, "people").unwrap().len(), 2);
+    }
+    #[test]
+    fn faces_in_one_picture() {
+        let (_d, c) = db();
+        let v = |x: &[f32]| fingerprint::compact(x);
+        let selfie = add(&c, 1, "/p/selfie.jpg", 1, 10);
+        let strip = add(&c, 2, "/p/strip.jpg", 1, 10);
+        // Two friends in one selfie stay two people even at a loose threshold.
+        let a = face_cluster(&c, &selfie, "[]", 0., &v(&[1., 0., 0.]), 0.9, 0.2, &[]).unwrap();
+        let b = face_cluster(&c, &selfie, "[]", 0., &v(&[0.3, 0.95, 0.]), 0.9, 0.2, &[]).unwrap();
+        assert_ne!(a, b);
+        // A photo strip of one person: views close to each other are one person.
+        let x = face_cluster(&c, &strip, "[]", 0., &v(&[0., 0., 1.]), 0.9, 0.4, &[]).unwrap();
+        let y = face_cluster(&c, &strip, "[]", 0., &v(&[0., 0.5, 0.87]), 0.9, 0.4, &[]).unwrap();
+        assert_eq!(x, y);
     }
     #[test]
     fn search_filters_triggers_and_lists() {

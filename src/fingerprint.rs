@@ -104,6 +104,93 @@ pub fn palette(im: &DynamicImage) -> (String, String) {
     };
     (colors, name.into())
 }
+/// Named colours and the share of the picture each covers, largest first. A colour is listed
+/// when it covers a noticeable part of the frame: 3% for vivid hues (a red umbrella in a street
+/// scene), more for browns and neutrals, which fill most photos. Skin tones fall under "beige" or
+/// "brown" rather than "orange", so portraits are not all tagged orange.
+pub fn color_names(im: &DynamicImage) -> Vec<(&'static str, f32)> {
+    const NAMES: [&str; 13] = [
+        "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "beige",
+        "black", "white", "gray",
+    ];
+    let rgb = im.resize_exact(96, 96, FilterType::Triangle).to_rgb8();
+    let mut count = [0u32; 13];
+    for p in rgb.pixels() {
+        let [r, g, b] = p.0.map(|x| x as f32 / 255.);
+        let hi = r.max(g).max(b);
+        let lo = r.min(g).min(b);
+        let (v, s) = (hi, if hi > 0. { (hi - lo) / hi } else { 0. });
+        let h = if hi == lo {
+            0.
+        } else if hi == r {
+            60. * ((g - b) / (hi - lo)).rem_euclid(6.)
+        } else if hi == g {
+            60. * ((b - r) / (hi - lo) + 2.)
+        } else {
+            60. * ((r - g) / (hi - lo) + 4.)
+        };
+        let i = if v < 0.2 || (v < 0.3 && s < 0.5) {
+            10 // black
+        } else if s < 0.14 || (s < 0.22 && v < 0.5) {
+            if v > 0.86 {
+                11
+            } else {
+                12
+            }
+        } else if (12. ..45.).contains(&h) && (s < 0.55 || v < 0.6) {
+            if v < 0.62 {
+                8 // brown
+            } else {
+                9 // beige
+            }
+        } else if (45. ..65.).contains(&h) && v < 0.5 {
+            8
+        } else if !(12. ..345.).contains(&h) {
+            if s < 0.5 && v > 0.75 {
+                7
+            } else {
+                0
+            }
+        } else if h < 40. {
+            1
+        } else if h < 68. {
+            2
+        } else if h < 165. {
+            3
+        } else if h < 195. {
+            4
+        } else if h < 255. {
+            5
+        } else if h < 290. {
+            6
+        } else {
+            7
+        };
+        count[i] += 1;
+    }
+    let total = (96 * 96) as f32;
+    let mut out: Vec<(&'static str, f32)> = NAMES
+        .iter()
+        .zip(count)
+        .map(|(n, c)| (*n, c as f32 / total))
+        .filter(|(n, share)| {
+            *share
+                >= match *n {
+                    "brown" | "beige" => 0.08,
+                    "black" | "white" | "gray" => 0.12,
+                    _ => 0.03,
+                }
+        })
+        .collect();
+    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let vivid: f32 = count[..8].iter().sum::<u32>() as f32 / total;
+    if vivid < 0.02 {
+        out.push(("black and white", 1. - vivid));
+    } else if out.iter().filter(|(n, s)| NAMES[..8].contains(n) && *s >= 0.05).count() >= 3 {
+        out.push(("colorful", vivid));
+    }
+    out
+}
 #[allow(dead_code)]
 pub fn quantize(v: &[f32]) -> Vec<u8> {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
@@ -139,6 +226,22 @@ mod tests {
     fn distances() {
         assert_eq!(distance("0000000000000000", "000000000000000f"), Some(4));
         assert!(cosine(&compact(&[1., 2., 3.]), &compact(&[2., 4., 6.])) > 0.99);
+    }
+    #[test]
+    fn small_vivid_areas_are_named() {
+        // A gray street with a red umbrella covering ~6% of the frame.
+        let mut im = image::RgbImage::from_pixel(100, 100, image::Rgb([120, 120, 120]));
+        for y in 10..35 {
+            for x in 40..65 {
+                im.put_pixel(x, y, image::Rgb([210, 20, 30]));
+            }
+        }
+        let names = color_names(&DynamicImage::ImageRgb8(im));
+        assert_eq!(names[0].0, "gray");
+        assert!(names.iter().any(|(n, s)| *n == "red" && *s > 0.04));
+        // Skin tones are beige or brown, not orange.
+        let skin = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(8, 8, image::Rgb([224, 172, 140])));
+        assert_eq!(color_names(&skin)[0].0, "beige");
     }
     #[test]
     fn stable_hash() {

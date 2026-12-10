@@ -9,10 +9,12 @@
     <link rel="stylesheet" href="/style.css" />
     <script src="/theme.js"></script>
     <script defer src="/app.js"></script>
+    <script defer src="/editor.js"></script>
   </head>
   <body>
     <div class="app">
       <aside class="rail">
+        <div class="titlebar" data-drag></div>
         <a class="brand" href="#library" data-view="library" aria-label="Tags, images and videos indexer">
           <span class="logo">
             <svg class="logo-string" viewBox="0 0 58 34" aria-hidden="true"><path d="M57 17c-11 0-15-13-27-13S5 13 2 27" /></svg>
@@ -20,7 +22,7 @@
           </span>
         </a>
 
-        <nav class="nav" aria-label="Library">
+        <nav class="nav" id="nav" aria-label="Library">
           <button data-view="library" class="active"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>Library<span class="count" id="countAll"></span></button>
           <button data-view="images"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></svg>Photos<span class="count" id="countImages"></span></button>
           <button data-view="videos"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="12" height="13" rx="2"/><path d="m15.5 10.5 5-3v9l-5-3"/></svg>Videos<span class="count" id="countVideos"></span></button>
@@ -28,13 +30,17 @@
           <button data-view="events"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg>Events<span class="count" id="countEvents"></span></button>
           <button data-view="duplicates"><svg viewBox="0 0 24 24"><rect x="7.5" y="7.5" width="12" height="12" rx="2"/><path d="M16.5 4.5h-10a2 2 0 0 0-2 2v10"/></svg>Duplicates<span class="count" id="countDupes"></span></button>
           <button data-view="missing"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>Moved or deleted</button>
+          <button type="button" id="navMore" class="nav-more" hidden><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg><span>More</span></button>
         </nav>
 
         <div class="rail-foot">
           <div class="engine" id="engine" aria-live="polite">
-            <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" class="ring-track"/><circle cx="18" cy="18" r="15" class="ring-fill" id="ringFill"/></svg>
-            <div class="engine-text"><strong id="phase">Connecting</strong><span id="phaseDetail"></span></div>
-            <button id="pause" aria-label="Pause indexing" title="Pause indexing"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button>
+            <button class="engine-open" id="openQueue" aria-label="Show the indexing queue" title="Show the indexing queue (⌘J)">
+              <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" class="ring-track"/><circle cx="18" cy="18" r="15" class="ring-fill" id="ringFill"/></svg>
+              <span class="engine-text"><strong id="phase">Starting</strong><span id="phaseDetail"></span></span>
+            </button>
+            <button id="pause" class="engine-pause" aria-label="Pause indexing" title="Pause indexing"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button>
+            <div class="engine-steps" id="engineSteps" aria-hidden="true"><i data-step="discover"></i><i data-step="index"></i><i data-step="ai"></i></div>
           </div>
           <nav class="nav nav-foot" aria-label="App">
             <button data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5"/></svg>Settings</button>
@@ -44,13 +50,16 @@
       </aside>
 
       <main class="main">
-        <header class="topbar" id="topbar">
+        <header class="topbar" id="topbar" data-drag>
           <button class="search-trigger" id="openSearch" aria-label="Search">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg>
             <span>Search people, tags, places, cameras</span>
             <kbd id="shortcut">⌃T</kbd>
           </button>
-          <div class="top-actions"><button id="scan" title="Look for new and changed files">Scan</button></div>
+          <div class="top-actions">
+            <button id="scan" class="ghost" title="Look for new and changed files (⇧⌘R)"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4.5v4h-4"/></svg>Scan</button>
+            <button id="addFolderTop" class="ghost" title="Add a folder (⌘O)"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg>Add folder</button>
+          </div>
         </header>
 
         <section id="library" class="view">
@@ -66,6 +75,7 @@
               <button id="filtersBtn" aria-expanded="false" aria-controls="filters">Filters</button>
             </div>
           </div>
+          <div id="colorStrip" class="color-strip" aria-label="Colours"></div>
           <div id="tagStrip" class="tag-strip" aria-label="Popular tags"></div>
           <form id="filters" class="filters" hidden>
             <label>Type<select name="kind"><option value="">All</option><option value="image">Photos</option><option value="video">Videos</option></select></label>
@@ -89,7 +99,8 @@
         </section>
 
         <section id="people" class="view" hidden>
-          <div class="view-head"><div><h1>People</h1><div class="meta" id="peopleMeta"></div></div></div>
+          <div class="view-head"><div><h1>People</h1><div class="meta" id="peopleMeta"></div></div><div class="view-actions"><button id="mergeMode" class="ghost" type="button" hidden>Merge…</button></div></div>
+          <div id="mergeIdeas" class="merge-ideas" hidden></div>
           <div id="peopleGrid" class="people-grid"></div>
           <h2 class="section-title" id="onceTitle" hidden>Seen once</h2>
           <div id="peopleOnce" class="people-grid small"></div>
@@ -100,56 +111,99 @@
           <div id="eventGrid" class="event-grid"></div>
         </section>
 
-        <section id="settings" class="view narrow" hidden>
-          <div class="view-head"><div><h1>Settings</h1></div></div>
-          <fieldset class="settings">
-            <legend>Appearance</legend>
-            <div class="themes" id="themes"></div>
-          </fieldset>
-          <form id="settingsForm" class="settings">
-            <fieldset>
-              <legend>Folders</legend>
-              <div id="rootList" class="root-list"></div>
-              <div class="row-actions"><button type="button" id="browse" class="primary">Add folder</button></div>
-              <label class="switch"><input type="checkbox" name="whole_computer" /><span class="track"></span>Index the whole computer</label>
-            </fieldset>
-            <fieldset>
-              <legend>Background work</legend>
-              <label class="switch"><input name="auto_scan" type="checkbox" /><span class="track"></span>Watch folders for changes</label>
-              <label class="switch"><input name="auto_ai" type="checkbox" /><span class="track"></span>Tags and faces with on-device AI</label>
-              <div class="field-grid">
-                <label>Pause above CPU (%)<input name="max_cpu" type="number" min="15" max="90" /></label>
-                <label>Keep memory free (MB)<input name="min_available_mb" type="number" min="512" max="4096" /></label>
-                <label>Full rescan every (s)<input name="scan_interval_secs" type="number" min="60" /></label>
-                <label>Frames per video<input name="video_frames" type="number" min="3" max="9" /></label>
-                <label>Event gap (minutes)<input name="event_gap_minutes" type="number" min="5" max="180" /></label>
-                <label>Face match strictness<input name="face_threshold" type="number" min="0.1" max="0.95" step="0.01" /></label>
+        <section id="settings" class="view settings-view" hidden>
+          <form id="settingsForm" class="set-layout" autocomplete="off">
+          <aside class="set-nav" id="setNav">
+            <h1>Settings</h1>
+            <a href="#set-library" data-set="library"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>Library</a>
+            <a href="#set-appearance" data-set="appearance"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/></svg>Appearance</a>
+            <a href="#set-indexing" data-set="indexing"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg>Indexing</a>
+            <a href="#set-ai" data-set="ai"><svg viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5l-1.8-5.8-5.7-1.9L10.2 9z"/></svg>People &amp; AI</a>
+            <a href="#set-captions" data-set="captions"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M7.5 11h4M7.5 14.5h9M14 11h2.5"/></svg>Captions</a>
+            <a href="#set-experimental" data-set="experimental"><svg viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.2 17.6A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.8-2.9l-5.3-8.9V3.5"/><path d="M7.5 14.5h9"/></svg>Experimental</a>
+            <a href="#set-about" data-set="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.4"/></svg>About</a>
+          </aside>
+          <div class="set-main">
+            <section class="set-group" id="set-library">
+              <header><h2>Library</h2><p>The folders Tags watches. Your photos stay where they are.</p></header>
+              <div class="card">
+                <div class="card-row stack">
+                  <div id="rootList" class="root-list"></div>
+                  <div class="row-end"><button type="button" id="browse" class="primary">Add folder…</button></div>
+                </div>
+                <label class="card-row"><span class="rt"><b>Index the whole computer</b><small>Every folder you can read, apart from system folders.</small></span><span class="tgl"><input type="checkbox" name="whole_computer" /><i></i></span></label>
+                <label class="card-row"><span class="rt"><b>Device marker in file names</b><small>When organizing, add the camera or phone to each file name.</small></span><span class="tgl"><input type="checkbox" name="device_marker" /><i></i></span></label>
               </div>
-            </fieldset>
-            <fieldset>
-              <legend>Captions</legend>
-              <label>Engine<select name="caption_mode"><option value="off">Off</option><option value="smolvlm">SmolVLM, on device</option><option value="florence">Florence-2, local service</option><option value="external">OpenAI-compatible endpoint</option></select></label>
-              <div class="field-grid">
-                <label>Endpoint URL<input name="external_url" placeholder="http://127.0.0.1:8001/v1/chat/completions" /></label>
-                <label>Model<input name="external_model" /></label>
+            </section>
+
+            <section class="set-group" id="set-appearance">
+              <header><h2>Appearance</h2><p>Themes apply instantly and are remembered on this Mac.</p></header>
+              <div class="card"><div class="card-row stack"><div class="themes" id="themes"></div></div></div>
+              <h3>Sidebar</h3>
+              <div class="card" id="navPrefs"></div>
+              <p class="card-note"><b>On hover</b> sections appear when the pointer is over the sidebar; <b>Hidden</b> ones live behind <b>More</b>. Everything still opens from the View menu.</p>
+              <h3>Colours</h3>
+              <div class="card">
+                <div class="card-row"><span class="rt"><b>Clicking a colour copies</b><small>In the viewer's Details, click any colour to copy it.</small></span><span class="seg" id="colorCopy" role="radiogroup" aria-label="Colour format to copy"></span></div>
               </div>
-              <label class="switch"><input name="allow_remote" type="checkbox" /><span class="track"></span><span>Allow a remote endpoint <small>Sends photos off this computer</small></span></label>
-            </fieldset>
-            <fieldset>
-              <legend>Organizing</legend>
-              <label class="switch"><input name="device_marker" type="checkbox" /><span class="track"></span>Device marker in file names</label>
-            </fieldset>
-            <div class="save-bar"><button type="submit" class="primary">Save</button><span id="saveNote" class="note"></span></div>
+            </section>
+
+            <section class="set-group" id="set-indexing">
+              <header><h2>Indexing</h2><p>One background worker that steps aside when your Mac is busy.</p></header>
+              <div class="card">
+                <label class="card-row"><span class="rt"><b>Watch folders for changes</b><small>New, moved and deleted files are picked up as they happen.</small></span><span class="tgl"><input type="checkbox" name="auto_scan" /><i></i></span></label>
+                <label class="card-row"><span class="rt"><b>Pause above CPU</b><small>Indexing waits while other apps use more than this.</small></span><span class="num"><input name="max_cpu" type="number" min="15" max="90" /><em>%</em></span></label>
+                <label class="card-row"><span class="rt"><b>Keep memory free</b><small>Indexing waits when less memory than this is available.</small></span><span class="num"><input name="min_available_mb" type="number" min="512" max="4096" /><em>MB</em></span></label>
+                <label class="card-row"><span class="rt"><b>Full rescan every</b><small>A complete check of every folder, on top of live watching.</small></span><span class="num"><input name="scan_interval_secs" type="number" min="60" /><em>sec</em></span></label>
+                <label class="card-row"><span class="rt"><b>Parallel file readers</b><small>0 picks a number that suits this Mac.</small></span><span class="num"><input name="index_threads" type="number" min="0" max="16" /></span></label>
+              </div>
+            </section>
+
+            <section class="set-group" id="set-ai">
+              <header><h2>People &amp; AI</h2><p>Everything runs on this Mac. Nothing is uploaded.</p></header>
+              <div class="card">
+                <label class="card-row"><span class="rt"><b>Tags and faces with on-device AI</b><small>Names what's in each picture and groups faces into people.</small></span><span class="tgl"><input type="checkbox" name="auto_ai" /><i></i></span></label>
+                <label class="card-row"><span class="rt"><b>Face match strictness</b><small>Lower joins more faces into one person; higher keeps more apart. 0.38 is tuned for SFace.</small></span><span class="num"><input name="face_threshold" type="number" min="0.1" max="0.95" step="0.01" /></span></label>
+                <label class="card-row"><span class="rt"><b>Frames per video</b><small>How many moments of each video are analysed.</small></span><span class="num"><input name="video_frames" type="number" min="3" max="9" /></span></label>
+                <label class="card-row"><span class="rt"><b>Event gap</b><small>Photos further apart than this start a new event.</small></span><span class="num"><input name="event_gap_minutes" type="number" min="5" max="180" /><em>min</em></span></label>
+                <label class="card-row"><span class="rt"><b>AI threads</b><small>0 picks a number that suits this Mac.</small></span><span class="num"><input name="ai_threads" type="number" min="0" max="16" /></span></label>
+                <div class="card-row"><span class="rt"><b>Failed analysis</b><small>Queue every item that couldn't be analysed again.</small></span><button type="button" id="retry">Retry all</button></div>
+              </div>
+            </section>
+
+            <section class="set-group" id="set-captions">
+              <header><h2>Captions</h2><p>Optional sentences describing each photo.</p></header>
+              <div class="card">
+                <label class="card-row"><span class="rt"><b>Engine</b><small>Off keeps indexing fastest.</small></span><select name="caption_mode"><option value="off">Off</option><option value="smolvlm">SmolVLM, on device</option><option value="florence">Florence-2, local service</option><option value="external">OpenAI-compatible endpoint</option></select></label>
+                <label class="card-row"><span class="rt"><b>Endpoint URL</b><small>For a local or remote OpenAI-compatible service.</small></span><input class="wide" name="external_url" placeholder="http://127.0.0.1:8001/v1/chat/completions" /></label>
+                <label class="card-row"><span class="rt"><b>Model</b></span><input class="wide" name="external_model" placeholder="model name" /></label>
+                <label class="card-row"><span class="rt"><b>Allow a remote endpoint</b><small>Sends reduced copies of your photos off this computer.</small></span><span class="tgl"><input type="checkbox" name="allow_remote" /><i></i></span></label>
+              </div>
+            </section>
+
+            <section class="set-group" id="set-experimental">
+              <header><h2>Experimental</h2><p>Early features. Off until you turn them on.</p></header>
+              <div class="card">
+                <label class="card-row"><span class="rt"><b>Hidden-content check</b><small>Adds <i>Inspect for hidden content</i> to the viewer. It checks one photo or video only when you click it, for data after the picture, embedded files, unusual metadata and pixel-level hiding, and lets you save what it finds. Nothing runs in the background.</small></span><span class="tgl"><input id="experimental" type="checkbox" /><i></i></span></label>
+              </div>
+            </section>
+
+            <section class="set-group" id="set-about">
+              <header><h2>About</h2><p>Tags <span id="appVersion"></span>, an on-device photo and video indexer.</p></header>
+              <div class="card">
+                <div class="card-row"><span class="rt"><b>Open at login</b><small>Keeps your library up to date in the background.</small></span><span class="btn-pair"><button type="button" id="startInstall">Turn on</button><button type="button" id="startRemove">Turn off</button></span></div>
+                <div class="card-row"><span class="rt"><b>Data folder</b><small>Index, thumbnails and names. Back it up to keep them; delete it to start over.</small></span><code id="dataDir">~/.tags</code></div>
+                <div class="card-row"><span class="rt"><b>Quit Tags</b><small>Indexing stops until you open Tags again.</small></span><button type="button" id="stop" class="danger">Quit</button></div>
+              </div>
+              <p class="card-note">On-device models: SigLIP 2 (Google, Apache-2.0), YuNet and SFace (OpenCV Zoo), Real-ESRGAN General x4v3 (BSD-3-Clause), BiRefNet-lite (MIT). Place names contain data from GeoNames, geonames.org, CC BY 4.0. Font: Geist (OFL).</p>
+            </section>
+          </div>
+          <div class="set-save" id="setSave" hidden>
+            <span class="set-save-dot"></span><span id="saveNote">Unsaved changes</span>
+            <button type="button" id="setRevert" class="quiet">Revert</button>
+            <button type="submit" class="primary">Save changes</button>
+          </div>
           </form>
-          <fieldset class="settings">
-            <legend>Startup</legend>
-            <div class="row-actions">
-              <button id="startInstall">Open at login</button>
-              <button id="startRemove">Don't open at login</button>
-              <button id="retry">Retry failed analysis</button>
-              <button id="stop" class="danger">Quit Tags</button>
-            </div>
-          </fieldset>
         </section>
 
         <section id="errors" class="view narrow" hidden>
@@ -157,13 +211,52 @@
           <dl id="engineInfo" class="engine-info"></dl>
           <h2 class="section-title">Files that couldn't be read</h2>
           <div id="errorList" class="error-list"></div>
+          <h2 class="section-title" id="aiErrorsTitle" hidden>Couldn't be analysed</h2>
+          <div id="aiErrorList" class="error-list" hidden></div>
+          <h2 class="section-title" id="ignoredTitle" hidden>Ignored</h2>
+          <div id="ignoredList" class="error-list" hidden></div>
         </section>
       </main>
     </div>
 
+    <div id="mergeBar" class="selection-bar" hidden>
+      <span id="mergeCount"></span>
+      <button id="mergeGo" class="primary" disabled>Merge into one person</button>
+      <button id="mergeCancel">Cancel</button>
+    </div>
+
+    <dialog id="sameAs" class="sheet same-sheet">
+      <div class="same-head"><span id="sameAsFace" class="face"></span><h2 id="sameAsTitle">Same as…</h2></div>
+      <p class="note">Their photos are combined into one person. Names are kept.</p>
+      <div id="sameAsList" class="same-list"></div>
+      <div class="sheet-actions"><span class="spacer"></span><button data-close="sameAs">Cancel</button></div>
+    </dialog>
+
+    <dialog id="tagEditor" class="sheet tag-sheet" aria-labelledby="tagEditorTitle">
+      <h2 id="tagEditorTitle">Edit tags</h2>
+      <p class="note" id="tagEditorNote"></p>
+      <form id="tagEditorAdd" class="tag-add">
+        <input id="tagEditorInput" list="tagVocabulary" placeholder="Add a tag: type your own or pick a suggestion" autocomplete="off" aria-label="Add a tag" />
+        <button class="primary" type="submit">Add</button>
+      </form>
+      <div id="tagEditorSuggest" class="tag-suggest"></div>
+      <div id="tagEditorList" class="tag-edit-list"></div>
+      <div class="sheet-actions"><span class="note">⌘Z undoes any change</span><span class="spacer"></span><button data-close="tagEditor" class="primary">Done</button></div>
+    </dialog>
+    <datalist id="tagVocabulary"></datalist>
+
+    <dialog id="unmergeSheet" class="sheet same-sheet">
+      <div class="same-head"><span id="unmergeFace" class="face"></span><h2 id="unmergeTitle">Unmerge</h2></div>
+      <p class="note">Take out people that were combined into this one. They become separate again and won't be grouped back automatically.</p>
+      <div id="unmergeList" class="same-list"></div>
+      <div class="sheet-actions"><span class="spacer"></span><button data-close="unmergeSheet">Done</button></div>
+    </dialog>
+
     <div id="selectionBar" class="selection-bar" hidden>
       <span id="selectedCount"></span>
-      <button id="organize" class="primary">Organize</button>
+      <button id="editTags" class="primary">Edit tags</button>
+      <button id="organize">Organize</button>
+      <button id="selectAll">Select all</button>
       <button id="clearSelection">Clear</button>
     </div>
 
@@ -185,6 +278,56 @@
       </div>
       <aside class="panel" id="panel"></aside>
       <button class="close" id="closeViewer" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </dialog>
+
+    <dialog id="editor" class="editor" aria-label="Photo editor">
+      <header class="ed-bar">
+        <button type="button" id="edCancel" class="quiet">Cancel</button>
+        <div class="ed-name"><b id="edTitle"></b><span id="edSize"></span></div>
+        <span class="spacer"></span>
+        <button type="button" id="edUndo" class="icon-btn" title="Undo (⌘Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12h-2"/></svg></button>
+        <button type="button" id="edRedo" class="icon-btn" title="Redo (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 7 5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12h2"/></svg></button>
+        <button type="button" id="edCompare" class="quiet" title="Hold to see the original">Compare</button>
+        <button type="button" id="edReset" class="quiet">Reset</button>
+        <select id="edFormat" aria-label="Save as">
+          <option value="jpg95">JPEG · high (95)</option>
+          <option value="jpg100">JPEG · maximum</option>
+          <option value="png">PNG · lossless</option>
+        </select>
+        <button type="button" id="edSave" class="primary" title="Saves a new file next to the original (⌘S)">Save as copy</button>
+      </header>
+      <div class="ed-main">
+        <div class="ed-stage" id="edStage">
+          <div class="ed-wrap" id="edWrap">
+            <canvas id="edCanvas"></canvas>
+            <div id="edCrop" class="ed-crop" hidden>
+              <i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i>
+            </div>
+          </div>
+          <div class="ed-busy" id="edBusy" hidden><span class="ed-spin"></span><span id="edBusyText"></span></div>
+        </div>
+        <aside class="ed-panel">
+          <nav class="ed-tabs" id="edTabs">
+            <button type="button" data-tab="adjust">Adjust</button>
+            <button type="button" data-tab="filters">Filters</button>
+            <button type="button" data-tab="crop">Crop</button>
+            <button type="button" data-tab="markup">Markup</button>
+            <button type="button" data-tab="ai">AI</button>
+          </nav>
+          <div id="edBody" class="ed-body"></div>
+          <p class="ed-note" id="edNote"></p>
+          <p class="ed-safe">Your original stays untouched. Saving makes a new full-resolution file beside it.</p>
+        </aside>
+      </div>
+    </dialog>
+
+    <dialog id="inspectDialog" class="sheet wide">
+      <h2>Hidden-content check <span class="badge exp">Experimental</span></h2>
+      <div id="inspectBody"></div>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" data-close="inspectDialog" class="primary">Done</button>
+      </div>
     </dialog>
 
     <dialog id="browseDialog" class="sheet">
@@ -220,6 +363,30 @@
         </div>
       </form>
       <div id="plan" class="plan"></div>
+    </dialog>
+
+    <aside id="queue" class="drawer" aria-label="Indexing queue" hidden>
+      <header class="drawer-head" data-drag>
+        <div><h2>Indexing</h2><div class="meta" id="queueMeta"></div></div>
+        <button class="icon" id="closeQueue" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="pipeline" id="pipeline"></div>
+      <div class="drawer-body" id="queueBody"></div>
+      <footer class="drawer-foot">
+        <button id="queuePause" class="ghost"></button>
+        <span class="spacer"></span>
+        <button id="queueScan" class="primary">Scan now</button>
+      </footer>
+    </aside>
+
+    <dialog id="ask" class="sheet ask">
+      <h2 id="askTitle"></h2>
+      <p id="askBody" class="note"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button id="askNo">Cancel</button>
+        <button id="askYes" class="primary">OK</button>
+      </div>
     </dialog>
 
     <div id="toast" class="toast" role="status" hidden></div>

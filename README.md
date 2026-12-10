@@ -1,8 +1,10 @@
 # Tags
 
+Version 0.0.1. See [CHANGELOG.md](CHANGELOG.md) for everything it does, the hashes it uses and the checksums of its models.
+
 **Images and videos indexer.** A private, local library for the photos and videos already on your computer. Tags reads your folders where they are, recognises what's in each picture, groups faces and moments, finds duplicates, and lets you search all of it, without uploading anything and without moving a single file unless you ask.
 
-Tags is a single Rust program. It runs quietly in the background and shows its interface in your browser at a private local address.
+Tags is a native app written in Rust. It opens in its own window, keeps indexing in the background when you close it, and never opens a network port.
 
 ![The Tags library](docs/screenshots/1-library.png)
 
@@ -14,13 +16,16 @@ You need Rust (`rustup`) and the Xcode command line tools. Nothing else is insta
 
 ```bash
 cd Tags
-./scripts/setup.sh          # downloads and verifies the AI models, ONNX Runtime and ffmpeg (~470 MB, once)
-cargo run --release         # builds Tags and opens it in your browser
+./scripts/setup.sh              # downloads and verifies the AI models, ONNX Runtime and ffmpeg (~470 MB, once)
+./scripts/bundle_macos.sh       # builds dist/Tags.app, a self-contained Mac app
+open dist/Tags.app              # or drag it to /Applications first
 ```
 
-The first build takes a few minutes. Tags then opens in your browser and asks for a folder. Choose one (your Pictures folder is a good start) and it starts indexing straight away. Photos appear as they are read, and tags and faces follow within seconds per photo.
+For development, `cargo run --release` opens the same window straight from the build, and `scripts/bundle_macos.sh --link-assets` makes a quick bundle that points at `./assets` instead of copying 470 MB.
 
-Closing the tab doesn't stop Tags. Use **Settings, Quit Tags** to stop it, or **Open Tags at login** to keep it running.
+Tags opens and asks for a folder. Choose one (your Pictures folder is a good start) and it starts at once: files are found in a second or two, appear in the library as they are read, and tags and faces follow.
+
+Closing the window doesn't stop Tags; click its Dock icon to bring it back. Quit with **⌘Q**, or turn on **Open Tags at login** in Settings to keep your library current.
 
 `setup.sh` also supports Linux x86-64. On other platforms supply ONNX Runtime 1.22, ffmpeg and ffprobe with `scripts/prepare_assets.py`.
 
@@ -28,28 +33,41 @@ Closing the tab doesn't stop Tags. Use **Settings, Quit Tags** to stop it, or **
 
 | | |
 |---|---|
-| **Instant search** | Press **Control-T** (Mac) or **Ctrl/⌘-K** anywhere, or click the search bar. People, tags, events and photos appear as you type, each keystroke answered in under 10 ms even on a 100,000-item library. Enter opens the top hit; Shift-Enter shows every result. |
+| **Instant search** | Press **⌘K** or **⌘F** (Ctrl-K elsewhere) anywhere, or click the search bar. People, tags, events and photos appear as you type, each keystroke answered in under 10 ms even on a 100,000-item library. Enter opens the top hit; Shift-Enter shows every result. |
 | **Library** | Justified photo wall grouped by month, infinite scroll, full-screen viewer with keyboard navigation. Videos play in place. Thumbnails are stored at index time, so a screenful appears in about 20 ms. |
-| **Tags** | On-device AI tags each photo from a 166-subject vocabulary (beach, wedding, pizza, milky way, chat messages, receipt…) with broader tags implied (cat implies pet). Add your own tags in the viewer. |
-| **People** | Faces are found and grouped by person across photos and videos. Name someone once and their photos become searchable by name. Fix a wrong match from the viewer. |
+| **Tags** | On-device AI tags each photo from a 540-subject vocabulary (beach, wedding, pizza, gift box, chat messages, receipt…) with broader tags implied (cat implies pet), cross-checked against the face detector and the measured colours. Colours, file types (JPEG, PNG, GIF…) and places (offline, from GPS) are tags too. Edit tags on one picture or many: removed tags stay removed. |
+| **People** | Faces are found and grouped by person across photos and videos. Name someone once and their photos become searchable by name. Drag one face onto another to merge, *Same as…*, *Unmerge…*, and suggestions for likely matches. In a group photo the person is ringed. |
 | **Events** | Photos taken close together, by the same camera and in the same place, become events named from their content. Rename any event. |
 | **Duplicates** | Byte-identical copies are recognised wherever they are stored; near-duplicates and look-alikes appear under *Looks similar*. |
 | **Formats** | JPEG, PNG, WebP, GIF, TIFF, AVIF and common video formats everywhere; on a Mac also HEIC (iPhone), ProRAW/DNG and camera RAW (CR2, CR3, NEF, ARW, RAF, ORF, RW2…) through macOS's own decoder. |
 | **Organize** | Copy or move selected items into one folder, or People and Non-people folders, with a preview first. Nothing is overwritten; moves are verified byte for byte. |
-| **Appearance** | Graphite (default), Ink, Forest and Paper themes in Settings. |
-| **Gentle on your computer** | One background worker that pauses when the CPU is busy or memory is low and watches your folders for changes. |
+| **Viewer** | Map-like zoom: the mouse wheel, trackpad pinch and touch zoom around the pointer over the picture, and the page scrolls everywhere else. The original loads in the background for full sharpness. Quality badges (8K / 4K / Full HD / HD / SD), camera and file details, place and photos taken nearby. Click a colour to copy it as Hex, RGB, HSL or a name. Faces can be merged (*Same as…* or drag one onto another), moved, or removed with **Not a face** (posters, statues). |
+| **Photo editor** | **E** or *Edit*: exposure, contrast, highlights, shadows, warmth, tint, sharpness, grain, vignette, blur; 11 filters; crop, rotate, flip and straighten; pen, boxes, arrows and pixelating *Hide area*; AI **Enhance ×2/×4** (Real-ESRGAN, 4.8 MB) and **Remove background** (BiRefNet-lite), on this Mac. Saves a new full-resolution copy beside the original, keeping its EXIF. The original is never written to. |
+| **Hidden-content check** | Experimental, off by default (Settings). Checks one photo or video on request for data after the picture, embedded archives, documents or programs, unusual chunks and evened-out pixel bits, gives a likelihood and lets you extract what it finds. |
+| **Undo** | ⌘Z takes back tag edits, merges and moved faces, newest first. |
+| **Appearance** | Graphite (default), Ink, Forest and Paper themes in Settings. Each sidebar section can be shown, shown on hover, or hidden behind *More*. |
+| **Indexing queue** | Click the status card in the sidebar (or press **⌘J**) to see the pipeline live: files found, files waiting to be read and tagged, what is being worked on right now, what is next, what just finished, the pace and the time left. Pause and resume from there. |
+| **Gentle on your computer** | One background worker that pauses when other programs keep the CPU busy or memory is under pressure, and watches your folders for changes. |
 
 ## How it works
 
+Indexing runs in three stages, each finishing its queue before the next starts, so the library fills quickly and the order is always the same:
+
+1. **Find.** Walk the folders in name order and look only at names, sizes and dates. Unchanged files are skipped; new and changed ones join a queue kept in the database (so it survives a restart). This is cheap, so it starts the moment a folder is added or a change is seen, and is never held back for CPU.
+2. **Read.** Several files at once (half your cores, up to 6): content hash, metadata, thumbnail. Each item appears in the library as soon as it is read.
+3. **Tag.** On-device AI, one item at a time with several threads.
+
 ```mermaid
 flowchart TD
-    A[Your folders] --> B[Discover files and changes]
-    B -->|new or edited| C[BLAKE3 content hash]
+    A[Your folders] --> B[Find: names and sizes, sorted]
+    B -->|unchanged| X[Marked seen]
+    B -->|new or edited| Q[(Queue)]
+    Q --> C[Read in parallel: BLAKE3 hash]
     C -->|already known| D[Link the new path to the existing item]
-    C -->|new| E[Read EXIF and video metadata, sample frames]
+    C -->|new| E[EXIF and video metadata, frames, thumbnail]
     E --> F[Perceptual hash, colour palette, fingerprint]
     F --> G[SQLite index, searchable at once]
-    G --> H[Background AI: SigLIP 2 tags, YuNet faces, SFace identities]
+    G --> H[Tag: SigLIP 2 tags, YuNet faces, SFace identities]
     H --> I[People, events, implied tags]
 ```
 
@@ -57,7 +75,7 @@ flowchart TD
 
 | Model | Job |
 |---|---|
-| [SigLIP 2 base/16-224](https://huggingface.co/google/siglip2-base-patch16-224) | Image embeddings for tags and visual similarity. Label vectors are precomputed (`assets/models/labels.json`), so the 1.1 GB text model never ships. Scores become probabilities with SigLIP 2's own learned scale and bias; the selection rule was tuned on the benchmark below. |
+| [SigLIP 2 base/16-224](https://huggingface.co/google/siglip2-base-patch16-224) | Image embeddings for tags and visual similarity. Label vectors are precomputed (`assets/models/labels.json`), so the 1.1 GB text model never ships. Labels are ranked against their average score on everyday photos, so specific labels beat ones that match everything. |
 | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) | Face boxes and landmarks |
 | [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) | Face identity embeddings for grouping people |
 
@@ -77,22 +95,24 @@ Optional captions can come from a bundled SmolVLM (llama.cpp), a local Florence-
 
 **Tag accuracy** on 522 labelled photos from public benchmarks (SUN397 scenes, Food-101, Oxford pets, WebSight screenshots, CORD receipts): the best tag is correct 90.4% of the time, a correct tag is shown for 95.4%, and no photo is left untagged (about 2 tags each).
 
-**Faces** match OpenCV's reference YuNet + SFace pipeline: box overlap 0.98 and identity agreement 0.99 at the same resolution. Each face is re-detected in a close crop before recognition, which raised identity agreement with the full-resolution reference from 0.86 to 0.95 on large photos. Faces in the same picture are never merged, and faces under 40 px aren't used for identity.
+**Faces** match OpenCV's reference YuNet + SFace pipeline: box overlap 0.98 and identity agreement 0.99 at the same resolution. Each face is re-detected in a close crop before recognition, which raised identity agreement with the full-resolution reference from 0.86 to 0.95 on large photos. On LFW's 6,000 standard pairs SFace reaches 99.43%; AuraFace (ArcFace ResNet-100) was tested and scored 99.35%, and lower on a hand-labelled personal library, so SFace stays. Faces under 40 px aren't used for identity.
 
 **Indexing**: about 0.6 s per photo for tags and faces together on a laptop-class CPU core.
+
+**Editor AI**: Enhance takes about 6 s for a 0.25 MP picture; it sharpens edges and lettering clearly but smooths fine texture, so it's meant for small or soft pictures (PSNR on 4× shrunk photos 22.70 dB vs 22.97 dB bicubic, which penalises invented detail). Remove background takes 8 to 10 s at 1024 px on the CPU.
 
 ## Privacy
 
 - Everything runs on your computer. Tags makes no network requests while it runs.
-- The interface listens on `127.0.0.1` only, behind a random session token, with strict Host checks, no CORS and a restrictive content security policy.
-- The index lives in your user data folder (`tags doctor` prints the path; on macOS it's under `~/Library/Application Support/`). Back it up to keep your tags and names. Delete it to start over.
+- There is no server: the window talks to the Rust process over a private in-process `tags://` scheme, so nothing listens on a network port. Pages are served with a restrictive content security policy.
+- The index, thumbnails and names live in `~/.tags` (override with `--data` or `TAGS_DATA`). A library from an earlier version is moved there automatically on first launch. Back it up to keep your tags and names. Delete it to start over.
 - Face groups are for organizing your own photos. They are not identity verification.
 
 ## Commands
 
 ```bash
-tags                          # same as `tags serve`
-tags serve --headless         # run in the background without opening a browser
+tags                          # open the app (a second launch brings the running one forward)
+tags --hidden                 # start indexing with the window hidden (used at login)
 tags scan /path/to/photos     # set the folders for the next launch (or use Settings)
 tags doctor                   # show data folder, assets and AI status
 tags status                   # library counters as JSON
@@ -106,17 +126,25 @@ Environment overrides: `TAGS_DATA`, `TAGS_ASSETS`, and `TAGS_API_KEY` for an opt
 ## Project layout
 
 ```text
-src/main.rs         CLI, single-instance local server, API, video streaming
-src/worker.rs       Folder discovery, change watching, scheduling
+src/main.rs         CLI, single instance, startup
+src/app.rs          Native window (tao + wry), menus, tags:// scheme, folder picker
+src/api.rs          The app's API and video streaming, independent of transport
+src/worker.rs       Find, read and tag stages, queue progress, resource governor, change watching
 src/media.rs        EXIF, ffprobe/ffmpeg, frame sampling, previews
 src/ai.rs           ONNX models, calibrated tag selection, face detection and refinement, captions
 src/db.rs           SQLite schema, full-text search, stats, people and events
 src/events.rs       Time, device and location event grouping
-src/fingerprint.rs  BLAKE3, perceptual hash, palette, compact vectors
+src/fingerprint.rs  BLAKE3, perceptual hash, palette, colour names, compact vectors
+src/edits.rs        Tag edits, merges and unmerges, removed faces, undo history
+src/tools.rs        Editor AI (Enhance, Remove background), saving copies, hidden-content check
+src/places.rs       Offline place names (GeoNames)
+src/vocab.rs        The tag vocabulary and broader tags
 src/organize.rs     Previewed, verified copy and move
 ui/                 The interface (HTML, CSS, JS, Geist font), compiled into the binary
+packaging/macos/    App icon source
 scripts/setup.sh    Fetch and verify runtime assets (pinned URLs and SHA-256)
-scripts/            Asset preparation, label precompute, packaging, schema test
+scripts/bundle_macos.sh  Build dist/Tags.app
+scripts/            Asset preparation, label precompute, packaging
 docs/               API reference and validation plan
 ```
 
@@ -146,9 +174,11 @@ Update the `labels.json` checksum in `scripts/setup.sh` afterwards.
 - Video analysis samples 5 frames (3 to 9 in Settings), so brief moments can be missed. Full scene detection is a later step.
 - Natural-language search by meaning ("dog on a beach at sunset") isn't exposed yet; search uses tags, names and metadata.
 - *Looks similar* scans vectors (about 200 ms at 100,000 items). It loads beside the viewer, but very large libraries will want a vector index.
-- Control-T works on a Mac. On Windows and Linux browsers reserve Ctrl-T for a new tab, so use Ctrl-K there.
+- The native window is built and tested on macOS. Windows and Linux builds use the same code (WebView2, WebKitGTK) but are untested.
 - Stored thumbnails take about 40 KB per item (4 GB per 100,000) in the data folder.
-- Face grouping can merge look-alikes or split one person across very different photos. Use *Change* in the viewer to correct it.
+- Face grouping can merge look-alikes or split one person across very different photos. Use *Move to…*, *Same as…* or *Not a face* in the viewer to correct it.
+- Remove background treats things in front of the subject (bars, fences) as background. The editor draws on a canvas, so pictures past about 60 MP may be slow; animated GIFs are saved as one frame.
+- The hidden-content check can't see hiding inside JPEG compression (steghide, F5, OutGuess) or inside video frames.
 - Moving files is verified but isn't a multi-file transaction. Prefer copying until you trust the result.
 
 ## Licences

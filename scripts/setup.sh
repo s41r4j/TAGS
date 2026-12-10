@@ -53,6 +53,26 @@ from_npm() {
   say "$name" "verified"
 }
 
+# from_zip ZIP_URL ZIP_SHA256 MEMBER DEST SHA256  (extracts one file from a pinned zip)
+from_zip() {
+  local url="$1" zsum="$2" member="$3" dest="$4" sum="$5" name zip
+  name="$(basename "$dest")"
+  if ok "$dest" "$sum"; then say "$name" "already verified"; return; fi
+  mkdir -p "$ASSETS/.downloads"; zip="$ASSETS/.downloads/$(basename "$url")"
+  if ! ok "$zip" "$zsum"; then
+    say "$(basename "$zip")" "downloading"
+    curl -fL --retry 3 --retry-delay 2 --progress-bar -o "$zip" "$url"
+    if ! ok "$zip" "$zsum"; then echo "Checksum mismatch for $(basename "$zip"). Nothing was installed." >&2; exit 1; fi
+  fi
+  unzip -p "$zip" "$member" > "$TMP/$name"
+  if [ "$(sha256 "$TMP/$name")" != "$sum" ]; then
+    echo "Checksum mismatch for $name inside $(basename "$zip"). Nothing was installed." >&2
+    exit 1
+  fi
+  mv "$TMP/$name" "$dest"
+  say "$name" "verified"
+}
+
 OS="$(uname -s)"; ARCH="$(uname -m)"
 # TAGS_TARGET=darwin-arm64 or linux-x86_64 fetches assets for another machine.
 case "${TAGS_TARGET:-}" in
@@ -70,7 +90,15 @@ fetch "$HF/vision_model.onnx"      "$MODELS/vision_model.onnx"      8517ae360bc5
 fetch "$HF/vision_model.onnx_data" "$MODELS/vision_model.onnx_data" c97378996ce898160a3f93b6a65cbf3c9bfa112a5926fc11c718e6f43548f54a
 fetch "$ZOO/face_detection_yunet/face_detection_yunet_2023mar.onnx" "$MODELS/yunet.onnx" 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
 fetch "$ZOO/face_recognition_sface/face_recognition_sface_2021dec.onnx" "$MODELS/sface.onnx" 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79
-if ok "$MODELS/labels.json" 109172e306001aa84fbc30b03f6b24cbdb53df949e97247710590c131ca8f5f3; then
+# Photo editor tools, used only when you click them: Real-ESRGAN General x4v3 (BSD-3-Clause,
+# ONNX export by Qualcomm AI Hub) for Enhance, BiRefNet-lite (MIT) for Remove background.
+ESR="https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/real_esrgan_general_x4v3/releases/v0.68.0/real_esrgan_general_x4v3-onnx-float.zip"
+ESR_ZIP=b9201fd659b77335fcd746bde63d30a989c86a6f479744127a7678df806682c5
+ESR_DIR="real_esrgan_general_x4v3-onnx-float/real_esrgan_general_x4v3_onnx"
+from_zip "$ESR" $ESR_ZIP "$ESR_DIR/real_esrgan_general_x4v3.onnx" "$MODELS/real_esrgan_general_x4v3.onnx" 604aa55f73e84ffc2e423289c5e3973478476a67c8bf0b6ac85d8ed1958dd35e
+from_zip "$ESR" $ESR_ZIP "$ESR_DIR/real_esrgan_general_x4v3.data" "$MODELS/real_esrgan_general_x4v3.data" 512d0ec9940c2e9d85d27f2952f12a0b77b7841dc22df4ce9f3ea458bc98f37f
+fetch "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx" "$MODELS/birefnet_lite.onnx" 5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333
+if ok "$MODELS/labels.json" 7848e3462e0798849d6dd450d06cb304a6a0218f3e992ac7a5cb0b9fef92fd1d; then
   say "labels.json" "verified (ships with the source)"
 else
   echo "assets/models/labels.json is missing or was changed. Restore it from the repository," >&2
@@ -108,4 +136,4 @@ fi
 rm -rf "$ASSETS/.downloads" 2>/dev/null || true
 echo
 echo "All assets verified. Next:"
-echo "  cargo run --release            # opens Tags in your browser"
+echo "  cargo run --release            # opens the Tags window"

@@ -1,10 +1,10 @@
 [package]
 name = "tags"
-version = "0.1.0"
+version = "0.0.2"
 edition = "2021"
 rust-version = "1.85"
 build = "build.rs"
-description = "Tags — a private, local images and videos indexer"
+description = "Tags — a private, native images and videos indexer"
 
 [features]
 default = ["ai"]
@@ -23,7 +23,6 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = "0.33"
-tiny_http = "0.12"
 walkdir = "2"
 notify = "8"
 uuid = { version = "1", features = ["v4"] }
@@ -33,6 +32,10 @@ wait-timeout = "0.2"
 url = "2"
 fs2 = "0.4"
 ureq = { version = "2.12", features = ["json"] }
+tao = "0.37"
+wry = "0.57"
+muda = "0.20"
+rfd = "0.15"
 ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic"], optional = true }
 tokenizers = { version = "0.21", default-features = false, features = ["onig"], optional = true }
 

@@ -18,9 +18,9 @@ Use disposable fixtures, never the only copy of a photo library. Create two temp
 3. Search exact tag, names, date, device, color, numeric size/duration, resolution, codec and orientation. Check duplicate count and missing-history views. Rename a person/event and verify FTS results refresh. Test pagination and punctuation/Unicode.
 4. Compare near-duplicate recompression/resizing to different scenes; check pHash and semantic similarity. Verify BLAKE3 match before/after modifications. Test exact-byte change with same size/mtime: explicit verification detects it, cached scan may not.
 5. Video: verify FFprobe duration/dimensions against original; verify sample times and stored frame hashes for short/long/variable-frame-rate videos. Check sample frames and faces. Confirm missing FFmpeg yields warning instead of fake data.
-6. UI: test session auth, Host validation, cross-origin rejection, token-free access denied, no external browser requests, file names rendered as text, inaccessible directories handled. Test no remote caption requests without opt-in and HTTPS. Run two launches and verify one worker.
+6. UI: confirm no listening sockets (`lsof -p <pid> -i`), navigation outside `tags://` refused, no external requests, file names rendered as text, inaccessible directories handled. Test no remote caption requests without opt-in and HTTPS. Run two launches and verify one worker.
 7. Organization: copy first, verify output byte hash, preview collisions, no-clobber, partial failure, insufficient disk, destination symlink, source changed, read-only source, cross-volume move. Confirm marker off by default and only filename changes. Test backup/recovery; harden move races before real use.
-8. Shutdown while scanning/inference and relaunch. Pause during high CPU and low memory; confirm it admits no subsequent work until resource conditions recover. Test autostart install/remove on next login. Test browser closing while index runs.
+8. Shutdown while scanning/inference and relaunch. Pause during high CPU and low memory; confirm it admits no subsequent work until resource conditions recover. Test autostart install/remove on next login. Test closing the window while indexing runs (work continues; the Dock icon reopens it).
 
 ## 3. Model parity
 
@@ -35,7 +35,7 @@ Benchmark both Intel i7 x64 and Apple M3, with no dedicated GPU assumption. Use 
 
 | Metric | Method | Initial target, not a measured result |
 |---|---|---|
-| Idle RSS | OS process monitor after idle model release | <100 MiB core process; browser separate |
+| Idle RSS | OS process monitor after idle model release | <100 MiB core process; web view process separate |
 | Active peak RSS | Include child processes and model sessions | ~1–2 GiB target for compact assets |
 | First scan throughput | New files per second; split hash/metadata/AI stages | Establish baseline; no promised rate |
 | Incremental scan | Same collection, then 1% changes | No repeat inference for unchanged files |
