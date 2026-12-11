@@ -1,0 +1,38 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; background: #0b0b0c; font-family: "Geist", sans-serif; color: #ededea; }
+    #st-glow { position: absolute; inset: 0; background: radial-gradient(ellipse 60% 50% at 50% 100%, rgba(232, 210, 160, 0.10), transparent 70%); }
+    #st-row { position: absolute; left: 120px; right: 120px; top: 330px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 60px; }
+    .st { border-top: 2px solid rgba(232, 210, 160, 0.35); padding-top: 34px; }
+    .st b { display: block; font-weight: 800; font-size: 170px; line-height: 1; letter-spacing: -0.06em; color: #ededea; font-variant-numeric: tabular-nums; }
+    .st b small { font-size: 0.42em; letter-spacing: -0.02em; color: #e8d2a0; margin-left: 6px; }
+    .st b sup { font-size: 0.42em; vertical-align: 0.9em; color: #e8d2a0; margin-right: 6px; }
+    .st p { margin-top: 26px; font-size: 32px; line-height: 1.3; color: #a2a29d; font-weight: 500; max-width: 470px; }
+    #st-kicker { position: absolute; left: 120px; top: 190px; font-size: 30px; font-weight: 650; letter-spacing: 0.14em; text-transform: uppercase; color: #8b8b88; }
+  </style>
+  <div id="root" data-composition-id="stats" data-width="1920" data-height="1080">
+    <div id="st-glow"></div>
+    <div id="st-kicker">Fast · accurate · on your Mac</div>
+    <div id="st-row">
+      <div class="st" id="st-1"><b><sup>&lt;</sup><span id="st-n1">10</span><small>ms</small></b><p>to answer each keystroke, even with 100,000 photos</p></div>
+      <div class="st" id="st-2"><b><span id="st-n2">567</span></b><p>subjects, scenes and details it recognises</p></div>
+      <div class="st" id="st-3"><b><span id="st-n3">90.4</span><small>%</small></b><p>of photos get the right top tag on public benchmarks</p></div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      const n2 = document.getElementById("st-n2"), n3 = document.getElementById("st-n3");
+      const c2 = { v: 0 }, c3 = { v: 0 };
+      tl.fromTo("#st-kicker", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 0.2);
+      // Each number lands on a beat: 0.515, 1.235, 1.955 (scene time).
+      [0.515, 1.235, 1.955].forEach((t, i) => {
+        tl.fromTo(`#st-${i + 1}`, { opacity: 0, y: 40, filter: "blur(14px)" }, { opacity: 1, y: 0, filter: "blur(0px)", duration: 0.45, ease: "expo.out" }, t);
+      });
+      tl.fromTo(c2, { v: 0 }, { v: 567, duration: 0.6, ease: "power3.out", onUpdate: () => { n2.textContent = Math.round(c2.v); } }, 1.235);
+      tl.fromTo(c3, { v: 0 }, { v: 90.4, duration: 0.6, ease: "power3.out", onUpdate: () => { n3.textContent = c3.v.toFixed(1); } }, 1.955);
+      tl.to("#root > *", { opacity: 0, filter: "blur(12px)", duration: 0.22, ease: "power2.in" }, 4.7);
+      window.__timelines["stats"] = tl;
+    })();
+  </script>
+</template>

@@ -1,0 +1,64 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; background: #0b0b0c; font-family: "Geist", sans-serif; color: #ededea; }
+    #v-title { position: absolute; left: 80px; top: 52px; font-weight: 760; font-size: 60px; letter-spacing: -0.045em; line-height: 1.05; }
+    #v-title span { display: inline-block; margin-right: 0.22em; }
+    #v-title em { font-style: normal; color: #e8d2a0; }
+    #v-photo { position: absolute; left: 80px; top: 170px; width: 1140px; height: 760px; border-radius: 18px; overflow: hidden; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.08), 0 50px 100px -40px rgba(0, 0, 0, 0.9); }
+    #v-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .v-face { position: absolute; border: 3px solid #e8d2a0; border-radius: 8px; box-shadow: 0 0 0 4px rgba(232, 210, 160, 0.2); }
+    #v-panel { position: absolute; left: 1270px; top: 170px; width: 590px; height: 760px; border-radius: 18px; background: #131314; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.07); padding: 30px 30px; }
+    .v-h { font-size: 22px; font-weight: 650; letter-spacing: 0.1em; text-transform: uppercase; color: #6e6e6a; margin: 0 0 14px; }
+    .v-sec { margin-bottom: 30px; }
+    .v-chips { display: flex; flex-wrap: wrap; gap: 10px; }
+    .v-chip { display: inline-flex; align-items: center; height: 42px; padding: 0 16px 0 28px; border-radius: 0 7px 7px 0; background: #e8d2a0; color: #2f2410; font-size: 20px; font-weight: 650; white-space: nowrap; clip-path: polygon(13px 0, 100% 0, 100% 100%, 13px 100%, 0 50%); -webkit-mask: radial-gradient(circle 3.8px at 14px 50%, transparent 96%, #000 100%); mask: radial-gradient(circle 3.8px at 14px 50%, transparent 96%, #000 100%); }
+    .v-chip.detail { background: #c29a5b; color: #22180a; }
+    .v-people { display: flex; gap: 22px; }
+    .v-person { display: flex; align-items: center; gap: 12px; font-size: 24px; color: #a2a29d; }
+    .v-person img { width: 62px; height: 62px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px #2a2a2d; }
+    .v-sw { display: flex; gap: 10px; }
+    .v-sw i { width: 58px; height: 42px; border-radius: 9px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
+    .v-sim { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .v-sim img { width: 100%; height: 112px; object-fit: cover; border-radius: 10px; }
+  </style>
+  <div id="root" data-composition-id="viewer" data-width="1920" data-height="1080">
+    <div id="v-title"><span>Tagged</span><span>the</span><span>moment</span><span>you</span><span><em>add</em></span><span><em>them.</em></span></div>
+    <div id="v-photo">
+      <img src="assets/photos/big-453.jpg" alt="" />
+      <div class="v-face" id="v-face-1" style="left: 531px; top: 168px; width: 61px; height: 72px"></div>
+      <div class="v-face" id="v-face-2" style="left: 358px; top: 412px; width: 44px; height: 61px"></div>
+    </div>
+    <div id="v-panel">
+      <div class="v-sec"><div class="v-h">AI tags</div>
+        <div class="v-chips"><span class="v-chip">concert</span><span class="v-chip">music</span><span class="v-chip">person playing guitar</span><span class="v-chip">guitar</span><span class="v-chip detail">musician</span></div>
+      </div>
+      <div class="v-sec" id="v-s-people"><div class="v-h">People</div>
+        <div class="v-people"><div class="v-person"><img src="assets/faces/4.jpg" alt="" />Add a name</div><div class="v-person"><img src="assets/faces/5.jpg" alt="" />Add a name</div></div>
+      </div>
+      <div class="v-sec" id="v-s-colour"><div class="v-h">Colours</div>
+        <div class="v-sw"><i style="background: #101010"></i><i style="background: #303030"></i><i style="background: #505050"></i><i style="background: #707070"></i><i style="background: #909090"></i></div>
+      </div>
+      <div class="v-sec" id="v-s-sim"><div class="v-h">Looks similar</div>
+        <div class="v-sim"><img src="assets/photos/452.jpg" alt="" /><img src="assets/photos/836.jpg" alt="" /><img src="assets/photos/1060.jpg" alt="" /><img src="assets/photos/250.jpg" alt="" /><img src="assets/photos/832.jpg" alt="" /><img src="assets/photos/403.jpg" alt="" /></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      // Whip arrival: the photo lands blurred from the right and sharpens.
+      tl.fromTo("#v-photo", { x: 320, opacity: 0, filter: "blur(18px)" }, { x: 0, opacity: 1, filter: "blur(0px)", duration: 0.35, ease: "expo.out" }, 0);
+      tl.fromTo("#v-panel", { x: 120, opacity: 0 }, { x: 0, opacity: 1, duration: 0.45, ease: "expo.out" }, 0.08);
+      tl.fromTo("#v-title span", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.15, stagger: 0.08, ease: "power4.out" }, 0.2);
+      tl.fromTo(".v-h", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 0.3);
+      // One tag per pop on the soundtrack.
+      tl.fromTo(".v-chip", { opacity: 0, x: -16, scale: 0.9, filter: "blur(6px)" }, { opacity: 1, x: 0, scale: 1, filter: "blur(0px)", duration: 0.3, ease: "expo.out", stagger: 0.18 }, 0.53);
+      tl.fromTo(".v-face", { opacity: 0, scale: 1.6 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out", stagger: 0.1 }, 1.5);
+      tl.fromTo(".v-person", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.35, ease: "expo.out", stagger: 0.1 }, 1.7);
+      tl.fromTo(".v-sw i", { opacity: 0, scale: 0.7 }, { opacity: 1, scale: 1, duration: 0.3, ease: "expo.out", stagger: 0.05 }, 2.15);
+      tl.fromTo(".v-sim img", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.4, ease: "expo.out", stagger: 0.06 }, 2.55);
+      tl.to("#root > *", { opacity: 0, filter: "blur(12px)", duration: 0.22, ease: "power2.in" }, 5.05);
+      window.__timelines["viewer"] = tl;
+    })();
+  </script>
+</template>

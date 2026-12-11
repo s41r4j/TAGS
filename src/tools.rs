@@ -36,62 +36,143 @@ pub fn png(im: &DynamicImage) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/* ---------- the running AI job: progress and Stop ---------- */
+
+/// What the editor shows while an AI tool runs, and how Stop reaches it.
+#[derive(Default)]
+struct Job {
+    kind: &'static str,
+    done: u32,
+    total: u32,
+    started: Option<std::time::Instant>,
+    cancel: bool,
+    #[cfg(feature = "ai")]
+    run: Option<std::sync::Arc<ort::session::RunOptions>>,
+}
+static JOB: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
+
+fn job<T>(f: impl FnOnce(&mut Job) -> T) -> Option<T> {
+    JOB.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(f)
+}
+fn stopped() -> bool {
+    job(|j| j.cancel).unwrap_or(false)
+}
+const STOPPED: &str = "Stopped";
+
+/// `{running, kind, done, total, seconds}` for the editor's progress bar.
+pub fn progress() -> Value {
+    match JOB.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        Some(j) => json!({"running": true, "kind": j.kind, "done": j.done, "total": j.total,
+            "seconds": j.started.map(|t| t.elapsed().as_secs_f64()).unwrap_or(0.), "stopping": j.cancel}),
+        None => json!({"running": false}),
+    }
+}
+/// Stop the running tool: between Enhance tiles, or inside the model run itself.
+pub fn stop() -> bool {
+    job(|j| {
+        j.cancel = true;
+        #[cfg(feature = "ai")]
+        if let Some(r) = &j.run {
+            let _ = r.terminate();
+        }
+    })
+    .is_some()
+}
 #[cfg(feature = "ai")]
 mod ml {
     use super::*;
     use image::{imageops::FilterType, GenericImageView, Rgb, RgbImage, RgbaImage};
-    use ort::{session::Session, value::Tensor};
-    use std::sync::Mutex;
+    use ort::{
+        session::{RunOptions, Session},
+        value::Tensor,
+    };
+    use std::sync::{Arc, Mutex};
 
     /// One at a time: each tool uses every core.
     static BUSY: Mutex<()> = Mutex::new(());
 
     /// Load the model for this one request and drop it afterwards. A session kept in a static
-    /// outlives ONNX Runtime at exit and aborts the process on quit.
-    fn with<T>(assets: &Path, file: &str, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
-        let _g = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    /// outlives ONNX Runtime at exit and aborts the process on quit. Registers the job so the
+    /// editor can follow it and stop it.
+    fn with<T>(assets: &Path, file: &str, kind: &'static str, total: u32, f: impl FnOnce(&mut Session, &RunOptions) -> Result<T>) -> Result<T> {
         let p = assets.join("models").join(file);
         if !p.is_file() {
             return Err(anyhow!("This tool's model isn't installed. Run scripts/setup.sh."));
         }
+        let _g = BUSY.try_lock().map_err(|_| anyhow!("Another AI tool is still running"))?;
         crate::ai::init_runtime(&crate::ai::runtime_lib(assets))?;
+        let run = Arc::new(RunOptions::new()?);
+        *JOB.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Job { kind, total, started: Some(std::time::Instant::now()), run: Some(run.clone()), ..Default::default() });
+        struct Clear;
+        impl Drop for Clear {
+            fn drop(&mut self) {
+                *JOB.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+        }
+        let _clear = Clear;
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
         let mut s = Session::builder()?.with_intra_threads(threads)?.with_inter_threads(1)?.commit_from_file(&p)?;
-        f(&mut s)
+        if stopped() {
+            return Err(anyhow!(STOPPED));
+        }
+        f(&mut s, &run).map_err(|e| if stopped() { anyhow!(STOPPED) } else { e })
     }
 
-    /// Largest input, in pixels, for each scale: keeps Enhance under about a minute.
-    pub fn enhance_limit(scale: u32) -> u64 {
-        if scale >= 4 {
-            1_000_000
-        } else {
-            2_100_000
+    /// Pixels the model works on at most: about 40 s on a laptop CPU (0.16 s per 128 px tile).
+    pub const WORK_PIXELS: f64 = 3.0e6;
+    /// Largest picture Enhance returns.
+    pub const MAX_OUT: f64 = 64.0e6;
+    const T: u32 = 128;
+    const P: u32 = 8;
+    const STEP: u32 = T - 2 * P;
+
+    /// The plan for a request: the working size the model sees, its own output factor (1, 2
+    /// or 4) and the final size. Big pictures are worked on smaller and scaled back up, so any
+    /// photo can be enhanced in bounded time.
+    pub fn plan(w: u32, h: u32, scale: u32) -> Result<((u32, u32), u32, (u32, u32))> {
+        let scale = scale.clamp(1, 4);
+        let (fw, fh) = (w * scale, h * scale);
+        if fw as f64 * fh as f64 > MAX_OUT {
+            return Err(anyhow!(
+                "×{scale} would make a {:.0} MP picture, above the {:.0} MP limit. Crop it first or choose a smaller size.",
+                fw as f64 * fh as f64 / 1e6,
+                MAX_OUT / 1e6
+            ));
         }
+        let work = (WORK_PIXELS / (w as f64 * h as f64)).sqrt().min(1.0);
+        let (ww, wh) = (((w as f64 * work).round() as u32).max(T.min(w)), ((h as f64 * work).round() as u32).max(T.min(h)));
+        let need = fw as f64 / ww as f64;
+        let k = [1u32, 2, 4].into_iter().find(|&k| k as f64 >= need - 1e-6).unwrap_or(4);
+        Ok(((ww, wh), k, (fw, fh)))
+    }
+    fn tiles(w: u32, h: u32) -> u32 {
+        w.div_ceil(STEP) * h.div_ceil(STEP)
+    }
+    pub fn estimate(w: u32, h: u32, scale: u32) -> Option<(u32, f64)> {
+        let ((ww, wh), ..) = plan(w, h, scale).ok()?;
+        let n = tiles(ww, wh);
+        Some((n, n as f64 * 0.17))
     }
 
     /// Real-ESRGAN General x4v3: restores and upscales ×4 in 128 px tiles that overlap by
-    /// 8 px of context on each side, so tile seams don't show. For ×2 each tile's output is
-    /// halved with Lanczos before the overlap is cut away. Transparency is scaled separately.
+    /// 8 px of context on each side, so tile seams don't show. Each tile's output is brought
+    /// to the needed factor with Lanczos before the overlap is cut away. `scale` 1 keeps the
+    /// size (clean up and sharpen), 2 and 4 enlarge. Transparency is scaled separately.
     pub fn enhance(assets: &Path, im: &DynamicImage, scale: u32) -> Result<DynamicImage> {
-        let scale = if scale >= 4 { 4 } else { 2 };
         let (w, h) = im.dimensions();
-        if (w as u64) * (h as u64) > enhance_limit(scale) {
-            return Err(anyhow!(
-                "Enhance ×{scale} is for small or soft pictures, up to {:.1} megapixels. This one is {:.1} MP: crop it first or use ×2.",
-                enhance_limit(scale) as f64 / 1e6,
-                (w as f64) * (h as f64) / 1e6
-            ));
-        }
-        const T: u32 = 128;
-        const P: u32 = 8;
-        let step = T - 2 * P;
-        let src = im.to_rgb8();
-        let mut out = RgbImage::new(w * scale, h * scale);
-        with(assets, ESRGAN, |s| {
+        let ((ww, wh), k, (fw, fh)) = plan(w, h, scale)?;
+        let src = if (ww, wh) == (w, h) { im.to_rgb8() } else { image::imageops::resize(&im.to_rgb8(), ww, wh, FilterType::Lanczos3) };
+        let (w, h) = (ww, wh);
+        let mut out = RgbImage::new(w * k, h * k);
+        with(assets, ESRGAN, "enhance", tiles(w, h), |s, run| {
             let mut y = 0;
             while y < h {
                 let mut x = 0;
                 while x < w {
+                    if stopped() {
+                        return Err(anyhow!(STOPPED));
+                    }
                     let y0 = y.saturating_sub(P).min(h.saturating_sub(T));
                     let x0 = x.saturating_sub(P).min(w.saturating_sub(T));
                     let n = (T * T) as usize;
@@ -105,7 +186,7 @@ mod ml {
                             }
                         }
                     }
-                    let o = s.run(ort::inputs![Tensor::from_array(([1usize, 3, T as usize, T as usize], t))?])?;
+                    let o = s.run_with_options(ort::inputs![Tensor::from_array(([1usize, 3, T as usize, T as usize], t))?], run)?;
                     let (_, v) = o[0].try_extract_tensor::<f32>()?;
                     let big = (T * 4) as usize;
                     if v.len() != 3 * big * big {
@@ -116,27 +197,30 @@ mod ml {
                         let q = |c: usize| (v[c * big * big + i].clamp(0., 1.) * 255. + 0.5) as u8;
                         *px = Rgb([q(0), q(1), q(2)]);
                     }
-                    let tile = if scale == 2 {
-                        image::imageops::resize(&tile, T * 2, T * 2, FilterType::Lanczos3)
-                    } else {
-                        tile
-                    };
+                    let tile = if k == 4 { tile } else { image::imageops::resize(&tile, T * k, T * k, FilterType::Lanczos3) };
                     let (sy, sx) = (y - y0, x - x0);
-                    let (hh, ww) = (step.min(h - y), step.min(w - x));
-                    for yy in 0..hh * scale {
-                        for xx in 0..ww * scale {
-                            out.put_pixel(x * scale + xx, y * scale + yy, *tile.get_pixel(sx * scale + xx, sy * scale + yy));
+                    let (hh, ww) = (STEP.min(h - y), STEP.min(w - x));
+                    for yy in 0..hh * k {
+                        for xx in 0..ww * k {
+                            out.put_pixel(x * k + xx, y * k + yy, *tile.get_pixel(sx * k + xx, sy * k + yy));
                         }
                     }
-                    x += step;
+                    job(|j| j.done += 1);
+                    x += STEP;
                 }
-                y += step;
+                y += STEP;
             }
             Ok(())
         })?;
+        let out = if out.dimensions() == (fw, fh) {
+            out
+        } else {
+            let f = if (fw as u64 * fh as u64) < (out.width() as u64 * out.height() as u64) { FilterType::CatmullRom } else { FilterType::Lanczos3 };
+            image::imageops::resize(&out, fw, fh, f)
+        };
         if im.color().has_alpha() {
-            let a = image::imageops::resize(&im.to_rgba8(), w * scale, h * scale, FilterType::Lanczos3);
-            let mut rgba = RgbaImage::new(w * scale, h * scale);
+            let a = image::imageops::resize(&im.to_rgba8(), fw, fh, FilterType::Lanczos3);
+            let mut rgba = RgbaImage::new(fw, fh);
             for (o, (c, s)) in rgba.pixels_mut().zip(out.pixels().zip(a.pixels())) {
                 *o = image::Rgba([c[0], c[1], c[2], s[3]]);
             }
@@ -159,13 +243,14 @@ mod ml {
                 t[c * n + i] = (p[c] as f32 / 255. - mean[c]) / std[c];
             }
         }
-        let mask = with(assets, BIREFNET, |s| {
-            let o = s.run(ort::inputs![Tensor::from_array(([1usize, 3, S as usize, S as usize], t))?])?;
+        let mask = with(assets, BIREFNET, "cutout", 1, |s, run| {
+            let o = s.run_with_options(ort::inputs![Tensor::from_array(([1usize, 3, S as usize, S as usize], t))?], run)?;
             let (_, v) = o[0].try_extract_tensor::<f32>()?;
             if v.len() != n {
                 return Err(anyhow!("Unexpected Remove background output"));
             }
             let m: Vec<u8> = v.iter().map(|x| (255. / (1. + (-x).exp()) + 0.5) as u8).collect();
+            job(|j| j.done = 1);
             Ok(image::GrayImage::from_raw(S, S, m).context("mask")?)
         })?;
         let mask = image::imageops::resize(&mask, w, h, FilterType::Triangle);
@@ -177,7 +262,7 @@ mod ml {
     }
 }
 #[cfg(feature = "ai")]
-pub use ml::{cutout, enhance};
+pub use ml::{cutout, enhance, estimate};
 #[cfg(not(feature = "ai"))]
 pub fn enhance(_: &Path, _: &DynamicImage, _: u32) -> Result<DynamicImage> {
     Err(anyhow!("Built without AI"))
@@ -186,11 +271,15 @@ pub fn enhance(_: &Path, _: &DynamicImage, _: u32) -> Result<DynamicImage> {
 pub fn cutout(_: &Path, _: &DynamicImage) -> Result<DynamicImage> {
     Err(anyhow!("Built without AI"))
 }
+#[cfg(not(feature = "ai"))]
+pub fn estimate(_: u32, _: u32, _: u32) -> Option<(u32, f64)> {
+    None
+}
 
 /* ---------- saving edits ---------- */
 
 /// Inside a Photos / Aperture / Photo Booth library package: never write there.
-fn in_library_package(p: &Path) -> bool {
+pub fn in_library_package(p: &Path) -> bool {
     p.ancestors().any(|a| {
         let n = a.file_name().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
         n.ends_with(".photoslibrary") || n.ends_with(".photolibrary") || n.ends_with(".aplibrary") || n == "photo booth library"
@@ -201,6 +290,48 @@ pub fn fallback_dir() -> PathBuf {
         .map(|u| u.picture_dir().unwrap_or(u.home_dir()).to_path_buf())
         .unwrap_or_else(std::env::temp_dir)
         .join("Tags edits")
+}
+
+/* ---------- clipboard and Save as ---------- */
+
+/// Put a picture on the system clipboard. The clipboard object lives as long as Tags: on
+/// Linux the picture is served from this process, and dropping it would empty the clipboard.
+pub fn copy_image(im: &DynamicImage) -> Result<()> {
+    static CLIP: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
+    let rgba = im.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let mut g = CLIP.lock().map_err(|_| anyhow!("Clipboard busy"))?;
+    if g.is_none() {
+        *g = Some(arboard::Clipboard::new().map_err(|e| anyhow!("Clipboard unavailable: {e}"))?);
+    }
+    g.as_mut()
+        .unwrap()
+        .set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: std::borrow::Cow::Owned(rgba.into_raw()) })
+        .map_err(|e| anyhow!("Couldn't copy the picture: {e}"))
+}
+
+/// Where "Save as…" may write next: set only by the native save dialog (app.rs), used once.
+/// The page never names a path itself.
+pub static SAVE_AS: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Write to the path the user just chose in the save dialog, with `ext` as its extension.
+pub fn save_as(bytes: &[u8], ext: &str) -> Result<PathBuf> {
+    let p = SAVE_AS
+        .lock()
+        .map_err(|_| anyhow!("Busy"))?
+        .take()
+        .context("Choose where to save first")?;
+    let p = if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case(ext) || (ext == "jpg" && e.eq_ignore_ascii_case("jpeg"))) {
+        p
+    } else {
+        p.with_extension(ext)
+    };
+    // The dialog already asked before replacing an existing file.
+    std::fs::write(&p, bytes)?;
+    if let Ok(mut v) = SAVED.lock() {
+        v.push(p.clone());
+    }
+    Ok(p)
 }
 
 static SAVED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
@@ -1131,9 +1262,15 @@ mod tests {
         let im = image::open(std::env::var("TAGS_PROBE_AI").unwrap()).unwrap();
         let out = PathBuf::from(std::env::var("TAGS_OUT").unwrap());
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
-        for scale in [2, 4] {
+        for scale in [1, 2, 4] {
             let t = std::time::Instant::now();
-            let e = enhance(&assets, &im, scale).unwrap();
+            let e = match enhance(&assets, &im, scale) {
+                Ok(e) => e,
+                Err(e) => {
+                    println!("enhance x{scale}: {e}");
+                    continue;
+                }
+            };
             println!("enhance x{scale}: {}x{} -> {}x{} in {:.2?}", im.width(), im.height(), e.width(), e.height(), t.elapsed());
             e.save(out.join(format!("enh{scale}.png"))).unwrap();
         }
@@ -1156,6 +1293,48 @@ mod tests {
                 Err(e) => println!("ERR  {p}: {e}"),
             }
         }
+    }
+    #[test]
+    #[cfg(feature = "ai")]
+    fn enhance_plan_bounds_the_work_for_any_size() {
+        use super::ml::{plan, WORK_PIXELS};
+        // Small: worked on at full size, the model's own ×4 halved to ×2.
+        assert_eq!(plan(500, 400, 2).unwrap(), ((500, 400), 2, (1000, 800)));
+        // 12 MP photo, same size: worked on at half size, model output ×2 = original size.
+        let ((w, h), k, out) = plan(4000, 3000, 1).unwrap();
+        assert!((w as f64 * h as f64) <= WORK_PIXELS * 1.01);
+        assert_eq!((k, out), (2, (4000, 3000)));
+        // 12 MP ×2: half size ×4.
+        assert_eq!(plan(4000, 3000, 2).unwrap().1, 4);
+        // Too big a result is refused with a reason.
+        assert!(plan(6000, 4000, 4).is_err());
+    }
+    /// Loads ONNX Runtime, whose teardown aborts the test process at exit (the app skips that
+    /// step; tests can't), so it runs on request:
+    /// cargo test --release stop_interrupts_enhance -- --ignored
+    #[test]
+    #[ignore]
+    #[cfg(feature = "ai")]
+    fn stop_interrupts_enhance() {
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        if !available(&assets)["enhance"].as_bool().unwrap_or(false) {
+            return;
+        }
+        let im = DynamicImage::ImageRgb8(image::RgbImage::from_fn(1600, 1200, |x, y| image::Rgb([(x % 255) as u8, (y % 255) as u8, 90])));
+        let a = assets.clone();
+        let t = std::thread::spawn(move || enhance(&a, &im, 1));
+        let t0 = std::time::Instant::now();
+        while progress()["done"].as_u64().unwrap_or(0) < 2 && t0.elapsed().as_secs() < 30 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(progress()["running"].as_bool().unwrap());
+        assert!(progress()["total"].as_u64().unwrap() > 100);
+        assert!(stop());
+        let t1 = std::time::Instant::now();
+        let r = t.join().unwrap();
+        assert_eq!(r.unwrap_err().to_string(), STOPPED);
+        assert!(t1.elapsed().as_millis() < 1500, "stopped in {:?}", t1.elapsed());
+        assert_eq!(progress()["running"], false);
     }
     #[test]
     fn saving_never_replaces_a_file() {

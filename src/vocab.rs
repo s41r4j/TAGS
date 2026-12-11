@@ -96,11 +96,40 @@ pub const LABELS: &[&str] = &[
     "nature", "camping", "hiking",
 ];
 
+/// Details about the people in a picture: what they're doing, what they do, what they wear.
+/// Picked in a pass of their own after the main tags (`ai::select_details`), only when the
+/// picture has people, so they add to the tags instead of crowding out what the picture shows.
+/// Each was kept after checking against the human captions of the Flickr30k 1k test photos;
+/// 41 other candidates that agreed less were left out. See scene::details for the rules.
+pub const PEOPLE_DETAILS: &[&str] = &[
+    // Doing
+    "person jumping", "person climbing", "person in the water", "person on a boat",
+    "person riding a horse", "person with a dog", "person holding a baby", "person drinking",
+    "person eating", "person playing football", "person playing basketball",
+    "person playing drums", "performer on stage", "audience",
+    // Who, by their clothes or tools
+    "musician", "athlete", "chef", "soldier", "police officer", "construction worker",
+    // Wearing and looks
+    "sports jersey", "apron", "cowboy hat", "hard hat", "graduation gown", "blonde hair",
+    "silhouette of a person",
+];
+
 /// Broader tags implied by specific ones, so searching "animal", "food" or "vehicle" also finds
 /// a photo tagged "puppy", "ramen" or "auto rickshaw". (parent, children)
 pub const PARENTS: &[(&str, &[&str])] = &[
     ("person", &["child", "baby", "portrait", "selfie", "mirror selfie", "smiling person", "passport photo",
-        "close-up of a face", "side profile of a face", "full body photo"]),
+        "close-up of a face", "side profile of a face", "full body photo", "person jumping",
+        "person climbing", "person in the water", "person on a boat", "person riding a horse",
+        "person with a dog", "person holding a baby", "person drinking", "person eating",
+        "person playing football", "person playing basketball", "person playing drums",
+        "performer on stage", "musician", "athlete", "chef", "soldier", "police officer",
+        "construction worker", "silhouette of a person"]),
+    ("people", &["audience"]),
+    ("hat", &["cowboy hat", "hard hat"]),
+    ("dog", &["person with a dog"]),
+    ("horse", &["person riding a horse"]),
+    ("baby", &["person holding a baby"]),
+    ("boat", &["person on a boat"]),
     ("people", &["group of people", "crowd", "couple", "family", "friends", "group photo",
         "laughing people", "people standing in a line", "people sitting", "people walking",
         "people dancing", "people hugging", "people eating together"]),
@@ -134,7 +163,8 @@ pub const PARENTS: &[(&str, &[&str])] = &[
     ("clothing", &["hat", "cap", "beanie", "scarf", "gloves", "jacket", "hoodie", "sweater", "coat",
         "suit and tie", "shirt", "t-shirt", "striped shirt", "dress", "skirt", "jeans", "trousers",
         "shorts", "saree", "kurta", "lehenga", "hijab", "turban", "uniform", "school uniform",
-        "swimsuit", "sportswear", "wedding dress", "traditional clothing", "clothes"]),
+        "swimsuit", "sportswear", "wedding dress", "traditional clothing", "clothes",
+        "sports jersey", "apron", "cowboy hat", "hard hat", "graduation gown"]),
     ("shoes", &["sneakers", "boots", "high heels", "sandals"]),
     ("accessories", &["glasses", "sunglasses", "earrings", "necklace", "wristwatch", "ring",
         "bracelet", "handbag", "backpack", "jewelry"]),
@@ -143,7 +173,8 @@ pub const PARENTS: &[(&str, &[&str])] = &[
     ("celebration", &["birthday party", "Christmas", "Diwali", "Holi", "Eid", "Halloween",
         "New Year celebration", "festival", "party", "graduation", "fireworks", "baby shower"]),
     ("sports", &["sports event", "marathon", "football match", "cricket match", "basketball game",
-        "tennis", "skiing", "surfing", "skateboarding", "gym workout", "stadium"]),
+        "tennis", "skiing", "surfing", "skateboarding", "gym workout", "stadium", "athlete",
+        "person playing football", "person playing basketball", "sports jersey"]),
     ("mountains", &["snowy mountains"]),
     ("water", &["beach", "ocean", "sea waves", "lake", "river", "waterfall", "pond", "swimming pool"]),
     ("sky", &["blue sky", "clouds", "sunset", "sunrise", "night sky", "milky way", "rainbow"]),
@@ -169,5 +200,6 @@ pub const PARENTS: &[(&str, &[&str])] = &[
     ("artwork", &["painting", "sketch", "drawing", "illustration", "cartoon", "anime",
         "digital art", "graffiti", "sculpture"]),
     ("music", &["concert", "guitar", "piano", "drums", "violin", "microphone",
-        "person playing guitar", "person singing"]),
+        "person playing guitar", "person singing", "musician", "performer on stage",
+        "person playing drums"]),
 ];

@@ -163,6 +163,7 @@
               <header><h2>People &amp; AI</h2><p>Everything runs on this Mac. Nothing is uploaded.</p></header>
               <div class="card">
                 <label class="card-row"><span class="rt"><b>Tags and faces with on-device AI</b><small>Names what's in each picture and groups faces into people.</small></span><span class="tgl"><input type="checkbox" name="auto_ai" /><i></i></span></label>
+                <label class="card-row"><span class="rt"><b>Read text in pictures</b><small>Finds the words in photos, screenshots and scans so search can find them. Kept with the item, not added as tags.</small></span><span class="tgl"><input type="checkbox" name="read_text" /><i></i></span></label>
                 <label class="card-row"><span class="rt"><b>Face match strictness</b><small>Lower joins more faces into one person; higher keeps more apart. 0.38 is tuned for SFace.</small></span><span class="num"><input name="face_threshold" type="number" min="0.1" max="0.95" step="0.01" /></span></label>
                 <label class="card-row"><span class="rt"><b>Frames per video</b><small>How many moments of each video are analysed.</small></span><span class="num"><input name="video_frames" type="number" min="3" max="9" /></span></label>
                 <label class="card-row"><span class="rt"><b>Event gap</b><small>Photos further apart than this start a new event.</small></span><span class="num"><input name="event_gap_minutes" type="number" min="5" max="180" /><em>min</em></span></label>
@@ -191,11 +192,11 @@
             <section class="set-group" id="set-about">
               <header><h2>About</h2><p>Tags <span id="appVersion"></span>, an on-device photo and video indexer.</p></header>
               <div class="card">
-                <div class="card-row"><span class="rt"><b>Open at login</b><small>Keeps your library up to date in the background.</small></span><span class="btn-pair"><button type="button" id="startInstall">Turn on</button><button type="button" id="startRemove">Turn off</button></span></div>
+                <label class="card-row"><span class="rt"><b>Open at login</b><small>Keeps your library up to date in the background.</small></span><span class="tgl"><input id="autostart" type="checkbox" /><i></i></span></label>
                 <div class="card-row"><span class="rt"><b>Data folder</b><small>Index, thumbnails and names. Back it up to keep them; delete it to start over.</small></span><code id="dataDir">~/.tags</code></div>
                 <div class="card-row"><span class="rt"><b>Quit Tags</b><small>Indexing stops until you open Tags again.</small></span><button type="button" id="stop" class="danger">Quit</button></div>
               </div>
-              <p class="card-note">On-device models: SigLIP 2 (Google, Apache-2.0), YuNet and SFace (OpenCV Zoo), Real-ESRGAN General x4v3 (BSD-3-Clause), BiRefNet-lite (MIT). Place names contain data from GeoNames, geonames.org, CC BY 4.0. Font: Geist (OFL).</p>
+              <p class="card-note">On-device models: SigLIP 2 (Google, Apache-2.0), YuNet and SFace (OpenCV Zoo), PP-OCRv6 small (PaddlePaddle, Apache-2.0), Real-ESRGAN General x4v3 (BSD-3-Clause), BiRefNet-lite (MIT). Place names contain data from GeoNames, geonames.org, CC BY 4.0. Font: Geist (OFL).</p>
             </section>
           </div>
           <div class="set-save" id="setSave" hidden>
@@ -256,6 +257,7 @@
       <span id="selectedCount"></span>
       <button id="editTags" class="primary">Edit tags</button>
       <button id="organize">Organize</button>
+      <button id="trashSelected" class="danger" title="Move to Trash (⌘⌫)">Move to Trash</button>
       <button id="selectAll">Select all</button>
       <button id="clearSelection">Clear</button>
     </div>
@@ -267,7 +269,7 @@
         <kbd>esc</kbd>
       </div>
       <div class="palette-body" id="pbody"></div>
-      <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd>move</span><span><kbd>↵</kbd>open</span><span><kbd>⇧↵</kbd>show all results</span></div>
+      <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd>move</span><span><kbd>↵</kbd>open</span><span><kbd>⇧↵</kbd>show all results</span><span><kbd>⇧⌫</kbd>forget a recent search</span></div>
     </dialog>
 
     <dialog id="viewer" class="viewer" aria-label="Viewer">
@@ -282,21 +284,24 @@
 
     <dialog id="editor" class="editor" aria-label="Photo editor">
       <header class="ed-bar">
-        <button type="button" id="edCancel" class="quiet">Cancel</button>
+        <button type="button" id="edCancel" class="ed-ibtn" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
         <div class="ed-name"><b id="edTitle"></b><span id="edSize"></span></div>
-        <span class="spacer"></span>
-        <button type="button" id="edUndo" class="icon-btn" title="Undo (⌘Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12h-2"/></svg></button>
-        <button type="button" id="edRedo" class="icon-btn" title="Redo (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 7 5 5-5 5"/><path d="M20 12H10a6 6 0 0 0 0 12h2"/></svg></button>
-        <button type="button" id="edCompare" class="quiet" title="Hold to see the original">Compare</button>
-        <button type="button" id="edReset" class="quiet">Reset</button>
+        <div class="ed-center">
+          <button type="button" id="edUndo" class="ed-ibtn" title="Undo (⌘Z)" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+          <button type="button" id="edRedo" class="ed-ibtn" title="Redo (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+          <span class="ed-div"></span>
+          <button type="button" id="edCompare" class="ed-ibtn wide" title="Hold to see the original (\)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18"/><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M12 5h6a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 18 19h-6z" fill="currentColor" stroke="none" opacity=".35"/></svg><span>Compare</span></button>
+          <button type="button" id="edReset" class="ed-ibtn wide" title="Undo every edit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9"/></svg><span>Revert</span></button>
+        </div>
         <select id="edFormat" aria-label="Save as">
-          <option value="jpg95">JPEG · high (95)</option>
+          <option value="jpg95">JPEG · high</option>
           <option value="jpg100">JPEG · maximum</option>
           <option value="png">PNG · lossless</option>
         </select>
-        <button type="button" id="edSave" class="primary" title="Saves a new file next to the original (⌘S)">Save as copy</button>
+        <button type="button" id="edSave" class="primary ed-save" title="Saves a new file next to the original (⌘S)">Save copy</button>
       </header>
       <div class="ed-main">
+        <nav class="ed-rail" id="edTabs" aria-label="Tools"><button type="button" data-tab="adjust" title="Adjust"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h9M18 6h1M5 12h3M12 12h7M5 18h11M20 18h-1"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Adjust</span></button><button type="button" data-tab="filters" title="Filters"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9.5" r="5"/><circle cx="15" cy="9.5" r="5"/><circle cx="12" cy="14.5" r="5"/></svg><span>Filters</span></button><button type="button" data-tab="crop" title="Crop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v14h14"/><path d="M3 7h14v14"/></svg><span>Crop</span></button><button type="button" data-tab="markup" title="Markup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg><span>Markup</span></button><button type="button" data-tab="ai" title="AI"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5l-1.8-5.8-5.7-1.9L10.2 9z"/><path d="M19 3v3M17.5 4.5h3"/></svg><span>AI</span></button></nav>
         <div class="ed-stage" id="edStage">
           <div class="ed-wrap" id="edWrap">
             <canvas id="edCanvas"></canvas>
@@ -304,19 +309,26 @@
               <i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i>
             </div>
           </div>
-          <div class="ed-busy" id="edBusy" hidden><span class="ed-spin"></span><span id="edBusyText"></span></div>
+          <div class="ed-chip-orig" id="edOrigTag" hidden>Original</div>
+          <div class="ed-zoom" id="edZoomBar">
+            <button type="button" id="edZoomOut" title="Zoom out (⌘−)" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+            <button type="button" id="edZoomPct" title="Fit (⌘0)">Fit</button>
+            <button type="button" id="edZoomIn" title="Zoom in (⌘+)" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
+          </div>
+          <div class="ed-busy" id="edBusy" hidden>
+            <div class="ed-busy-card">
+              <div class="ed-busy-top"><span class="ed-spin"></span><b id="edBusyText"></b></div>
+              <div class="ed-prog" id="edProg" hidden><i id="edProgBar"></i></div>
+              <span class="ed-busy-sub" id="edBusySub"></span>
+              <button type="button" id="edStop" class="quiet ed-stop" hidden>Stop</button>
+            </div>
+          </div>
         </div>
         <aside class="ed-panel">
-          <nav class="ed-tabs" id="edTabs">
-            <button type="button" data-tab="adjust">Adjust</button>
-            <button type="button" data-tab="filters">Filters</button>
-            <button type="button" data-tab="crop">Crop</button>
-            <button type="button" data-tab="markup">Markup</button>
-            <button type="button" data-tab="ai">AI</button>
-          </nav>
+          <header class="ed-panel-head"><h3 id="edPanelTitle">Adjust</h3><span id="edPanelAct"></span></header>
           <div id="edBody" class="ed-body"></div>
           <p class="ed-note" id="edNote"></p>
-          <p class="ed-safe">Your original stays untouched. Saving makes a new full-resolution file beside it.</p>
+          <p class="ed-safe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 5 6.5v5c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9v-5z"/><path d="m9 12 2 2 4-4"/></svg><span>The original is never changed. Saving makes a new full-resolution copy beside it.</span></p>
         </aside>
       </div>
     </dialog>

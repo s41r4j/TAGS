@@ -1,0 +1,43 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; background: #0b0b0c; font-family: "Geist", sans-serif; color: #ededea; }
+    #reveal-glow { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse 50% 45% at 50% 52%, rgba(232, 210, 160, 0.30), rgba(194, 154, 91, 0.08) 55%, transparent 80%); }
+    #reveal-keys { position: absolute; left: 0; right: 0; top: 50%; height: 240px; margin-top: -120px; display: flex; justify-content: center; gap: 36px; }
+    .reveal-key { position: relative; width: 240px; height: 240px; border-radius: 44px; background: linear-gradient(180deg, #2a2a2d, #1a1a1c); box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.10), inset 0 -10px 0 rgba(0, 0, 0, 0.45), 0 30px 60px -20px rgba(0, 0, 0, 0.9), 0 0 0 1.5px rgba(255, 255, 255, 0.08); display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 130px; line-height: 1; color: #ededea; }
+    .reveal-key.t { color: #e8d2a0; }
+    #reveal-bar { position: absolute; left: 434px; top: 94px; width: 900px; height: 56px; border-radius: 14px; opacity: 0; background: #161617; border: 1.5px solid rgba(232, 210, 160, 0.55); box-shadow: 0 0 0 8px rgba(232, 210, 160, 0.10), 0 40px 80px -30px rgba(0, 0, 0, 0.9); display: flex; align-items: center; gap: 14px; padding: 0 18px; overflow: hidden; }
+    #reveal-bar svg { width: 22px; height: 22px; flex: none; color: #a2a29d; }
+    #reveal-bar span { font-size: 21px; color: #6e6e6a; white-space: nowrap; }
+    #reveal-logo { position: absolute; left: 0; right: 0; top: 352px; display: flex; justify-content: center; }
+    .reveal-tag { position: relative; font-weight: 800; font-size: 44px; line-height: 1; letter-spacing: 0.18em; color: #2f2410; background: #e8d2a0; padding: 22px 30px 22px 74px; clip-path: polygon(34px 0, 100% 0, 100% 100%, 34px 100%, 0 50%); -webkit-mask: radial-gradient(circle 10px at 38px 50%, transparent 96%, #000 100%); mask: radial-gradient(circle 10px at 38px 50%, transparent 96%, #000 100%); border-radius: 0 12px 12px 0; }
+  </style>
+  <div id="root" data-composition-id="reveal" data-width="1920" data-height="1080">
+    <div id="reveal-glow"></div>
+    <div id="reveal-keys"><div class="reveal-key" id="reveal-cmd">⌘</div><div class="reveal-key t" id="reveal-t">T</div></div>
+    <div id="reveal-logo"><div class="reveal-tag" id="reveal-tag">TAGS</div></div>
+    <div id="reveal-bar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+      <span>Search tags, text, people…</span>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const tl = gsap.timeline({ paused: true });
+      // On the drop: both keys slam in pressed, then spring back up.
+      tl.fromTo("#reveal-keys", { scale: 1.35, opacity: 0, filter: "blur(12px)" }, { scale: 1, opacity: 1, filter: "blur(0px)", duration: 0.22, ease: "expo.out" }, 0);
+      tl.fromTo([".reveal-key"], { y: 14 }, { y: 0, duration: 0.35, ease: "back.out(1.6)", stagger: 0.04 }, 0.08);
+      tl.fromTo("#reveal-glow", { opacity: 0, scale: 1.25 }, { opacity: 1, duration: 0.04, ease: "none" }, 0);
+      tl.to("#reveal-glow", { opacity: 0.55, scale: 1, duration: 1.15, ease: "power2.out" }, 0.05);
+      // The keys morph into the search bar.
+      tl.to("#reveal-keys", { scale: 0.6, opacity: 0, filter: "blur(10px)", duration: 0.2, ease: "power3.in" }, 0.85);
+      tl.fromTo("#reveal-bar", { x: 76, y: 418, scaleX: 0.3, scaleY: 1.3, opacity: 0, filter: "blur(12px)" }, { scaleX: 1.3, scaleY: 1.3, opacity: 1, filter: "blur(0px)", duration: 0.34, ease: "power3.out" }, 0.95);
+      tl.fromTo("#reveal-bar span", { opacity: 0 }, { opacity: 1, duration: 0.2 }, 1.15);
+      tl.fromTo("#reveal-tag", { opacity: 0, rotation: -14, y: -30, transformOrigin: "38px 50%" }, { opacity: 1, rotation: 0, y: 0, duration: 0.55, ease: "back.out(1.5)" }, 1.1);
+      // Carry the bar to where the app's search field sits in the next scene.
+      tl.to("#reveal-tag", { opacity: 0, y: -40, filter: "blur(8px)", duration: 0.25, ease: "power3.in" }, 2.2);
+      tl.to("#reveal-glow", { opacity: 0, duration: 0.4, ease: "power2.in" }, 2.2);
+      tl.to("#reveal-bar", { x: 0, y: 0, scaleX: 1, scaleY: 1, duration: 0.45, ease: "power3.inOut" }, 2.22);
+      window.__timelines["reveal"] = tl;
+    })();
+  </script>
+</template>

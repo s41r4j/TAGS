@@ -8,6 +8,8 @@ mod events;
 mod fingerprint;
 mod media;
 mod places;
+mod ocr;
+mod scene;
 mod tools;
 mod organize;
 mod vocab;
@@ -73,6 +75,24 @@ pub fn reveal(p: &Path) {
             .arg(p.parent().unwrap_or(p))
             .spawn()
     };
+}
+/// Whether Tags is set to open at login (the entry `autostart("install")` writes).
+pub fn autostart_on() -> bool {
+    let Some(home) = directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()) else {
+        return false;
+    };
+    if cfg!(target_os = "macos") {
+        home.join("Library/LaunchAgents/app.tags.plist").is_file()
+    } else if cfg!(windows) {
+        Command::new("reg")
+            .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "Tags"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    } else {
+        home.join(".config/autostart/tags.desktop").is_file()
+    }
 }
 pub fn autostart(action: &str) -> Result<()> {
     if !matches!(action, "install" | "remove") {

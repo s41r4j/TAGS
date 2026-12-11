@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS people(id INTEGER PRIMARY KEY,name TEXT DEFAULT '',ex
 CREATE TABLE IF NOT EXISTS faces(id INTEGER PRIMARY KEY,hash TEXT REFERENCES assets(hash),person_id INTEGER REFERENCES people(id),bbox TEXT,frame REAL DEFAULT 0,embedding BLOB,score REAL);
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,start INTEGER,end INTEGER,device TEXT,name TEXT DEFAULT '',confidence REAL DEFAULT 0,lat REAL,lon REAL);
 CREATE TABLE IF NOT EXISTS errors(path TEXT PRIMARY KEY,message TEXT,updated INTEGER DEFAULT (unixepoch()));
+CREATE TABLE IF NOT EXISTS ocr(hash TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '', v INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS loc_hash ON locations(hash,present);CREATE INDEX IF NOT EXISTS loc_root ON locations(root,seen);CREATE INDEX IF NOT EXISTS a_date ON assets(capture_ts);CREATE INDEX IF NOT EXISTS a_size ON assets(size);CREATE INDEX IF NOT EXISTS a_kind ON assets(kind);CREATE INDEX IF NOT EXISTS a_event ON assets(event_id);CREATE INDEX IF NOT EXISTS a_ai ON assets(ai_state);CREATE INDEX IF NOT EXISTS tags_name ON tags(name);CREATE INDEX IF NOT EXISTS face_person ON faces(person_id);CREATE INDEX IF NOT EXISTS face_hash ON faces(hash);
 CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(hash UNINDEXED, content, tokenize='unicode61');
 "#)?;
@@ -110,6 +111,7 @@ CREATE TABLE IF NOT EXISTS merges(id INTEGER PRIMARY KEY, into_id INTEGER NOT NU
 CREATE INDEX IF NOT EXISTS merges_into ON merges(into_id);
 CREATE TABLE IF NOT EXISTS rejected_tags(hash TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(hash, name));
 CREATE TABLE IF NOT EXISTS thumb_v(hash TEXT PRIMARY KEY, v INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS scene_v(hash TEXT PRIMARY KEY, v INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rejected_faces(id INTEGER PRIMARY KEY, hash TEXT NOT NULL, bbox TEXT NOT NULL, frame REAL DEFAULT 0, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS rejected_faces_hash ON rejected_faces(hash);
 CREATE TABLE IF NOT EXISTS undo_log(id INTEGER PRIMARY KEY, label TEXT NOT NULL, data TEXT NOT NULL, created INTEGER DEFAULT (unixepoch()));
@@ -139,8 +141,9 @@ UPDATE events SET
     Ok(())
 }
 /// Text indexed for search: kind, caption, camera, colour, codec, date, file paths, tags,
-/// people's names and the event name. The FTS row id equals the asset row id.
-const SEARCH_CONTENT: &str = "a.kind||' '||COALESCE(a.caption,'')||' '||COALESCE(a.device,'')||' '||COALESCE(a.color,'')||' '||COALESCE(a.codec,'')||' '||COALESCE(strftime('%Y-%m-%d',a.capture_ts,'unixepoch'),'')||' '||COALESCE((SELECT group_concat(path,' ') FROM locations WHERE hash=a.hash AND present=1),'')||' '||COALESCE((SELECT group_concat(name,' ') FROM tags WHERE hash=a.hash),'')||' '||COALESCE((SELECT group_concat(p.name,' ') FROM faces f JOIN people p ON p.id=f.person_id WHERE f.hash=a.hash),'')||' '||COALESCE((SELECT name FROM events WHERE id=a.event_id),'')";
+/// people's names, the event name and the words read in the picture. The FTS row id equals
+/// the asset row id.
+const SEARCH_CONTENT: &str = "a.kind||' '||COALESCE(a.caption,'')||' '||COALESCE(a.device,'')||' '||COALESCE(a.color,'')||' '||COALESCE(a.codec,'')||' '||COALESCE(strftime('%Y-%m-%d',a.capture_ts,'unixepoch'),'')||' '||COALESCE((SELECT group_concat(path,' ') FROM locations WHERE hash=a.hash AND present=1),'')||' '||COALESCE((SELECT group_concat(name,' ') FROM tags WHERE hash=a.hash),'')||' '||COALESCE((SELECT group_concat(p.name,' ') FROM faces f JOIN people p ON p.id=f.person_id WHERE f.hash=a.hash),'')||' '||COALESCE((SELECT name FROM events WHERE id=a.event_id),'')||' '||COALESCE((SELECT text FROM ocr WHERE hash=a.hash),'')";
 pub fn refresh(c: &Connection, h: &str) -> Result<()> {
     // Delete by row id: the hash column is unindexed in FTS, and deleting by it scanned the
     // whole index on every update.
@@ -480,6 +483,10 @@ pub fn detail(c: &Connection, h: &str) -> Result<Value> {
     let mut s=c.prepare("SELECT f.id,p.id,p.name,f.bbox,f.frame,f.score FROM faces f JOIN people p ON p.id=f.person_id WHERE f.hash=?1")?;
     a["faces"]=json!(s.query_map([h],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"person_id":r.get::<_,i64>(1)?,"name":r.get::<_,String>(2)?,"bbox":r.get::<_,String>(3)?,"frame":r.get::<_,f64>(4)?,"score":r.get::<_,f32>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
     let mut s=c.prepare("SELECT path,observed,action FROM path_history WHERE hash=?1 ORDER BY observed DESC LIMIT 100")?;
+    a["text"] = json!(c
+        .query_row("SELECT text FROM ocr WHERE hash=?1", [h], |r| r.get::<_, String>(0))
+        .optional()?
+        .unwrap_or_default());
     a["history"]=json!(s.query_map([h],|r|Ok(json!({"path":r.get::<_,String>(0)?,"observed":r.get::<_,i64>(1)?,"action":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
     Ok(a)
 }
@@ -650,7 +657,7 @@ pub fn search(c: &Connection, f: &Filter) -> Result<Vec<Value>> {
   COALESCE((SELECT path FROM locations WHERE hash=a.hash AND present=1 ORDER BY (lower(path) LIKE '%copy%' OR lower(path) LIKE '%backup%'), length(path), path LIMIT 1),
            (SELECT path FROM locations WHERE hash=a.hash LIMIT 1),''),
   a.copies,
-  COALESCE((SELECT group_concat(name,', ') FROM tags WHERE hash=a.hash AND source IN ('ai','user') AND name NOT IN ('no detected faces','people')),'')
+  COALESCE((SELECT group_concat(name,', ') FROM tags WHERE hash=a.hash AND source IN ('ai','detail','user') AND name NOT IN ('no detected faces','people')),'')
 FROM (SELECT a.hash FROM {from} WHERE {} ORDER BY {order} LIMIT {limit} OFFSET {offset}) page
 JOIN assets a ON a.hash=page.hash ORDER BY {order}"#,
         wh.join(" AND ")
@@ -678,10 +685,29 @@ JOIN assets a ON a.hash=page.hash ORDER BY {order}"#,
     Ok(out)
 }
 /// Every word must match, each as a prefix ("wed" finds wedding).
+/// Each word must match (as a prefix). A word also matches its singular ("beaches" finds
+/// beach) and the tags it means ("outside" finds outdoors; see `scene::synonyms`).
 pub fn fts_query(q: &str) -> String {
     q.split_whitespace()
         .take(20)
-        .map(|w| format!("\"{}\"*", w.replace('"', "\"\"")))
+        .map(|w| {
+            let lw = w.to_lowercase();
+            let mut alts = vec![lw.clone()];
+            if lw.len() > 4 && lw.ends_with("es") && !lw.ends_with("ses") {
+                alts.push(lw[..lw.len() - 2].to_string());
+            }
+            if lw.len() > 3 && lw.ends_with('s') && !lw.ends_with("ss") {
+                alts.push(lw[..lw.len() - 1].to_string());
+            }
+            alts.extend(crate::scene::synonyms(&lw).iter().map(|x| x.to_string()));
+            alts.dedup();
+            let terms: Vec<String> = alts.iter().map(|a| format!("\"{}\"*", a.replace('"', "\"\""))).collect();
+            if terms.len() == 1 {
+                terms[0].clone()
+            } else {
+                format!("({})", terms.join(" OR "))
+            }
+        })
         .collect::<Vec<_>>()
         .join(" AND ")
 }
@@ -1144,7 +1170,7 @@ pub fn verify(c: &Connection, h: &str) -> Result<Value> {
 pub fn tag_counts(c: &Connection) -> Result<Vec<(String, i64, bool)>> {
     let mut s = c.prepare_cached(
         r#"SELECT name, count(*) n, max(source='user') FROM tags
-           WHERE source IN ('ai','user','event-inferred','format','place') AND name NOT IN ('no detected faces','person')
+           WHERE source IN ('ai','detail','user','event-inferred','format','place','scene') AND name NOT IN ('no detected faces','person')
              AND name NOT GLOB '*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' 
            GROUP BY name ORDER BY max(source='format'), n DESC, name"#,
     )?;
@@ -1160,6 +1186,24 @@ mod tests {
         let c = open(dir.path()).unwrap();
         init(&c).unwrap();
         (dir, c)
+    }
+    #[test]
+    fn search_understands_synonyms_and_plurals() {
+        let (_d, c) = db();
+        let a = add(&c, 1, "/p/a.jpg", 1_700_000_000, 10);
+        let b = add(&c, 2, "/p/b.jpg", 1_700_000_100, 10);
+        tag(&c, &a, "outdoors", "scene", 1.).unwrap();
+        tag(&c, &a, "beach", "ai", 1.).unwrap();
+        tag(&c, &b, "indoors", "scene", 1.).unwrap();
+        refresh(&c, &a).unwrap();
+        refresh(&c, &b).unwrap();
+        let find = |q: &str| -> Vec<String> {
+            search(&c, &Filter { q: q.into(), limit: 10, ..Default::default() }).unwrap().iter().map(|v| v["hash"].as_str().unwrap().to_string()).collect()
+        };
+        assert_eq!(find("outside"), vec![a.clone()]);
+        assert_eq!(find("inside"), vec![b.clone()]);
+        assert_eq!(find("beaches"), vec![a.clone()]);
+        assert_eq!(find("outside beach"), vec![a]);
     }
     fn add(c: &Connection, n: u8, path: &str, ts: i64, size: u64) -> String {
         let h = format!("{:064x}", n);

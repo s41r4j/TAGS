@@ -186,3 +186,114 @@ pub fn run(
     }
     Ok(json!({"executed":true,"results":result}))
 }
+
+/* ---------- Move to Trash ---------- */
+
+/// The files a Trash request would move: every copy on disk of `hashes`, plus `paths` (each
+/// must be a copy the library knows). Never anything inside a Photos or Photo Booth library,
+/// which those apps manage themselves.
+pub fn trash_plan(c: &Connection, hashes: &[String], paths: &[String]) -> Result<Value> {
+    let mut files: Vec<(String, String, i64)> = vec![];
+    let mut q = c.prepare("SELECT path,hash,COALESCE(size,0) FROM locations WHERE hash=?1 AND present=1")?;
+    for h in hashes {
+        for r in q.query_map([h], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
+            files.push(r?);
+        }
+    }
+    let mut one = c.prepare("SELECT path,hash,COALESCE(size,0) FROM locations WHERE path=?1 AND present=1")?;
+    for p in paths {
+        match one.query_row([p], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))) {
+            Ok(r) => files.push(r),
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Err(anyhow!("Not a file in the library: {p}")),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    files.sort();
+    files.dedup();
+    let (ok, protected): (Vec<_>, Vec<_>) = files.into_iter().partition(|(p, ..)| !crate::tools::in_library_package(Path::new(p)));
+    let bytes: i64 = ok.iter().map(|f| f.2).sum();
+    Ok(json!({
+        "files": ok.iter().map(|(p, h, s)| json!({"path": p, "hash": h, "size": s})).collect::<Vec<_>>(),
+        "bytes": bytes,
+        "protected": protected.iter().map(|f| &f.0).collect::<Vec<_>>(),
+    }))
+}
+
+/// Move files to the system Trash (macOS, Windows and Linux desktops), then take those copies
+/// out of the library. Their tags, names and faces stay stored, so a file put back from the
+/// Trash returns as it was on the next scan.
+pub fn trash(c: &Connection, plan: &Value) -> Result<Value> {
+    #[cfg(target_os = "macos")]
+    let ctx = {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        let mut t = trash::TrashContext::default();
+        // NSFileManager: no Finder automation prompt.
+        t.set_delete_method(DeleteMethod::NsFileManager);
+        t
+    };
+    #[cfg(not(target_os = "macos"))]
+    let ctx = trash::TrashContext::default();
+    trash_with(c, plan, |p| ctx.delete(p).map_err(|e| anyhow!(e.to_string())))
+}
+/// `trash` with the move itself supplied, so tests never touch the real Trash.
+pub fn trash_with(c: &Connection, plan: &Value, mut to_trash: impl FnMut(&Path) -> Result<()>) -> Result<Value> {
+    let mut done = 0;
+    let mut failed = vec![];
+    for f in plan["files"].as_array().into_iter().flatten() {
+        let (p, h) = (f["path"].as_str().unwrap_or(""), f["hash"].as_str().unwrap_or(""));
+        let path = Path::new(p);
+        if !path.exists() {
+            // Already gone: just forget it.
+        } else if let Err(e) = to_trash(path) {
+            failed.push(json!({"path": p, "error": e.to_string()}));
+            continue;
+        }
+        let tx = c.unchecked_transaction()?;
+        tx.execute("INSERT INTO path_history(path,hash,action) VALUES (?1,?2,'trashed')", rusqlite::params![p, h])?;
+        tx.execute("DELETE FROM locations WHERE path=?1", [p])?;
+        tx.execute("DELETE FROM errors WHERE path=?1", [p])?;
+        tx.execute("DELETE FROM queue WHERE path=?1", [p])?;
+        db::refresh(&tx, h)?;
+        tx.commit()?;
+        done += 1;
+    }
+    if done > 0 {
+        db::refresh_event_summaries(c)?;
+    }
+    Ok(json!({"trashed": done, "failed": failed}))
+}
+
+#[cfg(test)]
+mod trash_tests {
+    use super::*;
+    #[test]
+    fn trash_moves_every_copy_and_keeps_the_rest() {
+        let d = tempfile::tempdir().unwrap();
+        let c = Connection::open_in_memory().unwrap();
+        db::init(&c).unwrap();
+        let bin = d.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let mut paths = vec![];
+        for (i, h) in ["aa", "aa", "bb"].iter().enumerate() {
+            let p = d.path().join(format!("f{i}.jpg"));
+            std::fs::write(&p, b"x").unwrap();
+            c.execute("INSERT OR IGNORE INTO assets(hash,kind,size) VALUES (?1,'image',1)", [h]).unwrap();
+            c.execute("INSERT INTO locations(path,hash,size,present) VALUES (?1,?2,1,1)", rusqlite::params![p.to_string_lossy(), h]).unwrap();
+            paths.push(p);
+        }
+        // Unknown paths are refused; Photos libraries are never touched.
+        assert!(trash_plan(&c, &[], &["/etc/hosts".into()]).is_err());
+        let plan = trash_plan(&c, &["aa".into()], &[]).unwrap();
+        assert_eq!(plan["files"].as_array().unwrap().len(), 2);
+        let r = trash_with(&c, &plan, |p| Ok(std::fs::rename(p, bin.join(p.file_name().unwrap()))?)).unwrap();
+        assert_eq!(r["trashed"], 2);
+        assert!(!paths[0].exists() && !paths[1].exists() && paths[2].exists());
+        let left: i64 = c.query_row("SELECT COUNT(*) FROM locations", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 1);
+        let hist: i64 = c.query_row("SELECT COUNT(*) FROM path_history WHERE action='trashed'", [], |r| r.get(0)).unwrap();
+        assert_eq!(hist, 2);
+        // Tags and names stay with the item, ready for a file put back from the Trash.
+        let assets: i64 = c.query_row("SELECT COUNT(*) FROM assets WHERE hash='aa'", [], |r| r.get(0)).unwrap();
+        assert_eq!(assets, 1);
+    }
+}

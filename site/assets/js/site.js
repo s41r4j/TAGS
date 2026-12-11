@@ -1,0 +1,239 @@
+/* Tags website: navigation, reveals, and the hero's live search over real Tags output. */
+(() => {
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  /* ---------- Navigation ---------- */
+  const nav = $("#nav");
+  const onScroll = () => nav && nav.classList.toggle("scrolled", scrollY > 8);
+  addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+  const menu = $("#menuBtn");
+  if (menu) menu.addEventListener("click", () => {
+    const open = nav.classList.toggle("open");
+    menu.setAttribute("aria-expanded", open);
+  });
+  $$(".nav-links a").forEach((a) => a.addEventListener("click", () => nav.classList.remove("open")));
+
+  /* ---------- Reveal on scroll ---------- */
+  const io = new IntersectionObserver((es) => {
+    for (const e of es) if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); }
+  }, { rootMargin: "0px 0px -8% 0px" });
+  $$(".reveal").forEach((el) => io.observe(el));
+
+  /* Cards light up under the pointer. */
+  $$(".card").forEach((c) => c.addEventListener("pointermove", (e) => {
+    const r = c.getBoundingClientRect();
+    c.style.setProperty("--mx", `${e.clientX - r.left}px`);
+    c.style.setProperty("--my", `${e.clientY - r.top}px`);
+  }));
+
+  /* The hero window straightens as it scrolls into view. */
+  const win = $("#heroWindow");
+  if (win && !reduce) {
+    const tilt = () => {
+      const r = win.getBoundingClientRect();
+      const p = Math.min(1, Math.max(0, 1 - (r.top - 80) / (innerHeight * 0.7)));
+      win.style.setProperty("--tilt", `${(1 - p) * 14}deg`);
+      win.style.setProperty("--scale", `${0.94 + p * 0.06}`);
+    };
+    addEventListener("scroll", tilt, { passive: true });
+    addEventListener("resize", tilt);
+    tilt();
+  } else if (win) { win.style.setProperty("--tilt", "0deg"); win.style.setProperty("--scale", "1"); }
+
+  /* Count up the measured numbers once. */
+  const countIO = new IntersectionObserver((es) => {
+    for (const e of es) {
+      if (!e.isIntersecting) continue;
+      countIO.unobserve(e.target);
+      const el = e.target, to = parseFloat(el.dataset.count), dec = (el.dataset.count.split(".")[1] || "").length;
+      const pre = el.dataset.prefix || "", suf = el.dataset.suffix || "";
+      const sufHtml = suf ? `<small>${esc(suf)}</small>` : "";
+      if (reduce) continue;
+      const t0 = performance.now(), dur = 1400;
+      const step = (t) => {
+        const k = Math.min(1, (t - t0) / dur), v = to * (1 - Math.pow(1 - k, 3));
+        el.innerHTML = `${esc(pre)}${v.toFixed(dec)}${sufHtml}`;
+        if (k < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }
+  }, { threshold: 0.6 });
+  $$("[data-count]").forEach((el) => countIO.observe(el));
+
+  /* Copy buttons. */
+  $$(".copy").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
+    setTimeout(() => (b.textContent = "Copy"), 1800);
+  }));
+
+  /* The film: one click plays it with sound. */
+  const film = $("#filmVideo"), play = $("#filmPlay");
+  if (film && play) {
+    play.addEventListener("click", () => { film.controls = true; film.play(); play.style.opacity = 0; setTimeout(() => (play.hidden = true), 300); });
+    film.addEventListener("ended", () => { play.hidden = false; play.style.opacity = 1; film.controls = false; });
+  }
+
+  /* ---------- The hero's live search ---------- */
+  const grid = $("#heroGrid");
+  if (!grid || !window.TagsSearch) return;
+  const input = $("#heroInput"), chips = $("#heroChips"), meta = $("#heroMeta");
+  let lib, tiles = new Map(), typing = null, userTook = false;
+
+  fetch("demo/library.json").then((r) => r.json()).then((data) => {
+    lib = new TagsSearch.Library(data);
+    build();
+    extras(data);
+    if (!reduce) autoplay(); else show("");
+  }).catch(() => { meta.textContent = ""; });
+
+  const ORDER = ["237", "906", "453", "274", "1040", "431", "838", "133", "829", "1080", "419", "901", "64", "1074", "392", "845"];
+  function build() {
+    const first = ORDER.map((id) => lib.byId.get(id)).filter(Boolean);
+    const rest = lib.items.filter((it) => !ORDER.includes(it.id));
+    for (const it of [...first, ...rest]) {
+      const d = document.createElement("div");
+      d.className = "ph";
+      d.innerHTML = `<img src="demo/thumbs/${it.id}.jpg" alt="" loading="lazy" decoding="async" /><div class="hl"></div>`;
+      grid.appendChild(d);
+      tiles.set(it.id, { it, el: d });
+    }
+    show("", true);
+    addEventListener("resize", () => show(input.value, true));
+  }
+
+  /* The tag or line of text that made a photo match, shown on the photo like the app's chips. */
+  function reason(it, q) {
+    const ws = TagsSearch.words(q);
+    if (!ws.length) return null;
+    const tags = [...it.tags.ai, ...it.tags.detail, ...it.tags.scene, ...it.tags.color].map((t) => t[0]);
+    const score = (t) => ws.filter((w) => TagsSearch.words(t).some((x) => x.startsWith(w))).length;
+    const hit = tags.map((t) => [t, score(t)]).filter((x) => x[1]).sort((a, b) => b[1] - a[1])[0]?.[0];
+    if (hit) return { kind: "tag", label: hit };
+    const line = it.text.split("\n").find((l) => ws.some((w) => TagsSearch.words(l).some((x) => x.startsWith(w))));
+    if (line) return { kind: "text", label: `“${line}”` };
+    return null;
+  }
+
+  function justify(list, width, rowH, gap) {
+    const pos = new Map();
+    let row = [], rowW = 0, y = 0;
+    const flush = (last) => {
+      const scale = last ? Math.min(1, (width - gap * (row.length - 1)) / rowW) : (width - gap * (row.length - 1)) / rowW;
+      const h = rowH * scale;
+      let x = 0;
+      for (const it of row) { const w = (it.w / it.h) * h; pos.set(it.id, { x, y, w, h }); x += w + gap; }
+      y += h + gap; row = []; rowW = 0;
+    };
+    for (const it of list) {
+      row.push(it); rowW += (it.w / it.h) * rowH;
+      if (rowW + gap * (row.length - 1) >= width) flush(false);
+    }
+    if (row.length) flush(true);
+    return { pos, height: y };
+  }
+
+  function show(q, instant) {
+    const width = grid.clientWidth || 800;
+    const hits = q.trim() ? lib.search(q).map((h) => h.it) : null;
+    const order = hits || [...tiles.values()].map((t) => t.it);
+    const rowH = width < 520 ? 96 : 138;
+    const { pos } = justify(order, width, rowH, 8);
+    const visible = new Set(order.map((it) => it.id));
+    for (const { it, el } of tiles.values()) {
+      const p = pos.get(it.id);
+      if (instant) el.style.transition = "none";
+      if (p) {
+        el.classList.remove("out");
+        el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+        el.style.width = `${p.w}px`; el.style.height = `${p.h}px`;
+        const r = reason(it, q), hl = el.querySelector(".hl");
+        const html = r ? `<span class="tag ${r.kind === "text" ? "text" : ""}">${esc(r.label)}</span>` : "";
+        if (hl.innerHTML !== html) hl.innerHTML = html;
+      } else {
+        el.classList.add("out");
+        el.querySelector(".hl").innerHTML = "";
+      }
+      if (instant) { el.offsetWidth; el.style.transition = ""; }
+    }
+    void visible;
+    meta.textContent = hits ? `${hits.length} ${hits.length === 1 ? "photo" : "photos"}` : `${lib.items.length} photos`;
+    const s = q.trim() ? lib.suggest(q) : null;
+    const top = s ? s.tags.slice(0, 4) : lib.tagCounts.slice(0, 8);
+    chips.innerHTML = top.map(([t, n]) => `<span class="tag dim">${esc(t)} <span class="n">${n}</span></span>`).join("")
+      + (s && s.text.length ? `<span class="tag text">in text <span class="n">${s.text.length}</span></span>` : "");
+  }
+
+  input.addEventListener("input", () => { stopAuto(); show(input.value); });
+  input.addEventListener("focus", stopAuto);
+  addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    if ((e.metaKey || e.ctrlKey) && (k === "t" || k === "k") && !e.altKey && !e.shiftKey) {
+      e.preventDefault(); input.focus(); input.select();
+    }
+  });
+
+  function stopAuto() { userTook = true; clearTimeout(typing); }
+  const SCRIPT = ["dog", "snowy mountains", "kodak", "vintage car", "coffee", "concert", "strawberries", "prazeres", "wildlife"];
+  function autoplay() {
+    let qi = 0;
+    const typeOut = (q, i = 0) => {
+      if (userTook) return;
+      input.value = q.slice(0, i); show(input.value);
+      if (i < q.length) typing = setTimeout(() => typeOut(q, i + 1), 85 + Math.random() * 60);
+      else typing = setTimeout(() => erase(q, q.length), 2300);
+    };
+    const erase = (q, i) => {
+      if (userTook) return;
+      input.value = q.slice(0, i);
+      if (i > 0) typing = setTimeout(() => erase(q, i - 1), 30);
+      else { show(""); typing = setTimeout(() => typeOut(SCRIPT[(qi = (qi + 1) % SCRIPT.length)]), 900); }
+    };
+    const start = new IntersectionObserver((es) => {
+      if (es[0].isIntersecting) { start.disconnect(); typing = setTimeout(() => typeOut(SCRIPT[0]), 900); }
+    });
+    start.observe(grid);
+  }
+
+  /* Try chips, the tag marquee, and the feature cards' visuals: all from the same data. */
+  function extras(data) {
+    const tryRow = $("#tryRow");
+    if (tryRow) {
+      tryRow.innerHTML = ["dog", "kodak", "snowy mountains", "flat white", "outside people", "night sky", "red"]
+        .map((q) => `<button class="tag dim" data-q="${esc(q)}">${esc(q)}</button>`).join("");
+      tryRow.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-q]"); if (!b) return;
+        stopAuto(); input.value = b.dataset.q; show(input.value);
+      });
+    }
+    const mq = $("#marquee");
+    if (mq) {
+      const t = lib.tagCounts.map(([x]) => x);
+      const half = Math.ceil(t.length / 2);
+      const row = (list, cls) => `<div class="marquee-row ${cls}">${[...list, ...list].map((x, i) => `<span class="tag ${i % 5 === 0 ? "" : i % 5 === 2 ? "scene" : "dim"}">${esc(x)}</span>`).join("")}</div>`;
+      mq.innerHTML = row(t.slice(0, half), "") + row(t.slice(half), "rev");
+    }
+    const faces = $("#facesViz");
+    if (faces) faces.innerHTML = data.people.slice(0, 7).map((p) => `<img src="demo/faces/${p.faces[0].face}" alt="" loading="lazy" />`).join("");
+    const sim = $("#similarViz");
+    if (sim) {
+      const it = lib.byId.get("237");
+      sim.innerHTML = [it.id, ...it.similar.slice(0, 5)].map((id) => `<img src="demo/thumbs/${id}.jpg" alt="" loading="lazy" />`).join("");
+    }
+    const pv = $("#paletteViz");
+    if (pv) {
+      const q = "mount";
+      const s = lib.suggest(q);
+      pv.innerHTML = `<div class="pv-input"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg><span>${q}<span class="caret"></span></span></div>
+        <div class="pv-group"><h4>Tags</h4></div>
+        <div class="pv-tags">${s.tags.map(([t, n]) => `<span class="tag dim">${esc(t)} <span class="n">${n}</span></span>`).join("")}</div>
+        <div class="pv-group"><h4>Photos · ${s.total}</h4>
+          ${s.photos.slice(0, 3).map((h, i) => `<div class="pv-row ${i === 0 ? "sel" : ""}"><img src="demo/thumbs/${h.it.id}.jpg" alt="" /><div><b>${esc(h.it.file)}</b><small>${esc([...h.it.tags.ai, ...h.it.tags.detail].slice(0, 3).map((t) => t[0]).join(" · "))}</small></div></div>`).join("")}
+        </div>
+        <div class="pv-foot"><span><kbd>↵</kbd> open</span><span><kbd>⇧↵</kbd> all results</span><span><kbd>esc</kbd> close</span></div>`;
+    }
+  }
+})();

@@ -1,0 +1,56 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; background: #0b0b0c; font-family: "Geist", sans-serif; }
+    #hook-stage { position: absolute; left: 50%; top: 50%; width: 2600px; height: 3600px; margin: -1800px 0 0 -1300px; }
+    #hook-wall { position: absolute; left: 0; top: 0; width: 2600px; height: 3600px; }
+    #hook-wall img { position: absolute; object-fit: cover; border-radius: 12px; }
+    #hook-dim { position: absolute; inset: 0; background: radial-gradient(ellipse 60% 55% at 50% 50%, rgba(11, 11, 12, 0.72), rgba(11, 11, 12, 0.92)); }
+    .hook-line { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; color: #ededea; font-weight: 760; font-size: 104px; letter-spacing: -0.045em; line-height: 1.04; }
+    .hook-line span { display: inline-block; margin: 0 0.12em; }
+    .hook-line em { font-style: normal; color: #e8d2a0; }
+  </style>
+  <div id="root" data-composition-id="hook" data-width="1920" data-height="1080">
+    <div id="hook-stage" data-layout-allow-overflow><div id="hook-wall"></div></div>
+    <div id="hook-dim"></div>
+    <div id="hook-l1" class="hook-line"><span>You</span><span>have</span><span>thousands</span><span>of</span><span>photos.</span></div>
+    <div id="hook-l2" class="hook-line"><span>You</span><span>need</span><span><em>one.</em></span></div>
+    <div id="hook-l3" class="hook-line"><span>Good</span><span>luck</span><span>scrolling.</span></div>
+  </div>
+  <script>
+    (function () {
+      // The 76 demo photos (Unsplash licence), laid out as an endless justified wall.
+      const P = [["43",1.54],["49",1.616],["64",1.5],["133",1.5],["163",1.501],["200",1.5],["211",1.5],["219",1.5],["237",1.67],["244",1.505],["250",1.509],["274",1.518],["292",1.507],["357",1.5],["364",1.715],["376",1.504],["392",1.5],["401",1.5],["403",1.5],["419",1.5],["429",1.778],["431",1.5],["433",1.5],["451",1.509],["452",1.505],["453",1.501],["493",1.494],["509",1.333],["525",1.5],["528",1.333],["553",1.505],["559",1.505],["564",1.501],["582",1.5],["584",1.498],["593",0.75],["655",1.778],["669",1.408],["670",1.498],["718",1.579],["766",1.498],["783",1.5],["819",1.0],["823",1.5],["828",1.333],["829",0.667],["832",1.5],["836",1.5],["837",1.5],["838",1.5],["839",1.5],["841",1.983],["845",1.505],["885",1.5],["901",1.0],["903",1.5],["906",1.333],["995",1.505],["1003",0.666],["1010",1.5],["1011",1.5],["1024",1.5],["1025",1.5],["1027",0.667],["1029",1.772],["1035",1.5],["1040",1.498],["1043",1.5],["1052",1.5],["1059",1.498],["1060",1.5],["1069",1.5],["1071",1.502],["1072",1.494],["1074",1.5],["1080",1.5]];
+      const wall = document.getElementById("hook-wall");
+      const W = 2600, GAP = 14, H = 190;
+      let k = 0, y = 0, html = "";
+      while (y < 3600) {
+        const row = []; let sum = 0;
+        while (sum * H < W) { const p = P[(k * 7) % P.length]; k++; row.push(p); sum += p[1]; }
+        const h = (W - GAP * (row.length - 1)) / sum; let x = 0;
+        for (const [id, r] of row) { const w = r * h; html += `<img src="assets/photos/${id}.jpg" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px" alt="">`; x += w + GAP; }
+        y += h + GAP;
+      }
+      wall.innerHTML = html;
+
+      const tl = gsap.timeline({ paused: true });
+      // The wall drifts, then scrolls faster and faster into a smear.
+      tl.fromTo("#hook-stage", { rotation: -9, scale: 1.05, y: 700 }, { y: 250, duration: 5.4, ease: "none" }, 0);
+      tl.to("#hook-stage", { y: -1500, duration: 2.1, ease: "power3.in" }, 5.4);
+      tl.fromTo("#hook-wall", { filter: "blur(0px)" }, { filter: "blur(14px)", duration: 1.0, ease: "power3.in" }, 6.5);
+      tl.fromTo("#hook-dim", { opacity: 1 }, { opacity: 0.55, duration: 1.2, ease: "power2.inOut" }, 5.2);
+
+      const words = (sel, at, gap) => tl.fromTo(sel + " span", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.16, stagger: gap, ease: "power4.out" }, at);
+      const out = (sel, at) => tl.to(sel, { opacity: 0, filter: "blur(10px)", duration: 0.2, ease: "power2.in" }, at);
+      tl.set(["#hook-l1", "#hook-l2", "#hook-l3"], { opacity: 1 }, 0);
+      words("#hook-l1", 0.45, 0.09);
+      out("#hook-l1", 2.55);
+      words("#hook-l2", 2.95, 0.1);
+      out("#hook-l2", 4.75);
+      words("#hook-l3", 5.15, 0.1);
+      out("#hook-l3", 6.55);
+      // Dip before the cut, so the cut onto ⌘T reads as meant.
+      tl.to("#root", { opacity: 0.55, duration: 0.1, ease: "none" }, 7.39);
+      window.__timelines["hook"] = tl;
+    })();
+  </script>
+</template>

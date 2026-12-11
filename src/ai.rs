@@ -605,7 +605,7 @@ mod native {
     }
 }
 #[cfg(feature = "ai")]
-pub use native::{init_runtime, runtime_lib, Engine};
+pub use native::{init_runtime, runtime_lib, session, Engine};
 /// Whether the bundled ONNX Runtime library is present.
 pub fn runtime_present(assets: &Path) -> bool {
     ["libonnxruntime.dylib", "libonnxruntime.so", "onnxruntime.dll"].iter().any(|n| assets.join("bin").join(n).is_file())
@@ -798,6 +798,7 @@ pub fn next(
             params![fingerprint::compact(&avg), text, caption_error, h],
         )?;
         crate::edits::apply_rejections(&tx, &h)?;
+        crate::scene::derive(&tx, assets, &h)?;
         db::refresh(&tx, &h)?;
         tx.commit()?;
         Ok(())

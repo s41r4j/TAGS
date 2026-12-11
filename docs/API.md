@@ -6,12 +6,12 @@ Window actions that need the operating system (the folder picker, dragging and z
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/status` | Worker phase, CPU/RAM, counters (live assets, images, videos, duplicates, bytes, people, events, errors, queued files), AI and video tool presence, data folder, version |
+| GET | `/api/status` | Worker phase (including `reading text`), CPU/RAM, counters (live assets, images, videos, duplicates, bytes, people, events, errors, queued files), AI and video tool presence, `text` (`read`, `total`, `available`: pictures whose text has been read, pictures to read, whether the text models are present), data folder, version |
 | GET | `/api/queue` | Live pipeline: discovery progress, files waiting to be read (next 40, with kinds and total size), items waiting for AI, what is being worked on, recently finished items with timings and errors, pace per stage |
 | GET / POST | `/api/config` | Read/update recognized configuration keys |
 | POST | `/api/scan`, `/api/pause` | Request scan; pause/resume with `{"paused":true}` |
 | POST | `/api/search` | Filter JSON including q, kind, color, device, dates, size/duration bounds, min dimensions, person/event ID, codec, tag, `near` (a hash: items within about 1 km of it), sort, offset, limit, duplicate/missing flags. With a person, each item also has `focus` (that person's face box, 0–1) and `faces` (faces in the picture) |
-| GET | `/api/detail?hash=...` | Asset metadata, current/missing paths, tags (with source: `ai`, `user`, `color`, `format`, `place`, `metadata`, `event-inferred`), face assignments, history |
+| GET | `/api/detail?hash=...` | Asset metadata, current/missing paths, tags (with source: `ai`, `user`, `color`, `format`, `place`, `metadata`, `event-inferred`, `scene`, `detail`), face assignments, history, `text` (the text read from the picture, one line per line, empty if none) |
 | GET | `/api/metadata?hash=...` | Read from the file now: path, name, format, dates and camera details (lens, aperture, shutter, ISO…) |
 | GET | `/api/preview?hash=...` | JPEG preview (480 px; `size=large` for 1600 px); optional `frame` or `face` id for a square face crop. Falls back to the saved thumbnail when the original can't be read. Browser-cacheable. |
 | GET | `/api/file?hash=...` | Streams an indexed video (HTTP Range) or image (up to 256 MB, for full-resolution zoom) |
@@ -35,11 +35,16 @@ Window actions that need the operating system (the folder picker, dragging and z
 | GET / POST | `/api/undo` | GET: the label of the latest edit; POST: take it back. Returns `label` and `next` |
 | POST | `/api/face/remove` | `{"face_id":7}`: *Not a face*. The face leaves its person and is remembered by picture and box (IoU > 0.5) so re-analysis skips it. Undoable |
 | GET | `/api/edit/tools` | `{"enhance":bool,"cutout":bool}`: which editor AI models are installed |
-| POST | `/api/edit/enhance?scale=2` | Body: the picture's bytes (PNG or JPEG). Real-ESRGAN ×2 or ×4 (inputs up to 2.1 MP or 1 MP). Returns a PNG |
-| POST | `/api/edit/cutout` | Body: picture bytes. BiRefNet-lite background removal. Returns an RGBA PNG |
-| POST | `/api/edit/save?hash=...&ext=jpg\|png&suffix=edited` | Body: the finished JPEG or PNG (up to 400 MB, not JSON). Written as a new file beside the original (`name (edited).ext`, never replacing a file), with the original's EXIF and orientation 1; in a Photos/Photo Booth library or unwritable folder, under *Pictures/Tags edits*. Returns `path`, `name`, `indexed` |
+| POST | `/api/edit/enhance?scale=1\|2\|4` | Body: the picture's bytes (PNG or JPEG). Real-ESRGAN at any input size: worked on at up to 3 MP, then resized to `scale` × the input (1 = same size); refused if the result would pass 64 MP. Returns a PNG, or `{"error":"Stopped"}` (400) when stopped |
+| GET | `/api/edit/estimate?w=4032&h=3024&scale=2` | `{"ok","tiles","seconds"}` for that Enhance, or `ok:false` when too large |
+| GET | `/api/edit/progress` | `{"running","kind","done","total","seconds","stopping"}` of the AI tool running now |
+| POST | `/api/edit/stop` | Stop the running Enhance or Remove background within about a second. `{"stopping":bool}` |
+| POST | `/api/edit/cutout` | Body: picture bytes. BiRefNet-lite background removal. Returns an RGBA PNG; stoppable. One AI tool runs at a time |
+| POST | `/api/edit/save?hash=...&ext=jpg\|png&suffix=edited` | Body: the finished JPEG or PNG (up to 400 MB, not JSON). Written as a new file beside the original (`name (edited).ext`, never replacing a file), with the original's EXIF and orientation 1; in a Photos/Photo Booth library or unwritable folder, under *Pictures/Tags edits*. With `to=chosen`, writes instead to the path the user just picked in the app's Save dialog (taken once; the page never names a path). Returns `path`, `name`, `indexed` |
+| POST | `/api/edit/copy[?hash=...]` | Puts a picture on the system clipboard as an image. Body: PNG bytes (the edited picture); or an empty body with `hash`, which copies that item's original file. Returns `width`, `height` |
 | POST | `/api/inspect` | `{"hash":...}`: experimental hidden-content check of one file, read only. Returns `kind`, `size`, `verdict`, `likelihood` (0–1), `lsb`, `findings` (`level`, `title`, `detail`, `offset`, `length`, `ext`), `scanned`, `limits` |
 | POST | `/api/inspect/extract` | `{"hash","offset","length","ext","dir"}`: copy that byte range into a new file in `dir` and show it in Finder |
+| POST | `/api/trash` | `{"hashes":[...],"paths":[...],"execute":false}`: every present copy of the items (or just the given paths). Without `execute`, the plan: `files` (`path`, `hash`, `size`), `bytes`, `protected` (inside a Photos library, never touched). With `execute:true`, moves them to the system Trash and forgets them: `trashed`, `failed` |
 | POST | `/api/verify` | Rehash indexed path and compare expected hash |
 | POST | `/api/retry-ai` | Requeue failed AI tasks or specified hash |
 | POST | `/api/organize` | Selected hashes, existing absolute destination, unified/categorized, copy/move, device_marker, execute flag |
@@ -49,6 +54,7 @@ Window actions that need the operating system (the folder picker, dragging and z
 | POST | `/api/errors/retry` | `{"path":...}`, `{"hash":...}`, `{"files":true}` or `{"analysis":true}`, then scans |
 | POST | `/api/errors/ignore` | `{"path":...}` (add `"undo":true` to stop ignoring) |
 | POST | `/api/privacy` | Open macOS Privacy & Security → Full Disk Access |
+| GET | `/api/autostart` | `{"on": bool}`: whether Tags opens at login |
 | POST | `/api/autostart` | `{"action":"install"}` or remove |
 | POST | `/api/stop` | Quit the app |
 

@@ -1,6 +1,6 @@
 # Tags
 
-Version 0.0.1. See [CHANGELOG.md](CHANGELOG.md) for everything it does, the hashes it uses and the checksums of its models.
+Version 0.0.2. See [CHANGELOG.md](CHANGELOG.md) for everything it does, the hashes it uses and the checksums of its models.
 
 **Images and videos indexer.** A private, local library for the photos and videos already on your computer. Tags reads your folders where they are, recognises what's in each picture, groups faces and moments, finds duplicates, and lets you search all of it, without uploading anything and without moving a single file unless you ask.
 
@@ -10,18 +10,20 @@ Tags is a native app written in Rust. It opens in its own window, keeps indexing
 
 More in [`docs/screenshots`](docs/screenshots): search, the photo and video viewer, people, events and settings.
 
+**Website:** [s41r4j.github.io/TAGS](https://s41r4j.github.io/TAGS/), with a [live demo](https://s41r4j.github.io/TAGS/demo.html) you can search in the browser and a 52-second film. The site is plain HTML in [`site/`](site) and is published by `.github/workflows/pages.yml`; the film is a HyperFrames project in [`promo/`](promo).
+
 ## Quick start (macOS on Apple Silicon)
 
 You need Rust (`rustup`) and the Xcode command line tools. Nothing else is installed on your system.
 
 ```bash
 cd Tags
-./scripts/setup.sh              # downloads and verifies the AI models, ONNX Runtime and ffmpeg (~470 MB, once)
+./scripts/setup.sh              # downloads and verifies the AI models, ONNX Runtime and ffmpeg (~760 MB, once)
 ./scripts/bundle_macos.sh       # builds dist/Tags.app, a self-contained Mac app
 open dist/Tags.app              # or drag it to /Applications first
 ```
 
-For development, `cargo run --release` opens the same window straight from the build, and `scripts/bundle_macos.sh --link-assets` makes a quick bundle that points at `./assets` instead of copying 470 MB.
+For development, `cargo run --release` opens the same window straight from the build, and `scripts/bundle_macos.sh --link-assets` makes a quick bundle that points at `./assets` instead of copying 760 MB.
 
 Tags opens and asks for a folder. Choose one (your Pictures folder is a good start) and it starts at once: files are found in a second or two, appear in the library as they are read, and tags and faces follow.
 
@@ -33,17 +35,19 @@ Closing the window doesn't stop Tags; click its Dock icon to bring it back. Quit
 
 | | |
 |---|---|
-| **Instant search** | Press **⌘K** or **⌘F** (Ctrl-K elsewhere) anywhere, or click the search bar. People, tags, events and photos appear as you type, each keystroke answered in under 10 ms even on a 100,000-item library. Enter opens the top hit; Shift-Enter shows every result. |
+| **Instant search** | Press **⌘T**, **⌘K** or **⌘F** (Ctrl-T or Ctrl-K elsewhere) anywhere, or click the search bar. People, tags, events and photos appear as you type, each keystroke answered in under 10 ms even on a 100,000-item library. Enter opens the top hit; Shift-Enter shows every result. The last 4 searches are offered, each removable. |
+| **Text in pictures** | Tags reads the words in screenshots, signs, receipts and documents in the background (PP-OCRv6, on this Mac) and search finds them, without adding them as tags. The viewer shows the text read, with *Copy text*. |
 | **Library** | Justified photo wall grouped by month, infinite scroll, full-screen viewer with keyboard navigation. Videos play in place. Thumbnails are stored at index time, so a screenful appears in about 20 ms. |
-| **Tags** | On-device AI tags each photo from a 540-subject vocabulary (beach, wedding, pizza, gift box, chat messages, receipt…) with broader tags implied (cat implies pet), cross-checked against the face detector and the measured colours. Colours, file types (JPEG, PNG, GIF…) and places (offline, from GPS) are tags too. Edit tags on one picture or many: removed tags stay removed. |
+| **Tags** | On-device AI tags each photo from a 540-subject vocabulary (beach, wedding, pizza, gift box, chat messages, receipt…) with broader tags implied (cat implies pet), cross-checked against the face detector and the measured colours. Colours, file types (JPEG, PNG, GIF…) and places (offline, from GPS) are tags too, and so is the scene: **indoors / outdoors**, **people / place / object / animal photo** (or **graphic**), orientation, how many people, and morning / afternoon / evening / night. People get detail too when the photo clearly shows it: what they're doing (*person riding a horse*, *performer on stage*, *audience*), who they are (*athlete*, *chef*, *musician*) and what they wear (*hard hat*, *graduation gown*). Search knows synonyms (*outside* finds outdoors). Edit tags on one picture or many: removed tags stay removed. |
 | **People** | Faces are found and grouped by person across photos and videos. Name someone once and their photos become searchable by name. Drag one face onto another to merge, *Same as…*, *Unmerge…*, and suggestions for likely matches. In a group photo the person is ringed. |
 | **Events** | Photos taken close together, by the same camera and in the same place, become events named from their content. Rename any event. |
 | **Duplicates** | Byte-identical copies are recognised wherever they are stored; near-duplicates and look-alikes appear under *Looks similar*. |
 | **Formats** | JPEG, PNG, WebP, GIF, TIFF, AVIF and common video formats everywhere; on a Mac also HEIC (iPhone), ProRAW/DNG and camera RAW (CR2, CR3, NEF, ARW, RAF, ORF, RW2…) through macOS's own decoder. |
 | **Organize** | Copy or move selected items into one folder, or People and Non-people folders, with a preview first. Nothing is overwritten; moves are verified byte for byte. |
-| **Viewer** | Map-like zoom: the mouse wheel, trackpad pinch and touch zoom around the pointer over the picture, and the page scrolls everywhere else. The original loads in the background for full sharpness. Quality badges (8K / 4K / Full HD / HD / SD), camera and file details, place and photos taken nearby. Click a colour to copy it as Hex, RGB, HSL or a name. Faces can be merged (*Same as…* or drag one onto another), moved, or removed with **Not a face** (posters, statues). |
-| **Photo editor** | **E** or *Edit*: exposure, contrast, highlights, shadows, warmth, tint, sharpness, grain, vignette, blur; 11 filters; crop, rotate, flip and straighten; pen, boxes, arrows and pixelating *Hide area*; AI **Enhance ×2/×4** (Real-ESRGAN, 4.8 MB) and **Remove background** (BiRefNet-lite), on this Mac. Saves a new full-resolution copy beside the original, keeping its EXIF. The original is never written to. |
+| **Viewer** | Smooth, map-like zoom: the mouse wheel zooms in eased steps and the trackpad pinch follows your fingers, around the pointer over the picture; the page scrolls everywhere else. Right-click to copy the picture, edit, show in Finder, copy its path or move it to the Trash. The original loads in the background for full sharpness. Quality badges (8K / 4K / Full HD / HD / SD), camera and file details, place and photos taken nearby. Click a colour to copy it as Hex, RGB, HSL or a name. Faces can be merged (*Same as…* or drag one onto another), moved, or removed with **Not a face** (posters, statues). |
+| **Photo editor** | **E** or *Edit*: exposure, contrast, highlights, shadows, warmth, tint, sharpness, grain, vignette, blur; 11 filters; crop, rotate, flip and straighten; pen, boxes, arrows and pixelating *Hide area*; AI **Enhance** at same size, ×2 or ×4 for any picture (Real-ESRGAN, 4.8 MB) with a time estimate, progress, **Stop** and a Strength slider, and **Remove background** (BiRefNet-lite), on this Mac. Smooth zoom with a sharp preview. Right-click for everything: **Copy picture** (⌘C), **Save copy** (⌘S), **Save as…** (⇧⌘S), undo, compare, zoom, rotate, flip, Auto, Enhance and Remove background. Saves a new full-resolution copy beside the original (or where you choose), keeping its EXIF. The original is never written to. |
 | **Hidden-content check** | Experimental, off by default (Settings). Checks one photo or video on request for data after the picture, embedded archives, documents or programs, unusual chunks and evened-out pixel bits, gives a likelihood and lets you extract what it finds. |
+| **Move to Trash** | ⌘⌫ in the viewer or on a selection, or one copy under *Stored at*. Always asks first, then uses the system Trash on macOS, Windows and Linux, so everything can be put back. Files inside a Photos library are never touched. |
 | **Undo** | ⌘Z takes back tag edits, merges and moved faces, newest first. |
 | **Appearance** | Graphite (default), Ink, Forest and Paper themes in Settings. Each sidebar section can be shown, shown on hover, or hidden behind *More*. |
 | **Indexing queue** | Click the status card in the sidebar (or press **⌘J**) to see the pipeline live: files found, files waiting to be read and tagged, what is being worked on right now, what is next, what just finished, the pace and the time left. Pause and resume from there. |
@@ -78,6 +82,10 @@ flowchart TD
 | [SigLIP 2 base/16-224](https://huggingface.co/google/siglip2-base-patch16-224) | Image embeddings for tags and visual similarity. Label vectors are precomputed (`assets/models/labels.json`), so the 1.1 GB text model never ships. Labels are ranked against their average score on everyday photos, so specific labels beat ones that match everything. |
 | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) | Face boxes and landmarks |
 | [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) | Face identity embeddings for grouping people |
+| SigLIP 2 scene vectors (`assets/models/scene.json`) | Indoors/outdoors, people/place/object/animal photo and photo-vs-graphic, from the same image embedding (no extra model) |
+| [PP-OCRv6 small](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx) detection and recognition | Reads the text in pictures for search (18,708-character dictionary in `assets/models/ocr_dict.json`) |
+| [Real-ESRGAN General x4v3](https://github.com/xinntao/Real-ESRGAN) | Editor: Enhance, only when clicked |
+| [BiRefNet-lite](https://github.com/ZhengPeng7/BiRefNet) | Editor: Remove background, only when clicked |
 
 Optional captions can come from a bundled SmolVLM (llama.cpp), a local Florence-2 service, or an OpenAI-compatible endpoint you choose. Captions are off by default, and remote endpoints need explicit consent and HTTPS.
 
@@ -99,7 +107,9 @@ Optional captions can come from a bundled SmolVLM (llama.cpp), a local Florence-
 
 **Indexing**: about 0.6 s per photo for tags and faces together on a laptop-class CPU core.
 
-**Editor AI**: Enhance takes about 6 s for a 0.25 MP picture; it sharpens edges and lettering clearly but smooths fine texture, so it's meant for small or soft pictures (PSNR on 4× shrunk photos 22.70 dB vs 22.97 dB bicubic, which penalises invented detail). Remove background takes 8 to 10 s at 1024 px on the CPU.
+**Scene tags**: indoors/outdoors 97.2% right on 285 SUN397 scene photos (the closest 1.8% are left untagged); people/place/object/animal photo 93.7% on 1,216 benchmark photos; 0.25% of photos mistaken for graphics.
+
+**Editor AI**: Enhance works at up to 3 MP and resizes to the chosen size: about 43 s for a 12 MP photo at same size or ×2. It sharpens edges and lettering clearly but smooths fine texture, hence the Strength slider (PSNR on 4× shrunk photos 22.70 dB vs 22.97 dB bicubic, which penalises invented detail). Remove background takes 7.5 to 10 s at 1024 px on the CPU. Both can be stopped mid-run. Core ML was measured slower than the CPU for Enhance (186–220 ms vs 159 ms per tile).
 
 ## Privacy
 
@@ -139,7 +149,9 @@ src/edits.rs        Tag edits, merges and unmerges, removed faces, undo history
 src/tools.rs        Editor AI (Enhance, Remove background), saving copies, hidden-content check
 src/places.rs       Offline place names (GeoNames)
 src/vocab.rs        The tag vocabulary and broader tags
-src/organize.rs     Previewed, verified copy and move
+src/scene.rs        Scene tags: indoors/outdoors, photo subject, people details, orientation, people count, time of day
+src/ocr.rs          Reading the text in pictures (PP-OCRv6 detection and recognition) for search
+src/organize.rs     Previewed, verified copy and move; Move to Trash
 ui/                 The interface (HTML, CSS, JS, Geist font), compiled into the binary
 packaging/macos/    App icon source
 scripts/setup.sh    Fetch and verify runtime assets (pinned URLs and SHA-256)
@@ -167,7 +179,7 @@ python3 -m pip install onnxruntime numpy tokenizers
 python3 scripts/precompute_labels.py --omit-text-tower
 ```
 
-Update the `labels.json` checksum in `scripts/setup.sh` afterwards.
+Update the `labels.json` checksum in `scripts/setup.sh` afterwards. The scene vectors are made the same way, with `python3 scripts/precompute_scene.py --models <folder with the text model>` (prompts and measurements are in the script); update the `scene.json` checksum too, and bump `VERSION` in `src/scene.rs` so existing libraries are re-tagged.
 
 ## Known limits
 
@@ -177,7 +189,9 @@ Update the `labels.json` checksum in `scripts/setup.sh` afterwards.
 - The native window is built and tested on macOS. Windows and Linux builds use the same code (WebView2, WebKitGTK) but are untested.
 - Stored thumbnails take about 40 KB per item (4 GB per 100,000) in the data folder.
 - Face grouping can merge look-alikes or split one person across very different photos. Use *Move to…*, *Same as…* or *Not a face* in the viewer to correct it.
+- Scene tags judge the whole picture: a place that is mostly one thing (an aquarium, a cockpit) can be called a people, object or animal photo.
 - Remove background treats things in front of the subject (bars, fences) as background. The editor draws on a canvas, so pictures past about 60 MP may be slow; animated GIFs are saved as one frame.
+- Text reading is reliable on screenshots and documents (98% of words) and receipts (95%), weaker on curved or stylised street text (about half) and handwriting.
 - The hidden-content check can't see hiding inside JPEG compression (steghide, F5, OutGuess) or inside video frames.
 - Moving files is verified but isn't a multi-file transaction. Prefer copying until you trust the result.
 

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Live demo · Tags</title>
+  <meta name="description" content="Try Tags in your browser: search 76 free photos by what's in them and by the words in them, exactly as Tags tagged them on a Mac." />
+  <meta name="theme-color" content="#0e0e0f" />
+  <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml" />
+  <meta property="og:title" content="Try Tags in your browser" />
+  <meta property="og:description" content="Search 76 photos by what's in them and the words inside them, exactly as Tags tagged them." />
+  <meta property="og:image" content="https://s41r4j.github.io/TAGS/assets/img/og.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="assets/css/site.css" />
+  <link rel="stylesheet" href="assets/css/demo.css" />
+  <script defer src="assets/js/search.js"></script>
+  <script defer src="assets/js/demo.js"></script>
+</head>
+<body class="demo-body">
+  <div class="demo-banner">
+    <a href="./" class="back"><svg viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></svg>Tags</a>
+    <span class="banner-text"><b>Live demo.</b> 76 free photos, tagged and read by Tags 0.0.2 on a Mac. Every tag and every word here is Tags' own output.</span>
+    <a class="btn small primary" href="./#download">Download for Mac</a>
+  </div>
+
+  <div class="app" id="app">
+    <aside class="rail">
+      <a class="logo" href="#" data-view="library" aria-label="Library">
+        <svg class="logo-string" viewBox="0 0 58 34" aria-hidden="true"><path d="M57 17c-11 0-15-13-27-13S5 13 2 27" /></svg>
+        <span class="logo-tag">TAGS</span>
+      </a>
+      <nav class="dnav" aria-label="Library">
+        <button data-view="library" class="active"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg><span>Library</span><span class="count" id="cAll"></span></button>
+        <button data-view="people"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg><span>People</span><span class="count" id="cPeople"></span></button>
+        <button data-view="text"><svg viewBox="0 0 24 24"><path d="M4 7V5.5A1.5 1.5 0 0 1 5.5 4H7M17 4h1.5A1.5 1.5 0 0 1 20 5.5V7M20 17v1.5a1.5 1.5 0 0 1-1.5 1.5H17M7 20H5.5A1.5 1.5 0 0 1 4 18.5V17M8 9h8M8 12h8M8 15h5"/></svg><span>Text in pictures</span><span class="count" id="cText"></span></button>
+        <button data-view="animals"><svg viewBox="0 0 24 24"><circle cx="7" cy="9" r="2"/><circle cx="17" cy="9" r="2"/><circle cx="10" cy="5.5" r="1.8"/><circle cx="14" cy="5.5" r="1.8"/><path d="M8 17c0-2.5 1.8-4.5 4-4.5s4 2 4 4.5c0 1.5-1.2 2.5-2.5 2.5-.6 0-1-.4-1.5-.4s-.9.4-1.5.4C9.2 19.5 8 18.5 8 17z"/></svg><span>Animals</span><span class="count" id="cAnimals"></span></button>
+      </nav>
+      <div class="rail-try">
+        <h4>Try</h4>
+        <button class="try" data-q="kodak"><kbd>⌘K</kbd> kodak <small>text in a photo</small></button>
+        <button class="try" data-q="flat white"><kbd>⌘K</kbd> flat white</button>
+        <button class="try" data-q="outside people"><kbd>⌘K</kbd> outside people</button>
+        <button class="try" data-q="wildlife"><kbd>⌘K</kbd> wildlife</button>
+        <button class="try" data-view="people">Name someone, then search for them</button>
+      </div>
+      <div class="engine">
+        <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15"/></svg>
+        <span><b>Up to date</b><small id="engineText">76 items indexed</small></span>
+      </div>
+    </aside>
+
+    <main class="main" id="main">
+      <header class="topbar" id="topbar">
+        <button class="search-trigger" id="openSearch" aria-label="Search (⌘K)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg>
+          <span>Search people, tags, places, text</span>
+          <kbd id="shortcut">⌘K</kbd>
+        </button>
+      </header>
+
+      <section id="vLibrary" class="view">
+        <div class="view-head">
+          <div><h1 id="title">Library</h1><div class="meta" id="meta"></div></div>
+        </div>
+        <div id="colorStrip" class="color-strip" aria-label="Colours"></div>
+        <div id="tagStrip" class="tag-strip" aria-label="Popular tags"></div>
+        <div id="active" class="active-filters"></div>
+        <div id="wall" class="wall"></div>
+        <div id="empty" class="empty" hidden></div>
+      </section>
+
+      <section id="vPeople" class="view" hidden>
+        <div class="view-head"><div><h1>People</h1><div class="meta" id="peopleMeta"></div></div></div>
+        <p class="hint">Give someone a name: their photos become searchable by it. Names stay in this browser.</p>
+        <div id="peopleGrid" class="people-grid"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Instant search -->
+  <dialog class="palette" id="palette" aria-label="Search">
+    <div class="palette-input">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg>
+      <input id="pq" type="text" placeholder="Search people, tags, places, text" autocomplete="off" spellcheck="false" aria-label="Search" />
+    </div>
+    <div class="palette-body" id="pBody"></div>
+    <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd>move</span><span><kbd>↵</kbd>open</span><span><kbd>⇧↵</kbd>show all</span><span><kbd>⇧⌫</kbd>forget a recent search</span><span><kbd>esc</kbd>close</span></div>
+  </dialog>
+
+  <!-- Viewer -->
+  <dialog class="viewer" id="viewer" aria-label="Photo">
+    <div class="stage" id="stage" tabindex="-1">
+      <img id="vImg" alt="" />
+      <button class="nav-arrow prev" id="vPrev" aria-label="Previous (←)"><svg viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></svg></button>
+      <button class="nav-arrow next" id="vNext" aria-label="Next (→)"><svg viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></svg></button>
+      <button class="v-close" id="vClose" aria-label="Close (esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <div class="v-faces" id="vFaces"></div>
+    </div>
+    <aside class="panel" id="panel"></aside>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

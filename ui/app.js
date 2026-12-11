@@ -76,6 +76,124 @@ const ICON = {
   play: '<path d="M7 4.5v15l12-7.5z"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
 };
+/* ---------- Escape ---------- */
+// The app's web view does not always turn Escape into a dialog "cancel", so the page does it:
+// Escape cancels the topmost open dialog, which keeps each dialog's own cancel rules (the
+// viewer zooms out first, the editor asks about unsaved edits).
+const dialogStack = [];
+{
+  const show = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function () {
+    show.call(this);
+    const i = dialogStack.indexOf(this);
+    if (i >= 0) dialogStack.splice(i, 1);
+    dialogStack.push(this);
+  };
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || e.defaultPrevented || e.isComposing) return;
+  for (let i = dialogStack.length - 1; i >= 0; i--) if (!dialogStack[i].open) dialogStack.splice(i, 1);
+  const d = dialogStack[dialogStack.length - 1];
+  if (!d) return;
+  e.preventDefault();
+  if (d.dispatchEvent(new Event("cancel", { cancelable: true }))) d.close();
+});
+
+/* ---------- context menu ---------- */
+/** A right-click menu at the pointer. Items: { label, run, key, icon (svg paths), danger,
+    disabled } or "-" for a divider. Closes on a click elsewhere, Escape or scrolling. */
+let menuOpen = null;
+function contextMenu(e, items) {
+  e.preventDefault();
+  e.stopPropagation();
+  closeMenu();
+  const m = el("div", "ctx-menu");
+  m.setAttribute("role", "menu");
+  let sep = false;
+  for (const it of items) {
+    if (it === "-") {
+      sep = m.childElementCount > 0;
+      continue;
+    }
+    if (!it || it.hidden) continue;
+    if (sep) m.append(el("div", "ctx-sep"));
+    sep = false;
+    const b = el("button", "ctx-item" + (it.danger ? " danger" : ""));
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.disabled = !!it.disabled;
+    b.append(it.icon ? svg(it.icon) : el("i"), el("span", "", it.label), el("kbd", "", it.key || ""));
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      closeMenu();
+      guard(it.run)();
+    };
+    m.append(b);
+  }
+  // Inside an open dialog the menu has to live in it, or the dialog would cover it.
+  (e.target.closest?.("dialog[open]") || document.body).append(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.max(6, Math.min(e.clientX, innerWidth - r.width - 6)) + "px";
+  m.style.top = Math.max(6, Math.min(e.clientY, innerHeight - r.height - 6)) + "px";
+  m.classList.add("in");
+  const close = (ev) => {
+    if (ev.type === "keydown") {
+      const btns = [...m.querySelectorAll(".ctx-item:not(:disabled)")];
+      const i = btns.indexOf(document.activeElement);
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        btns[(i + (ev.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length]?.focus();
+        return;
+      }
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+    } else if (m.contains(ev.target)) return;
+    closeMenu();
+  };
+  menuOpen = { m, close };
+  for (const t of ["pointerdown", "wheel", "keydown"]) addEventListener(t, close, true);
+  addEventListener("blur", close);
+  addEventListener("resize", close);
+}
+function closeMenu() {
+  if (!menuOpen) return;
+  const { m, close } = menuOpen;
+  menuOpen = null;
+  for (const t of ["pointerdown", "wheel", "keydown"]) removeEventListener(t, close, true);
+  removeEventListener("blur", close);
+  removeEventListener("resize", close);
+  m.remove();
+}
+/** Copy a picture to the clipboard: an item's file (hash) or picture bytes (PNG). */
+async function copyPicture({ hash, png }) {
+  const r = await fetch("/api/edit/copy?" + new URLSearchParams(hash ? { hash } : {}), { method: "POST", body: png || new ArrayBuffer(0) });
+  const v = await r.json().catch(() => ({}));
+  if (!r.ok) throw Error(v.error || "Couldn't copy the picture.");
+  toast(`Picture copied, ${v.width.toLocaleString()} × ${v.height.toLocaleString()}`);
+}
+const MI = {
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  save: '<path d="M12 4v11m0 0-4-4m4 4 4-4"/><path d="M5 16v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/>',
+  saveas: '<path d="M14 4H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z"/><path d="M14 4v5h5M9 14h6"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+  compare: '<path d="M12 3v18"/><rect x="3.5" y="5" width="17" height="14" rx="2.5"/>',
+  zin: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.4-4.4M11 8v6M8 11h6"/>',
+  zout: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.4-4.4M8 11h6"/>',
+  fit: '<path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/>',
+  rotl: '<path d="M4 4v5h5"/><path d="M4.6 9A8 8 0 1 1 6 16.5"/>',
+  rotr: '<path d="M20 4v5h-5"/><path d="M19.4 9A8 8 0 1 0 18 16.5"/>',
+  flip: '<path d="M12 3v18M8 7 3 12l5 5zM16 7l5 5-5 5z"/>',
+  auto: '<path d="m12 3 1.8 4.7L18.5 9l-4.7 1.8L12 15.5l-1.8-4.7L5.5 9l4.7-1.3z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8z"/>',
+  enhance: '<path d="M4 20 20 4M14 4h6v6"/><path d="M5 8V5h3M16 19h3v-3"/>',
+  cutout: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.6-6 7-6s6.2 2.4 7 6"/><path d="M3 3h3M18 3h3M3 21h3M18 21h3" stroke-dasharray="1 2"/>',
+  reset: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9"/>',
+  finder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+  path: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  trash: '<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/>',
+};
 let toastTimer;
 /** A short message at the bottom; `action` adds a button such as Undo. */
 function toast(message, action) {
@@ -312,6 +430,12 @@ async function status() {
     busy = true;
     stage = "ai";
     progress = total ? analysed / total : 0;
+  } else if (phase === "reading text" && v.text?.total) {
+    title = "Reading text";
+    detail = `${(v.text.total - v.text.read).toLocaleString()} pictures left`;
+    busy = true;
+    stage = "ai";
+    progress = v.text.read / v.text.total;
   } else if (phase === "waiting for resources") {
     title = "Waiting";
     detail = "Your computer is busy";
@@ -499,6 +623,7 @@ function tile(it, w, h, index) {
     cached.style.width = w + "px";
     cached.style.height = h + "px";
     cached.onclick = open;
+    cached.oncontextmenu = (e) => tileMenu(e, it, index, cached);
     cached.classList.toggle("selected", state.selected.has(it.hash));
     return cached;
   }
@@ -516,6 +641,7 @@ function tile(it, w, h, index) {
   // In a person's photos, ring them and dim everyone else when the picture has several faces.
   if (it.focus && it.faces > 1 && it.kind !== "video") t.append(spotlight(it.focus, w, h));
   t.onclick = open;
+  t.oncontextmenu = (e) => tileMenu(e, it, index, t);
   t.onkeydown = (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -544,6 +670,43 @@ function tile(it, w, h, index) {
   t.append(shade);
   return t;
 }
+/** Right-click on a grid picture: actions for it, or for the selection it belongs to. */
+function tileMenu(e, it, index, t) {
+  const mac = /Mac/.test(navigator.platform);
+  const n = state.selected.size;
+  if (n > 1 && state.selected.has(it.hash)) {
+    return contextMenu(e, [
+      { label: `Edit tags of ${plural(n, "item")}…`, icon: MI.edit, run: () => $("editTags").click() },
+      { label: `Organize ${plural(n, "item")}…`, icon: MI.finder, run: () => $("organize").click() },
+      "-",
+      { label: "Clear selection", icon: MI.reset, key: "Esc", run: () => $("clearSelection").click() },
+      "-",
+      { label: `Move ${plural(n, "item")} to Trash…`, icon: MI.trash, key: "⌘⌫", danger: true, run: () => $("trashSelected").click() },
+    ]);
+  }
+  const pic = it.kind !== "video";
+  contextMenu(e, [
+    { label: "Open", icon: MI.fit, key: "↩", run: () => openViewer(index) },
+    { label: "Edit a copy…", icon: MI.edit, hidden: !pic || !it.path, run: () => openEditor({ hash: it.hash, path: it.path, width: it.width, height: it.height }) },
+    { label: "Copy picture", icon: MI.copy, hidden: !pic || !it.path, run: () => copyPicture({ hash: it.hash }) },
+    "-",
+    { label: state.selected.has(it.hash) ? "Deselect" : "Select", icon: MI.compare, key: "⌘-click", run: () => toggleSelect(it.hash, t) },
+    { label: mac ? "Show in Finder" : "Show in folder", icon: MI.finder, hidden: !it.path, run: () => api("reveal", { path: it.path }) },
+    { label: "Copy file path", icon: MI.path, hidden: !it.path, run: async () => (await copyText(it.path), toast("Path copied")) },
+    "-",
+    {
+      label: "Move to Trash…", icon: MI.trash, danger: true, hidden: !it.path, run: async () => {
+        if (await trashItems({ hashes: [it.hash] })) await afterTrash([it.hash], false);
+      },
+    },
+  ]);
+}
+// The web view's own menu (Download Image, Open in New Window…) has no place in the app;
+// it stays only where it helps: text fields and selected text.
+document.addEventListener("contextmenu", (e) => {
+  if (e.defaultPrevented || e.target.closest?.("input, textarea, [contenteditable]") || String(getSelection())) return;
+  e.preventDefault();
+});
 /* ---------- tag editing ---------- */
 let vocabulary = null;
 async function loadVocabulary() {
@@ -720,6 +883,9 @@ async function clearAll() {
 }
 /** File-type tags (from the extension), shown after the descriptive tags. */
 const FORMATS = new Set(["jpeg", "png", "gif", "heic", "webp", "avif", "tiff", "bmp", "svg", "raw", "mp4", "mov", "mkv", "webm", "avi", "3gp"]);
+/** Scene tags (src/scene.rs). The strip shows the first group; the rest stay searchable. */
+const SCENE_STRIP = ["outdoors", "indoors", "people photo", "place photo", "object photo", "animal photo", "graphic"];
+const SCENE_ALL = new Set([...SCENE_STRIP, "vertical", "horizontal", "square", "panoramic", "1 person", "2 people", "3+ people", "morning", "afternoon", "evening", "night time"]);
 async function loadTagStrip() {
   if (!WALL_VIEWS.slice(0, 3).includes(state.view)) {
     $("tagStrip").replaceChildren();
@@ -727,9 +893,24 @@ async function loadTagStrip() {
     return;
   }
   const [, tags] = await Promise.all([loadColorStrip(), api("tags").catch(() => [])]);
-  state.tagCounts = tags.filter((t) => !FORMATS.has(t.name));
+  state.tagCounts = tags.filter((t) => !FORMATS.has(t.name) && !SCENE_ALL.has(t.name));
   const strip = $("tagStrip");
   strip.replaceChildren();
+  // Scene first: indoors/outdoors and what kind of photo it is.
+  const scene = SCENE_STRIP.map((n) => tags.find((t) => t.name === n)).filter(Boolean);
+  if (scene.length) {
+    const g = el("span", "scene-group");
+    for (const t of scene) {
+      const on = state.special.tag === t.name;
+      g.append(tagChip(t.name, "scene" + (on ? " on" : ""), async () => {
+        state.special = on ? {} : { tag: t.name, label: t.name };
+        renderActiveFilters();
+        loadTagStrip();
+        await refresh();
+      }, t.count));
+    }
+    strip.append(g);
+  }
   // File types sit at the end of the colour row, so the tag strip keeps its two rows for meaning.
   const types = tags.filter((t) => FORMATS.has(t.name));
   if (types.length) {
@@ -1108,8 +1289,7 @@ async function openViewer(index) {
     video.poster = previewUrl(it.hash, { size: "large" });
     video.src = "/api/file?" + new URLSearchParams({ hash: it.hash });
     stage.append(video);
-    zoom.img = null;
-    zoom.s = 1;
+    zoom.attach(null);
     $("stage").classList.remove("zoomed");
   } else {
     // Cached thumbnail at once, then the 1600 px preview, then the original at full
@@ -1151,74 +1331,127 @@ function sharpOriginal(it) {
   const drawable = ["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "bmp", "tif", "tiff"].includes(ext);
   return drawable && Math.max(it.width || 0, it.height || 0) > 1600 && (it.width || 0) * (it.height || 0) <= 60e6 && (it.size || 0) <= 80e6;
 }
-/* Zoom and pan. Pinch, ⌘/Ctrl-scroll or +/− zoom around the pointer; double-click toggles
-   between fit and 2×; drag or scroll to pan while zoomed; 0 fits again. Past the preview's
-   sharpness the original file is loaded (formats the web view can draw). */
-const zoom = {
-  img: null,
-  item: null,
-  s: 1,
-  x: 0,
-  y: 0,
-  attach(img, item) {
-    Object.assign(this, { img, item, s: 1, x: 0, y: 0 });
-    this.apply(false);
-  },
-  reset() {
-    if (this.img) {
-      this.s = 1;
-      this.x = this.y = 0;
-      this.apply(true);
-    }
-  },
-  /** Scale by `f` keeping the stage point (cx, cy) fixed. */
-  by(f, cx, cy) {
+/** Zoom and pan of one element inside a box. Every zoom eases to its target around a fixed
+    screen point (the pointer), so mouse-wheel notches glide instead of jumping, and quick
+    notches add up. Used by the viewer and the editor. */
+class SmoothZoom {
+  constructor(box, { max = 12, onApply } = {}) {
+    Object.assign(this, { box, max, onApply, img: null, item: null, s: 1, x: 0, y: 0, anim: null, raf: 0 });
+    this.tick = this.tick.bind(this);
+  }
+  /** Where the zoom is heading (the current scale once it settles). */
+  get target() {
+    return this.anim ? this.anim.ts : this.s;
+  }
+  attach(img, item = null) {
+    cancelAnimationFrame(this.raf);
+    Object.assign(this, { img, item, s: 1, x: 0, y: 0, anim: null, raf: 0 });
+    this.apply();
+  }
+  rect() {
+    return this.box().getBoundingClientRect();
+  }
+  /** Keep the picture over the box: no panning past its edges. */
+  limit(s, x, y) {
+    const r = this.rect();
+    const mx = Math.max(0, (this.img.offsetWidth * s - r.width) / 2);
+    const my = Math.max(0, (this.img.offsetHeight * s - r.height) / 2);
+    return [Math.min(mx, Math.max(-mx, x)), Math.min(my, Math.max(-my, y))];
+  }
+  /** Ease to scale `ts`, keeping the screen point (cx, cy) still; `ms` 0 jumps there. */
+  to(ts, cx, cy, ms = 200) {
     if (!this.img) return;
-    const r = $("stageMedia").getBoundingClientRect();
+    const r = this.rect();
     if (cx === undefined) [cx, cy] = [r.left + r.width / 2, r.top + r.height / 2];
-    const next = Math.min(12, Math.max(1, this.s * f));
-    const k = next / this.s;
-    const ox = cx - (r.left + r.width / 2);
-    const oy = cy - (r.top + r.height / 2);
-    this.x = ox - (ox - this.x) * k;
-    this.y = oy - (oy - this.y) * k;
-    this.s = next;
-    this.apply(false);
-  },
+    ts = Math.min(this.max, Math.max(1, ts));
+    if (ts < 1.002) ts = 1;
+    const ox = cx - (r.left + r.width / 2), oy = cy - (r.top + r.height / 2);
+    const { s: s0, x: x0, y: y0 } = this;
+    const free = (s) => [ox - (ox - x0) * (s / s0), oy - (oy - y0) * (s / s0)];
+    const [fx, fy] = free(ts);
+    const [tx, ty] = ts === 1 ? [0, 0] : this.limit(ts, fx, fy);
+    // Past an edge the picture slides back in step with the zoom, never in a jump at the end.
+    this.anim = { s0, ts, free, dx: tx - fx, dy: ty - fy, t0: performance.now(), ms };
+    if (ms <= 0) this.tick(performance.now());
+    else if (!this.raf) this.raf = requestAnimationFrame(this.tick);
+  }
+  by(f, cx, cy, ms) {
+    this.to(this.target * f, cx, cy, ms);
+  }
+  reset(ms = 260) {
+    this.to(1, undefined, undefined, ms);
+  }
   pan(dx, dy) {
-    if (this.s <= 1) return;
-    this.x += dx;
-    this.y += dy;
-    this.apply(false);
-  },
-  apply(animate) {
-    const img = this.img;
-    if (!img) return;
-    if (this.s <= 1.001) this.s = 1;
-    // Keep the picture over the stage: no panning past its edges.
-    const w = img.offsetWidth * this.s;
-    const h = img.offsetHeight * this.s;
-    const r = $("stageMedia").getBoundingClientRect();
-    const mx = Math.max(0, (w - r.width) / 2);
-    const my = Math.max(0, (h - r.height) / 2);
-    this.x = this.s === 1 ? 0 : Math.min(mx, Math.max(-mx, this.x));
-    this.y = this.s === 1 ? 0 : Math.min(my, Math.max(-my, this.y));
-    img.style.transition = animate ? "transform 0.25s var(--ease)" : "none";
-    img.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.s})`;
-    $("stage").classList.toggle("zoomed", this.s > 1);
+    if (!this.img || this.target <= 1) return;
+    this.anim = null; // a pan ends a zoom where it is
+    [this.x, this.y] = this.limit(this.s, this.x + dx, this.y + dy);
+    this.apply();
+  }
+  tick(now) {
+    this.raf = 0;
+    const a = this.anim;
+    if (!a) return;
+    const p = a.ms > 0 ? Math.min(1, (now - a.t0) / a.ms) : 1;
+    const k = 1 - (1 - p) ** 3;
+    this.s = Math.exp(Math.log(a.s0) + (Math.log(a.ts) - Math.log(a.s0)) * k);
+    const [fx, fy] = a.free(this.s);
+    [this.x, this.y] = [fx + a.dx * k, fy + a.dy * k];
+    if (p >= 1) {
+      this.s = a.ts;
+      this.anim = null;
+      if (this.s === 1) this.x = this.y = 0;
+    }
+    this.apply();
+    if (this.anim) this.raf = requestAnimationFrame(this.tick);
+  }
+  apply() {
+    if (!this.img) return;
+    this.img.style.transition = "none";
+    this.img.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.s})`;
+    this.onApply?.(this);
+  }
+  /** After the window or the picture changes size. */
+  refit() {
+    if (!this.img) return;
+    [this.x, this.y] = this.s === 1 ? [0, 0] : this.limit(this.s, this.x, this.y);
+    this.apply();
+  }
+  /** Wheel and pinch: a mouse wheel zooms in eased steps around the pointer; a trackpad pinch
+      (a wheel with ctrlKey) follows the fingers; a two-finger swipe pans once zoomed in. */
+  wheel(e) {
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    if (e.ctrlKey) return this.by(Math.exp(-dy * 0.011), e.clientX, e.clientY, 70);
+    // A burst of wheel events is one gesture: decide mouse or trackpad from its first event.
+    const now = performance.now();
+    if (now - (this.wheelAt || 0) > 280)
+      this.mouse = e.deltaMode !== 0 || (e.deltaX === 0 && Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 40);
+    this.wheelAt = now;
+    if (this.mouse || e.metaKey) {
+      const step = this.mouse ? Math.sign(dy) * Math.min(0.4, 0.12 + Math.abs(dy) * 0.002) : dy * 0.008;
+      return this.by(Math.exp(-step), e.clientX, e.clientY, 220);
+    }
+    if (this.target > 1) this.pan(-e.deltaX, -e.deltaY);
+    else this.by(Math.exp(-dy * 0.006), e.clientX, e.clientY, 110);
+  }
+}
+/* The viewer's zoom. Pinch, the mouse wheel, ⌘-scroll or +/− zoom around the pointer;
+   double-click toggles between fit and 2×; drag or swipe to pan while zoomed; 0 fits again.
+   Past the preview's sharpness the original file is loaded (formats the web view can draw). */
+const zoom = new SmoothZoom(() => $("stage"), {
+  onApply(z) {
+    $("stage").classList.toggle("zoomed", z.target > 1);
     const pct = $("zoomPct");
-    if (pct) pct.textContent = this.s === 1 ? "Fit" : `${Math.round(this.s * 100)}%`;
+    if (pct) pct.textContent = `${Math.round(z.target * 100)}%`;
+    const img = z.img;
     // Shown larger than the 1600 px preview: switch to the original once.
-    if (this.s > 1.2 && !img.dataset.full && this.item?.kind === "image") {
+    if (z.target > 1.2 && !img.dataset.full && z.item?.kind === "image") {
       img.dataset.full = "1";
       const full = new Image();
-      full.onload = () => {
-        if (this.img === img) img.src = full.src;
-      };
-      full.src = "/api/file?" + new URLSearchParams({ hash: this.item.hash });
+      full.src = "/api/file?" + new URLSearchParams({ hash: z.item.hash });
+      full.decode().then(() => z.img === img && (img.src = full.src), () => {});
     }
   },
-};
+});
 function zoomBar() {
   const bar = el("div", "zoom-bar");
   const b = (label, title, fn) => {
@@ -1238,23 +1471,14 @@ function zoomBar() {
 }
 (() => {
   const stage = $("stage");
-  // Over the picture the wheel works like a map: a mouse wheel or a pinch zooms around the
-  // pointer; a two-finger trackpad swipe pans once zoomed in. The side panel scrolls as usual.
-  const mouseWheel = (e) => e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY));
+  // Over the picture the wheel works like a map (see SmoothZoom.wheel). The side panel
+  // scrolls as usual.
   stage.addEventListener(
     "wheel",
     (e) => {
       if (!zoom.img || !$("viewer").open) return;
       e.preventDefault();
-      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-      if (e.ctrlKey || e.metaKey) {
-        // Trackpad pinch arrives as a wheel with ctrlKey: small, smooth steps.
-        zoom.by(Math.exp(-dy * 0.012), e.clientX, e.clientY);
-      } else if (zoom.s > 1 && !mouseWheel(e)) {
-        zoom.pan(-e.deltaX, -e.deltaY);
-      } else {
-        zoom.by(Math.exp(-Math.max(-120, Math.min(120, dy)) * 0.0045), e.clientX, e.clientY);
-      }
+      zoom.wheel(e);
     },
     { passive: false },
   );
@@ -1283,10 +1507,10 @@ function zoomBar() {
       const d = Math.hypot(a.x - b.x, a.y - b.y);
       const cx = (a.x + b.x) / 2;
       const cy = (a.y + b.y) / 2;
-      zoom.by(d / pinch.d, cx, cy);
+      zoom.by(d / pinch.d, cx, cy, 0);
       zoom.pan(cx - pinch.cx, cy - pinch.cy);
       pinch = { d, cx, cy };
-    } else if (touches.size === 1 && zoom.s > 1) {
+    } else if (touches.size === 1 && zoom.target > 1) {
       zoom.pan(dx, dy);
     }
   });
@@ -1303,24 +1527,21 @@ function zoomBar() {
   stage.addEventListener("wheel", (e) => e.ctrlKey && (viaWheel = true), { passive: true });
   stage.addEventListener("gesturestart", (e) => {
     e.preventDefault();
-    base = zoom.s;
+    base = zoom.target;
   });
   stage.addEventListener("gesturechange", (e) => {
     e.preventDefault();
-    if (!viaWheel) zoom.by((base * e.scale) / zoom.s, e.clientX, e.clientY);
+    if (!viaWheel) zoom.to(base * e.scale, e.clientX, e.clientY, 0);
   });
   stage.addEventListener("gestureend", (e) => e.preventDefault());
   stage.addEventListener("dblclick", (e) => {
     if (!zoom.img || e.target !== zoom.img) return;
-    if (zoom.s > 1) zoom.reset();
-    else {
-      zoom.by(2, e.clientX, e.clientY);
-      zoom.img.style.transition = "transform 0.25s var(--ease)";
-    }
+    if (zoom.target > 1) zoom.reset();
+    else zoom.to(2, e.clientX, e.clientY, 280);
   });
   let drag = null;
   stage.addEventListener("mousedown", (e) => {
-    if (zoom.s > 1 && e.target === zoom.img && e.button === 0) {
+    if (zoom.target > 1 && e.target === zoom.img && e.button === 0) {
       drag = { x: e.clientX, y: e.clientY, moved: false };
       stage.classList.add("panning");
       e.preventDefault();
@@ -1336,7 +1557,27 @@ function zoomBar() {
     drag = null;
     stage.classList.remove("panning");
   });
-  window.addEventListener("resize", () => zoom.img && zoom.apply(false));
+  window.addEventListener("resize", () => zoom.refit());
+  // Right-click on the picture.
+  stage.addEventListener("contextmenu", (e) => {
+    const it = state.viewerItem;
+    if (!it || !e.target.closest("img, video")) return;
+    const pic = it.kind !== "video";
+    const mac = /Mac/.test(navigator.platform);
+    contextMenu(e, [
+      { label: "Copy picture", icon: MI.copy, key: "⌘C", hidden: !pic || !it.path, run: () => copyPicture({ hash: it.hash }) },
+      { label: "Edit a copy…", icon: MI.edit, key: "E", hidden: !pic || !it.path, run: () => state.viewerKeys.e?.() },
+      "-",
+      { label: "Zoom in", icon: MI.zin, key: "+", hidden: !pic, run: () => zoom.by(1.5, e.clientX, e.clientY) },
+      { label: "Zoom out", icon: MI.zout, key: "−", hidden: !pic, disabled: zoom.target <= 1, run: () => zoom.by(1 / 1.5) },
+      { label: "Fit to window", icon: MI.fit, key: "0", hidden: !pic, disabled: zoom.target <= 1, run: () => zoom.reset() },
+      "-",
+      { label: mac ? "Show in Finder" : "Show in folder", icon: MI.finder, hidden: !it.path, run: () => api("reveal", { path: it.path }) },
+      { label: "Copy file path", icon: MI.path, hidden: !it.path, run: async () => (await copyText(it.path), toast("Path copied")) },
+      "-",
+      { label: "Move to Trash…", icon: MI.trash, key: "⌘⌫", danger: true, hidden: !it.path, run: () => state.viewerKeys.trash?.() },
+    ]);
+  });
 })();
 /** Short quality label from pixel size, by the longer side (same rule as the library tags). */
 function quality(w, h) {
@@ -1414,16 +1655,26 @@ async function renderPanel(hash) {
   // Tags: every chip can be removed (a wrong AI guess included), and removals stick.
   const tagSec = section("Tags");
   const chips = el("div", "chips");
-  const order = { user: 0, ai: 1, "event-inferred": 2, format: 3, metadata: 4 };
+  const order = { user: 0, ai: 1, "event-inferred": 2, scene: 3, format: 4, metadata: 5 };
+  // Grouped so a detailed set stays readable: what it shows, the scene, the file.
+  const groups = { scene: el("div", "chips"), content: chips, format: el("div", "chips") };
+  const SCENE_HELP = {
+    indoors: "Indoors or outdoors, from the picture (97% right on a scene benchmark)",
+    outdoors: "Indoors or outdoors, from the picture (97% right on a scene benchmark)",
+    graphic: "A graphic, logo or illustration rather than a photograph",
+    "1 person": "Counted from the faces found", "2 people": "Counted from the faces found", "3+ people": "Counted from the faces found",
+    morning: "From the time the camera recorded", afternoon: "From the time the camera recorded", evening: "From the time the camera recorded", "night time": "From the time the camera recorded",
+    vertical: "Shape of the picture", horizontal: "Shape of the picture", square: "Shape of the picture", panoramic: "Shape of the picture",
+  };
   // File facts (size band, orientation, date) live under Details; colours have their own row.
   const tags = [...a.tags].filter((t) => t.name !== "no detected faces" && t.source !== "metadata" && t.source !== "color" && t.source !== "place").sort((x, y) => (order[x.source] ?? 5) - (order[y.source] ?? 5) || y.confidence - x.confidence);
   for (const t of tags) {
-    const kind = t.source === "user" ? "user" : t.source === "format" ? "format" : t.source === "event-inferred" ? "event" : "";
+    const kind = t.source === "user" ? "user" : t.source === "format" ? "format" : t.source === "event-inferred" ? "event" : t.source === "scene" ? "scene" : "";
     const chip = tagChip(t.name, kind, () => {
       $("viewer").close();
       return filterBy({ tag: t.name, label: t.name });
     });
-    chip.title = t.source === "ai" ? `Found by on-device AI (${Math.round(t.confidence * 100)}% sure)` : t.source === "user" ? "Added by you" : t.source === "format" ? "File type" : "From the event";
+    chip.title = t.source === "ai" || t.source === "detail" ? `Found by on-device AI (${Math.round(t.confidence * 100)}% sure)` : t.source === "user" ? "Added by you" : t.source === "format" ? "File type" : t.source === "scene" ? SCENE_HELP[t.name] || "What kind of photo it is (94% right on a benchmark)" : "From the event";
     const x = el("span", "x", "×");
     x.setAttribute("role", "button");
     x.title = `Remove “${t.name}”`;
@@ -1433,7 +1684,7 @@ async function renderPanel(hash) {
       await editTags({ remove: [t.name] }, [hash]);
     });
     chip.append(x);
-    chips.append(chip);
+    (t.source === "scene" ? groups.scene : t.source === "format" ? groups.format : chips).append(chip);
   }
   const add = el("form", "add-tag");
   const input = el("input");
@@ -1451,7 +1702,13 @@ async function renderPanel(hash) {
     if (!names.length) return;
     await editTags({ add: names }, [hash]);
   });
-  tagSec.append(chips, add);
+  const labelled = (name, box) => {
+    if (!box.childElementCount) return [];
+    const wrap = el("div", "tag-group");
+    wrap.append(el("span", "tag-group-label", name), box);
+    return [wrap];
+  };
+  tagSec.append(...labelled("In the picture", chips), ...labelled("Scene", groups.scene), ...labelled("File", groups.format), add);
   panel.append(tagSec);
 
   // People
@@ -1532,6 +1789,35 @@ async function renderPanel(hash) {
     ps.append(faces);
     if (a.faces.length > 1) ps.append(el("p", "note face-hint", "Drag a face onto another to merge them into one person."));
     panel.append(ps);
+  }
+
+  // Text read in the picture (searchable, never tags)
+  if ((a.text || "").trim()) {
+    const lines = a.text.split("\n").filter((l) => l.trim());
+    const first = lines[0].length > 28 ? lines[0].slice(0, 27) + "…" : lines[0];
+    const tf = fold("text", "Text in the picture", lines.length > 1 ? `${first} +${lines.length - 1}` : first);
+    const box = el("div", "ocr-text");
+    // Words of the current search are marked, so it's clear why this picture matched.
+    const terms = (state.q || "").toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+    for (const line of lines) {
+      const p = el("p");
+      if (!terms.length) p.textContent = line;
+      else
+        for (const part of line.split(/([\p{L}\p{N}]+)/u)) {
+          const hit = part && terms.some((t) => part.toLowerCase().startsWith(t));
+          p.append(hit ? el("mark", "", part) : document.createTextNode(part));
+        }
+      box.append(p);
+    }
+    const copy = el("button", "mini", "Copy text");
+    copy.type = "button";
+    copy.onclick = guard(async () => {
+      await copyText(lines.join("\n"));
+      toast("Text copied");
+    });
+    tf.append(box, el("div", "ocr-foot", ""), copy);
+    tf.querySelector(".ocr-foot").append(el("span", "note", "Read on this Mac. Search finds any of these words."));
+    panel.append(tf);
   }
 
   // Details
@@ -1648,9 +1934,21 @@ async function renderPanel(hash) {
   const where0 = (present[0]?.path || a.paths[0]?.path || "").split("/").slice(-2, -1)[0] || "";
   const files = fold("files", a.paths.length > 1 ? `Stored in ${a.paths.length} places` : "Stored at", where0);
   const paths = el("div", "paths");
+  const onDiskN = a.paths.filter((p) => p.present).length;
   for (const p of a.paths) {
     const row = el("div");
     row.append(el("span", "dot" + (p.present ? "" : " gone")), el("span", "", p.path + (p.present ? "" : " (no longer there)")));
+    if (p.present && onDiskN > 1) {
+      const t = el("button", "path-trash");
+      t.type = "button";
+      t.title = "Move this copy to the Trash";
+      t.setAttribute("aria-label", "Move this copy to the Trash");
+      t.append(svg('<path d="M4 7h16M10 11v6M14 11v6M5.5 7l1 12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2l1-12M9 7V4.5h6V7"/>'));
+      t.onclick = guard(async () => {
+        if (await trashItems({ paths: [p.path] })) await renderPanel(hash);
+      });
+      row.append(t);
+    }
     paths.append(row);
   }
   files.append(paths);
@@ -1679,6 +1977,7 @@ async function renderPanel(hash) {
     select: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
     finder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
     verify: '<path d="M12 3.5 5 6.5v5c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9v-5z"/><path d="m9 12 2 2 4-4"/>',
+    trash: '<path d="M4 7h16M10 11v6M14 11v6M5.5 7l1 12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2l1-12M9 7V4.5h6V7"/>',
     again: '<path d="M4.5 12a7.5 7.5 0 0 1 12.8-5.3L19.5 9"/><path d="M19.5 4.5V9H15"/><path d="M19.5 12a7.5 7.5 0 0 1-12.8 5.3L4.5 15"/><path d="M4.5 19.5V15H9"/>',
   };
   const mk = (label, fn, cls = "quiet", icon) => {
@@ -1691,6 +1990,7 @@ async function renderPanel(hash) {
   };
   const onDisk = a.paths.find((x) => x.present);
   state.viewerKeys = {};
+  state.viewerItem = { hash, kind: a.kind, path: onDisk?.path || "", width: a.width, height: a.height };
   if (a.kind !== "video" && onDisk) {
     state.viewerKeys.e = () => openEditor({ hash, path: onDisk.path, width: a.width, height: a.height });
     const b = mk("Edit", state.viewerKeys.e, "primary edit-btn", "edit");
@@ -1723,8 +2023,56 @@ async function renderPanel(hash) {
       toast("Queued for analysis");
     }, "quiet", "again"),
   );
+  if (onDisk) {
+    state.viewerKeys.trash = async () => {
+      if (await trashItems({ hashes: [hash], name: filename(onDisk.path) })) await afterTrash([hash], true);
+    };
+    const t = mk("Move to Trash", state.viewerKeys.trash, "quiet trash-btn", "trash");
+    t.title = "Move to Trash (⌘⌫)";
+    actions.append(t);
+  }
   act.append(actions);
   panel.append(act);
+}
+
+/* ---------- Move to Trash ---------- */
+/** Confirm, then move files to the system Trash. `hashes`: every copy of those items;
+    `paths`: single copies. Returns true when something was moved. */
+async function trashItems({ hashes = [], paths = [], name = "" }) {
+  const plan = await api("trash", { hashes, paths });
+  const n = plan.files.length;
+  const lib = plan.protected.length ? ` ${plan.protected.length === 1 ? "One copy is" : `${plan.protected.length} copies are`} inside a Photos or Photo Booth library and stays there; remove it in that app.` : "";
+  if (!n) {
+    toast(lib.trim() || "Nothing to move: the files are no longer on disk.");
+    return false;
+  }
+  const items = new Set(plan.files.map((f) => f.hash)).size;
+  const title = n === 1 ? `Move “${name || filename(plan.files[0].path)}” to the Trash?` : items === 1 ? `Move all ${n} copies to the Trash?` : `Move ${n} files to the Trash?`;
+  const copies = items === 1 && n > 1 ? `It is stored in ${n} places; every copy goes. ` : items > 1 && n > items ? `${items} items, ${n} files including copies. ` : "";
+  const body = `${copies}${size(plan.bytes)} will be moved to the Trash. You can put ${n === 1 ? "it" : "them"} back from there until the Trash is emptied; names and tags are kept.${lib}`;
+  if (!(await ask(title, body, "Move to Trash", true))) return false;
+  const r = await api("trash", { hashes, paths, execute: true });
+  if (r.failed.length) toast(`${r.trashed} moved to the Trash; ${r.failed.length} couldn't be: ${r.failed[0].error}`);
+  else toast(r.trashed === 1 ? "Moved to the Trash" : `${r.trashed} files moved to the Trash`);
+  return r.trashed > 0;
+}
+/** After items left the library: drop them from the wall and the viewer. */
+async function afterTrash(hashes, fromViewer) {
+  const gone = new Set(hashes);
+  for (const h of gone) {
+    document.querySelector(`.tile[data-hash="${h}"]`)?.remove();
+    state.selected.delete(h);
+  }
+  updateSelection();
+  if (fromViewer) {
+    const i = state.viewerIndex;
+    const still = await api("detail?hash=" + encodeURIComponent(hashes[0])).catch(() => null);
+    if (still && still.paths?.some((p) => p.present)) return renderPanel(hashes[0]);
+    state.items.splice(i, 1);
+    if (state.items.length) await openViewer(Math.min(i, state.items.length - 1));
+    else $("viewer").close();
+  } else state.items = state.items.filter((x) => !gone.has(x.hash));
+  status();
 }
 
 /* ---------- settings ---------- */
@@ -1813,6 +2161,7 @@ async function renderDiagnostics() {
   add("Files on disk", s.files.toLocaleString());
   add("Unique items", s.assets.toLocaleString());
   add("Analysed", `${s.ai_done.toLocaleString()} of ${s.assets.toLocaleString()}`);
+  if (v.text) add("Text read", v.text.available ? `${v.text.read.toLocaleString()} of ${v.text.total.toLocaleString()} pictures` : "Model missing", v.text.available);
   add("Analysis errors", s.ai_errors.toLocaleString(), s.ai_errors === 0);
   const list = $("errorList");
   list.replaceChildren();
@@ -1983,18 +2332,29 @@ function planRows(rows, done) {
 
 /* ---------- instant search ---------- */
 const pal = { items: [], sel: 0, ctrl: null, q: "" };
+/** The last few searches, newest first; only RECENT_MAX are kept. */
+const RECENT_MAX = 4;
 function recent() {
   try {
-    return JSON.parse(localStorage.getItem("tagsRecent") || "[]");
+    const v = JSON.parse(localStorage.getItem("tagsRecent") || "[]");
+    return Array.isArray(v) ? v.slice(0, RECENT_MAX) : [];
   } catch {
     return [];
   }
 }
-function remember(q) {
-  if (!q) return;
+function saveRecent(list) {
   try {
-    localStorage.setItem("tagsRecent", JSON.stringify([q, ...recent().filter((x) => x !== q)].slice(0, 6)));
+    if (list.length) localStorage.setItem("tagsRecent", JSON.stringify(list.slice(0, RECENT_MAX)));
+    else localStorage.removeItem("tagsRecent");
   } catch {}
+}
+function remember(q) {
+  if (q) saveRecent([q, ...recent().filter((x) => x !== q)]);
+}
+function forget(q) {
+  saveRecent(q === undefined ? [] : recent().filter((x) => x !== q));
+  suggest();
+  $("pq").focus();
 }
 function openPalette() {
   const d = $("palette");
@@ -2044,10 +2404,27 @@ function renderPalette(d, q) {
   };
   if (d.recent?.length) {
     const g = group("Recent");
+    const clear = el("button", "p-clear", "Clear");
+    clear.type = "button";
+    clear.title = "Forget all recent searches";
+    clear.onclick = () => forget();
+    g.firstChild.append(clear);
     for (const r of d.recent) {
+      const row = el("div", "p-recent");
       const b = el("button", "p-row");
-      b.append(el("span", "", r));
-      g.append(add(b, () => { $("pq").value = r; suggest(); }));
+      b.append(svg('<circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2"/>'), el("span", "", r));
+      const x = el("button", "p-forget");
+      x.type = "button";
+      x.title = `Remove “${r}” from recent searches`;
+      x.setAttribute("aria-label", x.title);
+      x.append(svg('<path d="M7 7l10 10M17 7 7 17"/>'));
+      x.onclick = (e) => {
+        e.stopPropagation();
+        forget(r);
+      };
+      row.append(add(b, () => { $("pq").value = r; suggest(); }), x);
+      row.dataset.recent = r;
+      g.append(row);
     }
   }
   if (d.people.length) {
@@ -2120,6 +2497,17 @@ async function searchAll(q, openHash) {
 $("openSearch").onclick = openPalette;
 $("pq").addEventListener("input", suggest);
 $("pq").addEventListener("keydown", (e) => {
+  // ⇧⌫ on a highlighted recent search forgets it.
+  const cur = pal.items[pal.sel]?.node.closest?.(".p-recent");
+  if (e.key === "Backspace" && e.shiftKey && cur) {
+    e.preventDefault();
+    return forget(cur.dataset.recent);
+  }
+  if (e.key === "Escape") {
+    e.preventDefault();
+    $("palette").close();
+    return;
+  }
   if (e.key === "ArrowDown") { e.preventDefault(); select(pal.sel + 1); }
   else if (e.key === "ArrowUp") { e.preventDefault(); select(Math.max(0, pal.sel - 1)); }
   else if (e.key === "Enter") {
@@ -2314,6 +2702,7 @@ function renderPrefs() {
   );
   seg($("colorCopy"), [["hex", "Hex"], ["rgb", "RGB"], ["hsl", "HSL"], ["name", "Name"]], prefs.get("colorCopy", "hex"), (f) => prefs.set("colorCopy", f));
   $("experimental").checked = !!prefs.get("experimental", false);
+  api("autostart").then((r) => ($("autostart").checked = !!r.on)).catch(() => {});
 }
 $("experimental").onchange = () => {
   prefs.set("experimental", $("experimental").checked);
@@ -2405,14 +2794,20 @@ $("choose").onclick = guard(async () => {
   $("browseDialog").close();
   if (browseDone) await browseDone(browseAt.path);
 });
-$("startInstall").onclick = guard(async () => {
-  await api("autostart", { action: "install" });
-  toast("Tags will open when you log in");
-});
-$("startRemove").onclick = guard(async () => {
-  await api("autostart", { action: "remove" });
-  toast("Tags won't open at login");
-});
+$("autostart").onchange = async () => {
+  const box = $("autostart");
+  const on = box.checked;
+  box.disabled = true;
+  try {
+    await api("autostart", { action: on ? "install" : "remove" });
+    toast(on ? "Tags will open when you log in" : "Tags won't open at login");
+  } catch (e) {
+    box.checked = !on;
+    toast(e.message || String(e));
+  } finally {
+    box.disabled = false;
+  }
+};
 $("retry").onclick = guard(async () => {
   await api("retry-ai", {});
   toast("Failed items queued again");
@@ -2426,6 +2821,10 @@ $("clearSelection").onclick = () => {
   document.querySelectorAll(".tile.selected").forEach((t) => t.classList.remove("selected"));
   updateSelection();
 };
+$("trashSelected").onclick = guard(async () => {
+  const hashes = [...state.selected];
+  if (await trashItems({ hashes })) await afterTrash(hashes, false);
+});
 $("organize").onclick = () => {
   plan = null;
   $("plan").replaceChildren();
@@ -2478,13 +2877,13 @@ $("prevItem").onclick = () => step(-1);
 $("nextItem").onclick = () => step(1);
 $("viewer").addEventListener("close", () => {
   state.viewerIndex = -1;
-  zoom.img = null;
+  zoom.attach(null);
   $("stage").classList.remove("zoomed");
   $("stageMedia").replaceChildren();
 });
 // Escape while zoomed returns to fit first; a second Escape closes the viewer.
 $("viewer").addEventListener("cancel", (e) => {
-  if (zoom.s > 1) {
+  if (zoom.target > 1) {
     e.preventDefault();
     zoom.reset();
   }
@@ -2507,6 +2906,28 @@ document.addEventListener("keydown", (e) => {
     return;
   }
   const typingField = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
+  // ⌘⌫ (Delete on other systems): Move to Trash, always after a confirmation.
+  if (!typingField && !e.repeat && ((e.metaKey && e.key === "Backspace") || (!e.metaKey && !e.ctrlKey && e.key === "Delete")) && !document.querySelector("dialog.sheet[open]")) {
+    if ($("viewer").open && state.viewerKeys?.trash) {
+      e.preventDefault();
+      guard(state.viewerKeys.trash)();
+      return;
+    }
+    if (!document.querySelector("dialog[open]") && state.selected.size) {
+      e.preventDefault();
+      $("trashSelected").click();
+      return;
+    }
+  }
+  // ⌘C in the viewer copies the picture, unless some text is selected.
+  if ($("viewer").open && !typingField && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c" && !String(getSelection()) && !document.querySelector("dialog.sheet[open], dialog.editor[open]")) {
+    const it = state.viewerItem;
+    if (it?.path && it.kind !== "video") {
+      e.preventDefault();
+      guard(() => copyPicture({ hash: it.hash }))();
+      return;
+    }
+  }
   if ($("viewer").open && !typingField && !e.metaKey && !e.ctrlKey && !e.altKey && !document.querySelector("dialog.sheet[open]")) {
     const k = state.viewerKeys?.[e.key.toLowerCase()];
     if (k) {
@@ -2516,9 +2937,9 @@ document.addEventListener("keydown", (e) => {
     }
   }
   if ($("viewer").open && !typingField) {
-    if (zoom.s === 1 && e.key === "ArrowLeft") step(-1);
-    if (zoom.s === 1 && e.key === "ArrowRight") step(1);
-    if (zoom.s > 1 && e.key.startsWith("Arrow")) {
+    if (zoom.target === 1 && e.key === "ArrowLeft") step(-1);
+    if (zoom.target === 1 && e.key === "ArrowRight") step(1);
+    if (zoom.target > 1 && e.key.startsWith("Arrow")) {
       const d = 80;
       zoom.pan(e.key === "ArrowLeft" ? d : e.key === "ArrowRight" ? -d : 0, e.key === "ArrowUp" ? d : e.key === "ArrowDown" ? -d : 0);
     }
@@ -2527,9 +2948,9 @@ document.addEventListener("keydown", (e) => {
     if (e.key === "0") zoom.reset();
     return;
   }
-  // Instant search: Control-T (Mac), Command/Control-K anywhere, or "/" when not typing.
+  // Instant search: Command-T, Control-T, Command/Control-K anywhere, or "/" when not typing.
   const k = e.key.toLowerCase();
-  const combo = (e.ctrlKey && !e.metaKey && k === "t") || ((e.metaKey || e.ctrlKey) && k === "k");
+  const combo = (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (k === "t" || k === "k");
   if (combo || (e.key === "/" && !typingField && !document.querySelector("dialog[open]"))) {
     e.preventDefault();
     openPalette();
@@ -2634,7 +3055,7 @@ async function renderQueue() {
   const phase = paused ? "paused" : w.phase || "idle";
   const d = p.discovery || {};
   const indexLeft = q.index_pending, aiLeft = q.ai_pending || 0;
-  const label = { discovering: "Finding files", indexing: "Reading files", "AI tagging": "Tagging", idle: "Up to date", paused: "Paused", "waiting for resources": "Waiting for a quieter moment" }[phase] || phase;
+  const label = { discovering: "Finding files", indexing: "Reading files", "AI tagging": "Tagging", "reading text": "Reading text in pictures", idle: "Up to date", paused: "Paused", "waiting for resources": "Waiting for a quieter moment" }[phase] || phase;
   $("queueMeta").textContent = label;
 
   // Pipeline: three steps, each with its own count and pace.

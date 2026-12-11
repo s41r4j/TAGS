@@ -30,10 +30,13 @@ TEMPLATES = [
 
 
 def labels():
+    """LABELS, then PEOPLE_DETAILS (both in src/vocab.rs)."""
     src = (ROOT / "src/vocab.rs").read_text()
-    block = re.search(r"const LABELS:.*?=\s*&\[(.*?)\];", src, re.S).group(1)
-    block = re.sub(r"//[^\n]*", "", block)
-    out = re.findall(r'"([^"\n]+)"', block)
+    out = []
+    for name in ("LABELS", "PEOPLE_DETAILS"):
+        block = re.search(r"const " + name + r":.*?=\s*&\[(.*?)\];", src, re.S).group(1)
+        block = re.sub(r"//[^\n]*", "", block)
+        out += re.findall(r'"([^"\n]+)"', block)
     assert len(out) == len(set(out)), "duplicate labels"
     return out
 

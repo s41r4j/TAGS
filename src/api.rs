@@ -96,7 +96,7 @@ pub fn handle(st: &State, r: Req) -> Resp {
         };
         let response = match (get, path.as_str()) {
             (true, "/api/status") => {
-                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"data_dir":st.data,"version":env!("CARGO_PKG_VERSION"),"ai_assets":ai::available(&st.assets),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some()})
+                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"data_dir":st.data,"version":env!("CARGO_PKG_VERSION"),"ai_assets":ai::available(&st.assets),"text":crate::ocr::counts(&c).map(|(read,total)|json!({"read":read,"total":total,"available":crate::ocr::available(&st.assets)})).unwrap_or_default(),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some()})
             }
             (true, "/api/config") => {
                 let mut v = serde_json::to_value(st.config())?;
@@ -303,7 +303,7 @@ pub fn handle(st: &State, r: Req) -> Resp {
                 // Tags on the selected pictures, with how many of them carry each.
                 let hashes: Vec<String> = query(&u, "hashes").split(',').filter(|x| x.len() == 64).map(String::from).collect();
                 let mut counts: std::collections::BTreeMap<String, (i64, String)> = Default::default();
-                let mut s = c.prepare_cached("SELECT name, source FROM tags WHERE hash=?1 AND source IN ('ai','user','color','event-inferred','format','place') AND name NOT IN ('no detected faces')")?;
+                let mut s = c.prepare_cached("SELECT name, source FROM tags WHERE hash=?1 AND source IN ('ai','detail','user','color','event-inferred','format','place','scene') AND name NOT IN ('no detected faces')")?;
                 for h in &hashes {
                     for r in s.query_map([h], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
                         let (n, src) = r?;
@@ -319,6 +319,8 @@ pub fn handle(st: &State, r: Req) -> Resp {
                 // Everything Tags can recognise, plus tags people already use, for autocomplete.
                 let mut all: std::collections::BTreeSet<String> = crate::vocab::LABELS.iter().map(|x| x.to_string()).collect();
                 all.extend(crate::vocab::PARENTS.iter().map(|x| x.0.to_string()));
+                all.extend(crate::scene::TAGS.iter().map(|x| x.to_string()));
+                all.extend(crate::vocab::PEOPLE_DETAILS.iter().map(|x| x.to_string()));
                 for (n, _, _) in st.tags(&c)?.iter() {
                     all.insert(n.clone());
                 }
@@ -339,12 +341,12 @@ pub fn handle(st: &State, r: Req) -> Resp {
                 json!(rows.collect::<rusqlite::Result<Vec<_>>>()?)
             }
             (true, "/api/tags") => {
-                // The 40 most used descriptive tags, then every file type (they sort last).
+                // The 60 most used descriptive tags, then every file type (they sort last).
                 let all = st.tags(&c)?;
                 let (types, meaning): (Vec<_>, Vec<_>) = all.iter().partition(|(n, _, _)| db::FORMAT_TAGS.contains(&n.as_str()));
                 json!(meaning
                     .into_iter()
-                    .take(40)
+                    .take(60)
                     .chain(types)
                     .map(|(n, k, u)| json!({"name":n,"count":k,"user":u}))
                     .collect::<Vec<_>>())
@@ -358,11 +360,14 @@ pub fn handle(st: &State, r: Req) -> Resp {
                 } else {
                     let lower = q.to_lowercase();
                     let all = st.tags(&c)?;
+                    // The last word may also mean a tag ("outside" → outdoors).
+                    let last = lower.split_whitespace().last().unwrap_or("").to_string();
+                    let syn = crate::scene::synonyms(&last);
                     let tags: Vec<_> = all
                         .iter()
                         .filter(|(n, _, _)| {
                             let n = n.to_lowercase();
-                            n.starts_with(&lower) || n.split(' ').any(|w| w.starts_with(&lower))
+                            n.starts_with(&lower) || n.split(' ').any(|w| w.starts_with(&lower)) || syn.iter().any(|s| n == *s || n.split(' ').any(|w| w == *s))
                         })
                         .take(8)
                         .map(|(n, k, u)| json!({"name":n,"count":k,"user":u}))
@@ -439,6 +444,17 @@ pub fn handle(st: &State, r: Req) -> Resp {
                     )?;
                 }
                 json!({"ok":true})
+            }
+            // {"hashes":[...]} and/or {"paths":[...]}; "execute": true to move them, otherwise
+            // the list of files and their total size for the confirmation.
+            (false, "/api/trash") => {
+                let list = |k: &str| -> Vec<String> { v[k].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect() };
+                let plan = organize::trash_plan(&c, &list("hashes"), &list("paths"))?;
+                if v["execute"].as_bool().unwrap_or(false) {
+                    organize::trash(&c, &plan)?
+                } else {
+                    plan
+                }
             }
             (false, "/api/organize") => {
                 let cfg = st.config();
@@ -602,6 +618,14 @@ pub fn handle(st: &State, r: Req) -> Resp {
                 q
             }
             (true, "/api/edit/tools") => crate::tools::available(&st.assets),
+            (true, "/api/edit/progress") => crate::tools::progress(),
+            (true, "/api/edit/estimate") => {
+                let n = |k: &str| query(&u, k).parse::<u32>().unwrap_or(0);
+                match crate::tools::estimate(n("w"), n("h"), n("scale")) {
+                    Some((tiles, secs)) => json!({"ok": true, "tiles": tiles, "seconds": secs}),
+                    None => json!({"ok": false}),
+                }
+            }
             (false, "/api/inspect") => {
                 let h = strv(&v, "hash")?;
                 let p = PathBuf::from(db::best_path(&c, h)?);
@@ -631,6 +655,7 @@ pub fn handle(st: &State, r: Req) -> Resp {
                 crate::reveal(Path::new(p));
                 json!({"ok":true})
             }
+            (true, "/api/autostart") => json!({"on": crate::autostart_on()}),
             (false, "/api/autostart") => {
                 crate::autostart(strv(&v, "action")?)?;
                 json!({"ok":true})
@@ -671,6 +696,7 @@ fn edit_route(st: &State, c: &rusqlite::Connection, u: &url::Url, path: &str, b:
         return Err(anyhow!("Picture too large"));
     }
     match path {
+        "/api/edit/stop" => Ok(("application/json".into(), serde_json::to_vec(&json!({"stopping": crate::tools::stop()}))?)),
         "/api/edit/enhance" => {
             let scale = query(u, "scale").parse().unwrap_or(2);
             let im = crate::tools::decode(b)?;
@@ -679,6 +705,17 @@ fn edit_route(st: &State, c: &rusqlite::Connection, u: &url::Url, path: &str, b:
         "/api/edit/cutout" => {
             let im = crate::tools::decode(b)?;
             Ok(("image/png".into(), crate::tools::png(&crate::tools::cutout(&st.assets, &im)?)?))
+        }
+        "/api/edit/copy" => {
+            // The editor sends its picture; the viewer names an item and its file is copied.
+            let h = query(u, "hash");
+            let im = if b.is_empty() && !h.is_empty() {
+                crate::media::read_image(Path::new(&db::best_path(c, &h)?), &st.assets)?
+            } else {
+                crate::tools::decode(b).context("Expected a picture")?
+            };
+            crate::tools::copy_image(&im)?;
+            Ok(("application/json; charset=utf-8".into(), serde_json::to_vec(&json!({"ok":true,"width":im.width(),"height":im.height()}))?))
         }
         "/api/edit/save" => {
             let h = query(u, "hash");
@@ -700,7 +737,11 @@ fn edit_route(st: &State, c: &rusqlite::Connection, u: &url::Url, path: &str, b:
                 Some(t) => crate::tools::attach_exif(b, &t),
                 None => b.to_vec(),
             };
-            let out = crate::tools::save_beside(&orig, &bytes, ext, &query(u, "suffix"))?;
+            let out = if query(u, "to") == "chosen" {
+                crate::tools::save_as(&bytes, ext)?
+            } else {
+                crate::tools::save_beside(&orig, &bytes, ext, &query(u, "suffix"))?
+            };
             // The folder watcher indexes the new file when it's inside the library.
             let indexed = st.config().roots.iter().any(|r| out.starts_with(r));
             Ok((

@@ -359,6 +359,10 @@ fn skip(p: &Path, state: &State, cfg: &Config) -> bool {
         return true;
     }
     let n = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
+    // Linux desktops keep the Trash here (files moved there must not come back).
+    if n == "Trash" && p.parent().is_some_and(|x| x.ends_with(".local/share")) {
+        return true;
+    }
     if [
         ".git",
         "node_modules",
@@ -715,11 +719,15 @@ fn inner(state: &Arc<State>) -> Result<()> {
     let mut g = Governor::new();
     let mut last = Instant::now() - Duration::from_secs(3600);
     let mut engine: Option<ai::Engine> = None;
+    let mut reader: Option<crate::ocr::Reader> = None;
+    let mut ocr_retry = Instant::now() - Duration::from_secs(300);
+    let mut last_ocr = Instant::now();
     let mut ai_retry = Instant::now() - Duration::from_secs(300);
     let mut last_ai = Instant::now();
     let mut since_events = 0;
     let mut consolidated = false;
     let mut thumbs_done = false;
+    let mut scenes_done = false;
     let (tx, rx) = std::sync::mpsc::channel();
     use notify::Watcher;
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -747,6 +755,14 @@ fn inner(state: &Arc<State>) -> Result<()> {
         if state.stopping.load(Ordering::Relaxed) {
             break;
         }
+        // Scene tags for items analysed before they existed (indoors/outdoors, subject…). Reads
+        // only the database, so it runs right away rather than waiting for idle time.
+        if !scenes_done {
+            match crate::scene::backfill(&c, &state.assets, 200) {
+                Ok(0) | Err(_) => scenes_done = true,
+                Ok(_) => state.invalidate(),
+            }
+        }
         let cfg = state.config();
         let current = roots(&cfg);
         if watched != current {
@@ -770,6 +786,7 @@ fn inner(state: &Arc<State>) -> Result<()> {
             if let Some(e) = engine.as_mut() {
                 e.release();
             }
+            reader = None;
             state.status("paused", "", g.cpu, g.mem);
             thread::sleep(Duration::from_millis(400));
             continue;
@@ -791,11 +808,14 @@ fn inner(state: &Arc<State>) -> Result<()> {
             continue;
         }
         let queued = db::queue_len(&c)?;
-        let work_left = queued > 0 || (cfg.auto_ai && ai::available(&state.assets));
+        let work_left = queued > 0
+            || (cfg.auto_ai && ai::available(&state.assets))
+            || (cfg.read_text && crate::ocr::available(&state.assets) && crate::ocr::pending(&c).unwrap_or(false));
         if work_left && !g.allowed(state) {
             if let Some(e) = engine.as_mut() {
                 e.release();
             }
+            reader = None;
             state.status("waiting for resources", "", g.cpu, g.mem);
             thread::sleep(Duration::from_millis(800));
             continue;
@@ -852,6 +872,31 @@ fn inner(state: &Arc<State>) -> Result<()> {
                     e.release();
                 }
             }
+        }
+        // 4. Text in pictures, once every picture has its tags. One picture per pass, so a
+        // new folder or a pause still takes effect right away.
+        if cfg.read_text && crate::ocr::available(&state.assets) && ai::runtime_present(&state.assets) {
+            if reader.is_none() && ocr_retry.elapsed() > Duration::from_secs(120) {
+                ocr_retry = Instant::now();
+                ai::THREADS.store(cfg.ai_workers(), Ordering::Relaxed);
+                match crate::ocr::Reader::new(&state.assets) {
+                    Ok(r) => reader = Some(r),
+                    Err(e) => db::error(&c, "<Text reading setup>", &e.to_string()),
+                }
+            }
+            if let Some(r) = reader.as_mut() {
+                state.status("reading text", "", g.cpu, g.mem);
+                if crate::ocr::next(&c, r, &state.assets)?.is_some() {
+                    last_ocr = Instant::now();
+                    state.changed();
+                    continue;
+                }
+                if last_ocr.elapsed() > Duration::from_secs(15) {
+                    reader = None;
+                }
+            }
+        } else {
+            reader = None;
         }
         if since_events > 0 {
             events::correlate(&c, cfg.event_gap_minutes)?;

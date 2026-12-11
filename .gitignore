@@ -5,9 +5,18 @@
 /assets/models/*
 !/assets/models/README.md
 !/assets/models/labels.json
+!/assets/models/scene.json
+!/assets/models/ocr_dict.json
 /assets/manifest.json
 __pycache__/
 *.pyc
 *.part
 .DS_Store
 /assets/.downloads/
+
+# Film project (HyperFrames)
+/promo/node_modules/
+/promo/renders/
+/promo/.media/cache/
+/promo/.hyperframes/
+/promo/.media/audio/

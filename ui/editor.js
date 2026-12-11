@@ -5,19 +5,50 @@
    (Enhance, Remove background) replace the working picture and can be undone like any edit. */
 
 const ADJUST = [
-  ["exposure", "Exposure", -100, 100],
-  ["brightness", "Brightness", -100, 100],
-  ["contrast", "Contrast", -100, 100],
-  ["highlights", "Highlights", -100, 100],
-  ["shadows", "Shadows", -100, 100],
-  ["saturation", "Saturation", -100, 100],
-  ["warmth", "Warmth", -100, 100],
-  ["tint", "Tint", -100, 100],
-  ["sharpness", "Sharpness", 0, 100],
-  ["grain", "Grain", 0, 100],
-  ["vignette", "Vignette", 0, 100],
-  ["blur", "Blur", 0, 100],
+  ["exposure", "Exposure", -100, 100, "light"],
+  ["brightness", "Brightness", -100, 100, "light"],
+  ["contrast", "Contrast", -100, 100, "light"],
+  ["highlights", "Highlights", -100, 100, "light"],
+  ["shadows", "Shadows", -100, 100, "light"],
+  ["saturation", "Saturation", -100, 100, "colour"],
+  ["warmth", "Warmth", -100, 100, "colour"],
+  ["tint", "Tint", -100, 100, "colour"],
+  ["sharpness", "Sharpness", 0, 100, "detail"],
+  ["blur", "Blur", 0, 100, "detail"],
+  ["grain", "Grain", 0, 100, "detail"],
+  ["vignette", "Vignette", 0, 100, "detail"],
 ];
+const GROUPS = { light: "Light", colour: "Colour", detail: "Detail & effects" };
+const EICON = {
+  exposure: '<circle cx="12" cy="12" r="8.5"/><path d="M5.99 18.01 18.01 5.99"/><path d="M7 9.5h4M9 7.5v4M13.5 15h4"/>',
+  brightness: '<circle cx="12" cy="12" r="3.6"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6"/>',
+  contrast: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/>',
+  highlights: '<circle cx="12" cy="11" r="4"/><path d="M12 3v1.6M5.5 5.5l1.1 1.1M18.5 5.5l-1.1 1.1M3.5 11h1.6M18.9 11h1.6M4 19.5h16"/>',
+  shadows: '<path d="M19.5 14.6A8 8 0 1 1 9.4 4.5a6.4 6.4 0 0 0 10.1 10.1z"/>',
+  saturation: '<path d="M12 3.5c3 3.7 6 7.1 6 10.6a6 6 0 0 1-12 0c0-3.5 3-6.9 6-10.6z"/><path d="M9 14.5a3 3 0 0 0 3 3"/>',
+  warmth: '<path d="M10 4.8a2 2 0 0 1 4 0v9.1a4.2 4.2 0 1 1-4 0z"/><path d="M12 10v6.5"/>',
+  tint: '<circle cx="9" cy="10" r="5"/><circle cx="15" cy="14" r="5"/>',
+  sharpness: '<path d="M12 3.5 20.5 19h-17z"/><path d="M12 10v4.5"/>',
+  blur: '<circle cx="12" cy="12" r="8.5" stroke-dasharray="2.2 2.6"/><circle cx="12" cy="12" r="3.5"/>',
+  grain: '<circle cx="7" cy="7" r="1"/><circle cx="12" cy="9" r="1"/><circle cx="17" cy="6.5" r="1"/><circle cx="8" cy="13" r="1"/><circle cx="14.5" cy="13.5" r="1"/><circle cx="18" cy="17" r="1"/><circle cx="6.5" cy="18" r="1"/><circle cx="11.5" cy="17.5" r="1"/>',
+  vignette: '<rect x="3.5" y="5" width="17" height="14" rx="3"/><ellipse cx="12" cy="12" rx="5" ry="3.8"/>',
+  strength: '<path d="M4 17h16"/><path d="M4 17c3-9 13-9 16 0"/><path d="M12 17 15 11"/>',
+  straighten: '<path d="M3.5 16 20.5 8"/><path d="M4 20h16"/>',
+  thickness: '<path d="M4 7h16" stroke-width="1"/><path d="M4 12h16" stroke-width="2.2"/><path d="M4 17.5h16" stroke-width="3.4"/>',
+  auto: '<path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5l-1.8-5.8-5.7-1.9L10.2 9z"/>',
+  rotl: '<path d="M8 4 4 8l4 4"/><path d="M4 8h9a7 7 0 1 1-6.5 9.5"/>',
+  rotr: '<path d="m16 4 4 4-4 4"/><path d="M20 8h-9a7 7 0 1 0 6.5 9.5"/>',
+  flipx: '<path d="M12 3v18" stroke-dasharray="2 2"/><path d="M9 7 4 17h5z"/><path d="m15 7 5 10h-5z"/>',
+  flipy: '<path d="M3 12h18" stroke-dasharray="2 2"/><path d="M7 9 17 4v5z"/><path d="m7 15 10 5v-5z"/>',
+  pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
+  rect: '<rect x="4" y="5.5" width="16" height="13" rx="1.5"/>',
+  arrow: '<path d="M5 19 19 5"/><path d="M10 5h9v9"/>',
+  hide: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9.3h16M4 14.7h16M9.3 4v16M14.7 4v16"/>',
+  enhance: '<path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5l-1.8-5.8-5.7-1.9L10.2 9z"/><path d="M19 3v3M17.5 4.5h3"/>',
+  cutout: '<path d="M12 3.5a4 4 0 0 1 4 4c0 2.3-1.8 4.5-4 4.5s-4-2.2-4-4.5a4 4 0 0 1 4-4z"/><path d="M4.5 20.5c.8-4.2 3.9-6.5 7.5-6.5s6.7 2.3 7.5 6.5"/><path d="M3 3h3M18 3h3M3 3v3M21 3v3" />',
+  reset: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3L4.5 9"/><path d="M4.5 4.5V9H9"/>',
+};
+const eicon = (k) => svg(EICON[k] || "");
 const FILTERS = {
   none: { name: "Original" },
   vivid: { name: "Vivid", adj: { saturation: 35, contrast: 15 } },
@@ -81,8 +112,26 @@ function drawGeometry(ctx, st, outW, full) {
   ctx.rotate(a);
   ctx.scale(s * (st.flipX ? -1 : 1), s * (st.flipY ? -1 : 1));
   ctx.rotate((st.rot * Math.PI) / 2);
-  ctx.drawImage(b.img, -b.w / 2, -b.h / 2, b.w, b.h);
+  ctx.drawImage(viewOf(st, b), -b.w / 2, -b.h / 2, b.w, b.h);
   ctx.restore();
+}
+/** An AI result shown at less than full strength: blended with the picture it came from. */
+function viewOf(st, b) {
+  const mix = st.mix ?? 1;
+  if (!b.src || mix >= 1) return b.img;
+  if (b.view && b.viewMix === mix) return b.view;
+  const c = b.view || document.createElement("canvas");
+  c.width = b.w;
+  c.height = b.h;
+  const x = c.getContext("2d");
+  x.globalAlpha = 1;
+  x.imageSmoothingQuality = "high";
+  x.drawImage(b.src, 0, 0, b.w, b.h);
+  x.globalAlpha = mix;
+  x.drawImage(b.img, 0, 0);
+  b.view = c;
+  b.viewMix = mix;
+  return c;
 }
 function outputSize(st) {
   const [W, H] = frameOf(st);
@@ -300,19 +349,25 @@ function renderNow() {
     c.style.height = Math.round(b.h * k) + "px";
     c.getContext("2d").drawImage(b.img, 0, 0, c.width, c.height);
     $("edCrop").hidden = true;
+    $("edOrigTag").hidden = false;
     return;
   }
+  $("edOrigTag").hidden = true;
   const [W, H] = frameOf(st);
   const [ow, oh] = cropping ? [W, H] : outputSize(st);
   const [bw, bh] = stageBox();
   const k = Math.min(bw / ow, bh / oh, 1);
   const cssW = Math.max(1, Math.round(ow * k)), cssH = Math.max(1, Math.round(oh * k));
-  const dpr = Math.min(devicePixelRatio || 1, 2);
+  // Zoomed in, the preview is drawn with more pixels (up to the picture's own), so it stays sharp.
+  const zk = cropping ? 1 : Math.max(1, edZoom.target);
+  ed.drawnZoom = zk;
+  const dpr = Math.min(devicePixelRatio || 1, 2) * zk;
   let pw = Math.round(cssW * dpr), ph = Math.round(cssH * dpr);
-  const cap = 2600 / Math.max(pw, ph);
+  let cap = (zk > 1 ? 4096 : 2600) / Math.max(pw, ph);
+  if (zk > 1) cap = Math.min(cap, Math.max(ow / pw, 1 / zk));
   if (cap < 1) [pw, ph] = [Math.round(pw * cap), Math.round(ph * cap)];
   // Geometry is cached: dragging a slider only re-develops colours.
-  const key = JSON.stringify([st.base, st.rot, st.flipX, st.flipY, st.angle, cropping ? 0 : st.crop, pw, ph]);
+  const key = JSON.stringify([st.base, st.mix ?? 1, st.rot, st.flipX, st.flipY, st.angle, cropping ? 0 : st.crop, pw, ph]);
   if (!ed.geo || ed.geo.key !== key) {
     const g = document.createElement("canvas");
     g.width = pw;
@@ -331,6 +386,75 @@ function renderNow() {
   const live = ed.drawing ? [...st.marks, ed.drawing] : st.marks;
   if (!cropping && live.length) drawMarks(c, live);
   placeCropBox();
+  histogram();
+}
+/* ---------- histogram and Auto ---------- */
+let histAt = 0, histTimer = 0;
+function histogram() {
+  const hc = $("edHist");
+  if (!hc) return;
+  clearTimeout(histTimer);
+  const wait = 120 - (performance.now() - histAt);
+  if (wait > 0) return void (histTimer = setTimeout(histogram, wait));
+  histAt = performance.now();
+  const src = $("edCanvas");
+  const k = Math.min(1, 240 / Math.max(src.width, src.height));
+  const t = document.createElement("canvas");
+  t.width = Math.max(1, Math.round(src.width * k));
+  t.height = Math.max(1, Math.round(src.height * k));
+  t.getContext("2d").drawImage(src, 0, 0, t.width, t.height);
+  const d = t.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, t.width, t.height).data;
+  const bins = [new Float32Array(256), new Float32Array(256), new Float32Array(256)];
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 8) for (let c = 0; c < 3; c++) bins[c][d[i + c]]++;
+  const W = (hc.width = hc.offsetWidth * 2), H = (hc.height = hc.offsetHeight * 2);
+  const x = hc.getContext("2d");
+  let max = 1;
+  for (const b of bins) for (let i = 2; i < 254; i++) max = Math.max(max, b[i]);
+  x.globalCompositeOperation = "lighter";
+  ["rgba(255,80,80,.55)", "rgba(80,220,120,.5)", "rgba(80,140,255,.6)"].forEach((col, c) => {
+    x.fillStyle = col;
+    x.beginPath();
+    x.moveTo(0, H);
+    for (let i = 0; i < 256; i++) x.lineTo((i / 255) * W, H - Math.min(1, Math.sqrt(bins[c][i] / max)) * (H - 4));
+    x.lineTo(W, H);
+    x.fill();
+  });
+}
+/** A gentle one-click correction from the picture's own tones. */
+function autoAdjust() {
+  const g = ed.geo?.canvas;
+  if (!g) return;
+  const k = Math.min(1, 320 / Math.max(g.width, g.height));
+  const t = document.createElement("canvas");
+  t.width = Math.max(1, Math.round(g.width * k));
+  t.height = Math.max(1, Math.round(g.height * k));
+  t.getContext("2d").drawImage(g, 0, 0, t.width, t.height);
+  const d = t.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, t.width, t.height).data;
+  const lum = [], chroma = [];
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 8) continue;
+    const [r, gg, b] = [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255];
+    lum.push(0.2126 * r + 0.7152 * gg + 0.0722 * b);
+    chroma.push(Math.max(r, gg, b) - Math.min(r, gg, b));
+  }
+  if (!lum.length) return;
+  lum.sort((a, b) => a - b);
+  const q = (p) => lum[Math.min(lum.length - 1, Math.floor(p * lum.length))];
+  const [lo, mid, hi] = [q(0.01), q(0.5), q(0.99)];
+  const sat = chroma.reduce((a, b) => a + b, 0) / chroma.length;
+  const clamp = (v, a, b) => Math.round(Math.max(a, Math.min(b, v)));
+  const a = {};
+  a.exposure = clamp((Math.log2(toLin(0.46) / Math.max(0.005, toLin(mid))) / 2) * 100 * 0.7, -45, 45);
+  a.contrast = clamp((0.85 - (hi - lo)) * 70, -10, 30);
+  a.shadows = lo < 0.04 ? clamp((0.04 - lo) * 500, 0, 25) : 0;
+  a.highlights = hi > 0.97 ? -clamp((hi - 0.97) * 900, 0, 30) : 0;
+  a.saturation = sat < 0.18 ? clamp((0.18 - sat) * 120, 0, 15) : 0;
+  a.warmth = 0;
+  for (const [key, v] of Object.entries(a)) if (v) ed.st.adj[key] = v; else delete ed.st.adj[key];
+  commit();
+  renderTab();
+  render();
+  toast("Auto adjusted. Fine-tune with the sliders, or ⌘Z to undo.");
 }
 
 /* ---------- history ---------- */
@@ -370,44 +494,100 @@ function syncBar() {
 }
 
 /* ---------- panel ---------- */
-function slider(label, value, lo, hi, onInput, onDone, fmt = (x) => (x > 0 ? "+" + x : String(x))) {
-  const row = el("label", "ed-slider");
-  const top = el("span", "ed-slider-top");
+function slider(label, value, lo, hi, onInput, onDone, fmt = (x) => (x > 0 ? "+" + x : String(x)), icon = "", rest = lo < 0 ? 0 : lo) {
+  const row = el("label", "ed-slider" + (lo < 0 ? " bipolar" : ""));
   const out = el("output", "", fmt(value));
-  top.append(el("span", "", label), out);
   const r = Object.assign(document.createElement("input"), { type: "range", min: lo, max: hi, step: 1, value });
+  const paint = () => {
+    const v = Number(r.value);
+    const pos = (x) => ((x - lo) / (hi - lo)) * 100 + "%";
+    const [a, b] = v < rest ? [pos(v), pos(rest)] : [pos(rest), pos(v)];
+    r.style.setProperty("--a", a);
+    r.style.setProperty("--b", b);
+    row.classList.toggle("changed", v !== rest);
+  };
   r.oninput = () => {
     out.textContent = fmt(Number(r.value));
+    paint();
     onInput(Number(r.value));
   };
   r.onchange = onDone;
   // Double-click a slider to reset it.
   row.ondblclick = () => {
-    r.value = lo < 0 ? 0 : lo;
+    r.value = rest;
     r.oninput();
     onDone();
   };
-  row.append(top, r);
+  row.title = "Double-click to reset";
+  row.append(icon ? eicon(icon) : el("span"), el("span", "lbl", label), out, r);
+  paint();
   return row;
 }
+function edTile(label, icon, on, fn) {
+  const b = el("button", "ed-tile" + (on ? " on" : ""));
+  b.type = "button";
+  b.append(typeof icon === "string" ? eicon(icon) : icon, el("span", "", label));
+  b.onclick = fn;
+  return b;
+}
+function pill(label, icon, fn, cls = "") {
+  const b = el("button", "ed-pill " + cls);
+  b.type = "button";
+  if (icon) b.append(eicon(icon));
+  b.append(el("span", "", label));
+  b.onclick = fn;
+  return b;
+}
+const TAB_NAMES = { adjust: "Adjust", filters: "Filters", crop: "Crop & rotate", markup: "Markup", ai: "AI tools" };
 function renderTab() {
   document.querySelectorAll("#edTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === ed.tab));
   const body = $("edBody");
   const st = ed.st;
   body.replaceChildren();
   $("edNote").textContent = "";
+  $("edPanelTitle").textContent = TAB_NAMES[ed.tab];
+  const act = $("edPanelAct");
+  act.replaceChildren();
   $("edWrap").classList.toggle("marking", ed.tab === "markup");
+  $("edZoomBar").hidden = ed.tab === "crop";
+  const redraw = () => {
+    commit();
+    renderTab();
+    render();
+  };
   if (ed.tab === "adjust") {
-    for (const [k, label, lo, hi] of ADJUST) {
-      if (k === "sharpness") body.append(el("div", "ed-sep"));
-      body.append(
-        slider(label, st.adj[k] || 0, lo, hi, (x) => {
-          st.adj[k] = x;
-          render();
-        }, commit),
-      );
+    act.append(pill("Auto", "auto", autoAdjust, "accent"));
+    const hist = el("div", "ed-hist");
+    const hc = document.createElement("canvas");
+    hc.id = "edHist";
+    hist.append(hc);
+    body.append(hist);
+    for (const [g, gname] of Object.entries(GROUPS)) {
+      const box = el("div", "ed-group");
+      const head = el("div", "ed-group-head");
+      head.append(el("h4", "", gname));
+      const keys = ADJUST.filter((x) => x[4] === g).map((x) => x[0]);
+      if (keys.some((k) => st.adj[k])) {
+        const r = el("button", "ed-link", "Reset");
+        r.type = "button";
+        r.onclick = () => {
+          keys.forEach((k) => delete st.adj[k]);
+          redraw();
+        };
+        head.append(r);
+      }
+      box.append(head);
+      for (const [k, label, lo, hi] of ADJUST.filter((x) => x[4] === g)) {
+        box.append(
+          slider(label, st.adj[k] || 0, lo, hi, (x) => {
+            st.adj[k] = x;
+            render();
+          }, commit, undefined, k),
+        );
+      }
+      body.append(box);
     }
-    $("edNote").textContent = "Double-click a slider to reset it.";
+    requestAnimationFrame(histogram);
   } else if (ed.tab === "filters") {
     const grid = el("div", "ed-filters");
     const thumbSrc = filterThumbSource();
@@ -422,77 +602,67 @@ function renderTab() {
       b.append(c, el("span", "", f.name));
       b.onclick = () => {
         st.filter = id;
-        commit();
-        renderTab();
-        render();
+        redraw();
       };
       grid.append(b);
     }
     body.append(grid);
     $("edNote").textContent = "Filters add to your adjustments.";
   } else if (ed.tab === "crop") {
-    const ratios = [["Free", 0], ["Original", -1], ["Square", 1], ["4:5", 4 / 5], ["3:2", 3 / 2], ["16:9", 16 / 9], ["9:16", 9 / 16]];
-    const seg = el("div", "ed-chips");
+    act.append(pill("Reset", "reset", () => {
+      Object.assign(st, { rot: 0, flipX: false, flipY: false, angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 } });
+      ed.aspect = 0;
+      ed.geo = null;
+      redraw();
+    }));
+    const ratioIcon = (r) => {
+      const i = el("i", "ed-ratio");
+      const [w, h] = r > 0 ? (r >= 1 ? [18, 18 / r] : [18 * r, 18]) : [18, 13];
+      Object.assign(i.style, { width: w + "px", height: h + "px", borderStyle: r === 0 ? "dashed" : "solid" });
+      return i;
+    };
+    const ratios = [["Free", 0], ["Original", -1], ["Square", 1], ["4:5", 4 / 5], ["3:2", 3 / 2], ["16:9", 16 / 9], ["9:16", 9 / 16], ["5:4", 5 / 4]];
+    const grid = el("div", "ed-tiles");
     for (const [name, r] of ratios) {
-      const b = el("button", "mini" + (ed.aspect === r ? " on" : ""), name);
-      b.type = "button";
-      b.onclick = () => {
+      const ir = r === -1 ? ed.bases[st.base].w / ed.bases[st.base].h : r;
+      grid.append(edTile(name, ratioIcon(ir), ed.aspect === r, () => {
         ed.aspect = r;
         if (r) fitAspect();
-        commit();
-        renderTab();
-        render();
-      };
-      seg.append(b);
+        redraw();
+      }));
     }
-    body.append(el("h4", "", "Aspect"), seg);
-    const turns = el("div", "ed-chips");
-    const act = (label, fn) => {
-      const b = el("button", "mini", label);
-      b.type = "button";
-      b.onclick = () => {
-        fn();
-        ed.geo = null;
-        commit();
-        renderTab();
-        render();
-      };
-      return b;
-    };
+    body.append(el("h4", "", "Aspect ratio"), grid);
+    const turns = el("div", "ed-tiles");
+    const act2 = (label, icon, fn) => edTile(label, icon, false, () => {
+      fn();
+      ed.geo = null;
+      redraw();
+    });
     turns.append(
-      act("⟲ Rotate left", () => turn(-1)),
-      act("⟳ Rotate right", () => turn(1)),
-      act("⇋ Flip", () => (st.flipX = !st.flipX)),
-      act("⇵ Flip vertical", () => (st.flipY = !st.flipY)),
+      act2("Left", "rotl", () => turn(-1)),
+      act2("Right", "rotr", () => turn(1)),
+      act2("Flip", "flipx", () => (st.flipX = !st.flipX)),
+      act2("Flip ↕", "flipy", () => (st.flipY = !st.flipY)),
     );
-    body.append(el("h4", "", "Rotate"), turns);
+    body.append(el("h4", "", "Rotate & flip"), turns);
     body.append(
       slider("Straighten", st.angle, -45, 45, (x) => {
         st.angle = x;
         render();
-      }, commit, (x) => `${x > 0 ? "+" : ""}${x}°`),
+      }, commit, (x) => `${x > 0 ? "+" : ""}${x}°`, "straighten"),
     );
-    const reset = el("button", "mini", "Reset crop");
-    reset.type = "button";
-    reset.onclick = () => {
-      Object.assign(st, { rot: 0, flipX: false, flipY: false, angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 } });
-      ed.aspect = 0;
-      commit();
-      renderTab();
-      render();
-    };
-    body.append(el("div", "ed-sep"), reset);
     $("edNote").textContent = "Drag the frame or its corners. Straightening zooms in just enough to keep the corners filled.";
   } else if (ed.tab === "markup") {
-    const tools = el("div", "ed-chips");
-    for (const [id, name] of [["pen", "✎ Pen"], ["rect", "▭ Box"], ["arrow", "➚ Arrow"], ["blur", "▦ Hide area"]]) {
-      const b = el("button", "mini" + (ed.tool === id ? " on" : ""), name);
-      b.type = "button";
-      b.onclick = () => {
+    if (st.marks.length) act.append(pill(`Clear (${st.marks.length})`, "reset", () => {
+      st.marks = [];
+      redraw();
+    }));
+    const tools = el("div", "ed-tiles");
+    for (const [id, name, icon] of [["pen", "Pen", "pen"], ["rect", "Box", "rect"], ["arrow", "Arrow", "arrow"], ["blur", "Hide", "hide"]]) {
+      tools.append(edTile(name, icon, ed.tool === id, () => {
         ed.tool = id;
         renderTab();
-      };
-      tools.append(b);
+      }));
     }
     body.append(el("h4", "", "Tool"), tools);
     if (ed.tool !== "blur") {
@@ -512,42 +682,77 @@ function renderTab() {
       pick.oninput = () => (ed.color = pick.value);
       sw.append(pick);
       body.append(el("h4", "", "Colour"), sw);
-      body.append(slider("Thickness", ed.width, 1, 30, (x) => (ed.width = x), () => {}, String));
-    }
-    if (st.marks.length) {
-      const clear = el("button", "mini", `Clear markup (${st.marks.length})`);
-      clear.type = "button";
-      clear.onclick = () => {
-        st.marks = [];
-        commit();
-        renderTab();
-        render();
-      };
-      body.append(el("div", "ed-sep"), clear);
+      body.append(slider("Thickness", ed.width, 1, 30, (x) => (ed.width = x), () => {}, String, "thickness", 5));
     }
     $("edNote").textContent = ed.tool === "blur" ? "Drag over faces, plates or text to pixelate them." : "Draw on the picture.";
   } else if (ed.tab === "ai") {
-    const have = ed.tools || {};
-    const big = (label, sub, ok, fn) => {
-      const b = el("button", "ed-ai");
-      b.type = "button";
-      b.append(el("b", "", label), el("span", "", sub));
-      b.disabled = !ok;
-      b.onclick = guard(fn);
-      return b;
-    };
-    const [w, h] = outputSize(st);
-    const mp = (w * h) / 1e6;
-    body.append(
-      big("Enhance ×2", mp <= 2.1 ? "Sharper edges and less noise, twice the size. Best for small or soft pictures." : `For pictures up to 2.1 MP; this crop is ${mp.toFixed(1)} MP.`, have.enhance && mp <= 2.1, () => runAi("enhance", 2)),
-      big("Enhance ×4", mp <= 1 ? "Four times the size, for very small pictures." : `For pictures up to 1 MP; this crop is ${mp.toFixed(1)} MP.`, have.enhance && mp <= 1, () => runAi("enhance", 4)),
-      big("Remove background", "Keeps the main subject on a transparent background. Saves as PNG.", have.cutout, () => runAi("cutout")),
-    );
-    $("edNote").textContent = have.enhance || have.cutout
-      ? "Runs on this Mac only. Enhance invents fine detail, so it suits soft pictures more than sharp ones. Remove background takes about 10 seconds."
-      : "The AI models aren't installed. Run scripts/setup.sh to add them.";
+    renderAi(body);
   }
 }
+/* ---------- AI tab ---------- */
+const AI_SIZES = [[1, "Same size"], [2, "×2"], [4, "×4"]];
+function renderAi(body) {
+  const have = ed.tools || {};
+  const st = ed.st;
+  const [w, h] = outputSize(st);
+  const card = (icon, title, sub) => {
+    const c = el("div", "ed-card");
+    const head = el("div", "ed-card-head");
+    const t = el("div");
+    t.append(el("b", "", title), el("span", "", sub));
+    head.append(eicon(icon), t);
+    c.append(head);
+    return c;
+  };
+  // Enhance
+  const en = card("enhance", "Enhance", "Cleans up noise and blur and restores edges and lettering, with Real-ESRGAN. Best on soft, small or noisy pictures; on sharp photos it can smooth fine texture, so use Strength.");
+  const fits = (sc) => w * sc * h * sc <= 64e6;
+  if (!fits(ed.aiScale ?? 1)) ed.aiScale = 1;
+  const seg = el("div", "ed-seg");
+  for (const [sc, name] of AI_SIZES) {
+    const b = el("button", (ed.aiScale ?? 1) === sc ? "on" : "", name);
+    b.type = "button";
+    b.disabled = !fits(sc);
+    // The size is already written under the buttons; only explain a size that can't be made.
+    if (!fits(sc)) b.title = "Over 64 MP: crop first";
+    b.onclick = () => {
+      ed.aiScale = sc;
+      renderTab();
+    };
+    seg.append(b);
+  }
+  const sc = ed.aiScale ?? 1;
+  const est = el("span", "ed-est", `${(w * sc).toLocaleString()} × ${(h * sc).toLocaleString()}`);
+  api("edit/estimate?" + new URLSearchParams({ w, h, scale: sc }))
+    .then((r) => r.ok && (est.textContent = `${(w * sc).toLocaleString()} × ${(h * sc).toLocaleString()} · about ${dur(r.seconds)}`))
+    .catch(() => {});
+  const go = el("button", "primary ed-go", "Enhance");
+  go.type = "button";
+  go.disabled = !have.enhance || !fits(sc);
+  go.onclick = guard(() => runAi("enhance", sc));
+  en.append(seg, est, go);
+  const b = ed.bases[st.base];
+  if (b?.src && b.kind === "enhance") {
+    en.append(slider("Strength", Math.round((st.mix ?? 1) * 100), 0, 100, (x) => {
+      st.mix = x / 100;
+      render();
+    }, commit, (x) => x + "%", "strength", 100));
+  }
+  body.append(en);
+  // Remove background
+  const cut = card("cutout", "Remove background", "Keeps the main subject on a transparent background, with BiRefNet-lite. Saves as PNG.");
+  const ce = el("span", "ed-est", "About 10 s on this Mac");
+  const go2 = el("button", "primary ed-go", "Remove background");
+  go2.type = "button";
+  go2.disabled = !have.cutout;
+  go2.onclick = guard(() => runAi("cutout"));
+  cut.append(ce, go2);
+  body.append(cut);
+  $("edNote").textContent = have.enhance || have.cutout
+    ? "Runs on this Mac only, nothing is uploaded. You can stop it at any time, and ⌘Z undoes it."
+    : "The AI models aren't installed. Run scripts/setup.sh to add them.";
+}
+const dur = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
 function filterThumbSource() {
   // A centred square, so the swatches aren't squashed.
   const [ow, oh] = outputSize(ed.st);
@@ -700,42 +905,89 @@ function renderFull(withEdits = true) {
   return c;
 }
 const blobOf = (c, type, q) => new Promise((ok, no) => c.toBlob((b) => (b ? ok(b) : no(Error("The picture is too large to encode here."))), type, q));
-function busy(text) {
+function busy(text, opts = {}) {
   $("edBusy").hidden = !text;
   $("edBusyText").textContent = text || "";
-  for (const b of document.querySelectorAll("#editor button, #editor select")) b.disabled = !!text;
+  $("edBusySub").textContent = opts.sub || "";
+  $("edStop").hidden = !opts.stoppable;
+  $("edStop").disabled = false;
+  $("edStop").textContent = "Stop";
+  $("edProg").hidden = !opts.progress;
+  $("edProg").classList.toggle("indeterminate", opts.progress === "indeterminate");
+  $("edProgBar").style.width = "0";
+  for (const b of document.querySelectorAll("#editor button, #editor select")) if (b.id !== "edStop") b.disabled = !!text;
   if (!text) {
     syncBar();
     if (ed.open && ed.tab === "ai") renderTab();
   }
 }
-
-async function runAi(kind, scale = 2) {
-  busy(kind === "cutout" ? "Removing the background…" : `Enhancing ×${scale}…`);
+/** Follow the running AI job until it ends. */
+function watchJob(kind, expect) {
   const t0 = performance.now();
+  let alive = true;
+  const tick = async () => {
+    if (!alive) return;
+    const p = await api("edit/progress").catch(() => null);
+    if (!alive) return;
+    const secs = (performance.now() - t0) / 1000;
+    if (p?.running && p.total > 1) {
+      const f = p.done / p.total;
+      $("edProgBar").style.width = (f * 100).toFixed(1) + "%";
+      const left = f > 0.03 ? (secs / f) * (1 - f) : expect - secs;
+      $("edBusySub").textContent = p.stopping ? "Stopping…" : `${Math.round(f * 100)}% · ${dur(secs)} so far · about ${dur(Math.max(1, left))} left`;
+    } else {
+      $("edBusySub").textContent = p?.stopping ? "Stopping…" : `${dur(secs)} so far${expect ? ` · usually about ${dur(expect)}` : ""}`;
+    }
+    setTimeout(tick, 400);
+  };
+  tick();
+  return () => (alive = false);
+}
+async function runAi(kind, scale = 1) {
+  const [w, h] = outputSize(ed.st);
+  const est = kind === "enhance" ? await api("edit/estimate?" + new URLSearchParams({ w, h, scale })).catch(() => ({})) : { seconds: 10 };
+  busy(kind === "cutout" ? "Removing the background" : scale === 1 ? "Enhancing" : `Enhancing to ×${scale}`, {
+    stoppable: true,
+    progress: kind === "enhance" ? "bar" : "indeterminate",
+    sub: "Preparing…",
+  });
+  const t0 = performance.now();
+  const stopWatch = watchJob(kind, est.seconds || 0);
   try {
-    const src = await blobOf(renderFull(false), "image/png");
+    const srcCanvas = renderFull(false);
+    const src = await blobOf(srcCanvas, "image/png");
     const r = await fetch(`/api/edit/${kind}?` + new URLSearchParams({ scale }), { method: "POST", body: await src.arrayBuffer() });
-    if (!r.ok) throw Error((await r.json().catch(() => ({}))).error || "That didn't work.");
+    if (!r.ok) {
+      const msg = (await r.json().catch(() => ({}))).error || "That didn't work.";
+      if (msg === "Stopped") return toast("Stopped. Nothing was changed.");
+      throw Error(msg);
+    }
     const img = await createImageBitmap(await r.blob());
     const alpha = kind === "cutout" || ed.bases[ed.st.base].alpha;
-    ed.bases.push({ img, w: img.width, h: img.height, alpha });
+    ed.bases.push({ img, w: img.width, h: img.height, alpha, kind, src: kind === "enhance" ? srcCanvas : null });
     // The geometry is now part of the picture; adjustments and markup carry over.
-    Object.assign(ed.st, { base: ed.bases.length - 1, rot: 0, flipX: false, flipY: false, angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 } });
+    Object.assign(ed.st, { base: ed.bases.length - 1, mix: 1, rot: 0, flipX: false, flipY: false, angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 } });
     ed.geo = null;
     if (alpha) $("edFormat").value = "png";
     commit();
-    toast(`${kind === "cutout" ? "Background removed" : `Enhanced to ${img.width} × ${img.height}`} in ${((performance.now() - t0) / 1000).toFixed(1)} s. ⌘Z undoes it.`);
+    toast(`${kind === "cutout" ? "Background removed" : `Enhanced, ${img.width.toLocaleString()} × ${img.height.toLocaleString()}`} in ${dur((performance.now() - t0) / 1000)}.${kind === "enhance" ? " Lower Strength to keep more of the original texture." : ""}`);
   } finally {
+    stopWatch();
     busy("");
     renderTab();
     render();
   }
 }
-
-async function saveEdit() {
+/** Save the edited picture: next to the original, or (`as`) where the user picks. */
+async function saveEdit(as = false) {
   const fmt = $("edFormat").value;
   const png = fmt === "png";
+  if (as) {
+    if (!hasNative) return toast("Save as… needs the Tags app window.");
+    const name = (filename(ed.path).replace(/\.[^.]+$/, "") || "Picture") + " (edited)." + (png ? "png" : "jpg");
+    const dir = ed.path.replace(/[\\/][^\\/]*$/, "");
+    if (!(await native("pick-save", { title: "Save a copy", name, ext: png ? "png" : "jpg", dir }))) return;
+  }
   busy("Saving at full resolution…");
   try {
     let c = renderFull(true);
@@ -751,12 +1003,14 @@ async function saveEdit() {
       c = w;
     }
     const blob = await blobOf(c, png ? "image/png" : "image/jpeg", fmt === "jpg100" ? 1 : 0.95);
-    const r = await fetch("/api/edit/save?" + new URLSearchParams({ hash: ed.hash, ext: png ? "png" : "jpg", suffix: "edited" }), { method: "POST", body: await blob.arrayBuffer() });
+    const q = { hash: ed.hash, ext: png ? "png" : "jpg", suffix: "edited" };
+    if (as) q.to = "chosen";
+    const r = await fetch("/api/edit/save?" + new URLSearchParams(q), { method: "POST", body: await blob.arrayBuffer() });
     const v = await r.json().catch(() => ({}));
     if (!r.ok) throw Error(v.error || "Couldn't save.");
     ed.dirty = false;
     closeEditor(true);
-    toast(`Saved “${v.name}”${v.indexed ? " next to the original" : " in Pictures › Tags edits"}`, {
+    toast(`Saved “${v.name}”${as ? "" : v.indexed ? " next to the original" : " in Pictures › Tags edits"}`, {
       label: /Mac/.test(navigator.platform) ? "Show in Finder" : "Show",
       run: () => api("reveal", { path: v.path }),
     });
@@ -768,7 +1022,8 @@ async function saveEdit() {
 /* ---------- open / close ---------- */
 async function openEditor(item) {
   const d = $("editor");
-  Object.assign(ed, { open: true, hash: item.hash, bases: [], st: FRESH(), hist: [], fut: [], tab: "adjust", aspect: 0, geo: null, dirty: false, drawing: null });
+  Object.assign(ed, { open: true, hash: item.hash, path: item.path || "", bases: [], st: FRESH(), hist: [], fut: [], tab: "adjust", aspect: 0, geo: null, dirty: false, drawing: null, comparing: false });
+  edZoom.attach($("edWrap"));
   ed.ext = (item.path || "").split(".").pop().toLowerCase();
   $("edTitle").textContent = filename(item.path || "");
   $("edFormat").value = ["png", "gif", "bmp", "tif", "tiff"].includes(ed.ext) ? "png" : "jpg95";
@@ -803,7 +1058,9 @@ async function openEditor(item) {
   }
 }
 function closeEditor(force) {
-  if (!force && ed.dirty && performance.now() - ed.escAt > 2500) {
+  // Undone back to the start counts as no edits.
+  const changed = ed.dirty && ed.hist.length > 1 && ed.hist[ed.hist.length - 1] !== ed.hist[0];
+  if (!force && changed && performance.now() - ed.escAt > 2500) {
     ed.escAt = performance.now();
     toast("You have unsaved edits. Press Cancel or Esc again to discard them.");
     return false;
@@ -823,11 +1080,31 @@ function editorKey(e) {
     e.shiftKey ? editorRedo() : editorUndo();
     return true;
   }
-  if (mod && e.key.toLowerCase() === "s") {
-    e.preventDefault();
-    guard(saveEdit)();
+  if (e.key === "\\" && !e.repeat && !/input|select|textarea/i.test(e.target.tagName)) {
+    ed.comparing = true;
+    render();
+    addEventListener("keyup", function up(k) {
+      if (k.key !== "\\") return;
+      removeEventListener("keyup", up);
+      ed.comparing = false;
+      render();
+    });
     return true;
   }
+  if (mod && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    guard(() => saveEdit(e.shiftKey))();
+    return true;
+  }
+  const typing = /input|select|textarea/i.test(e.target.tagName);
+  if (mod && e.key.toLowerCase() === "c" && !typing && !String(getSelection())) {
+    e.preventDefault();
+    guard(copyEdited)();
+    return true;
+  }
+  if (mod && (e.key === "=" || e.key === "+")) return e.preventDefault(), zoomEditor(1.5), true;
+  if (mod && (e.key === "-" || e.key === "_")) return e.preventDefault(), zoomEditor(1 / 1.5), true;
+  if (mod && e.key === "0") return e.preventDefault(), edZoom.reset(), true;
   return ["ArrowLeft", "ArrowRight"].includes(e.key) || mod;
 }
 
@@ -835,6 +1112,8 @@ $("edTabs").onclick = (e) => {
   const t = e.target.closest("button")?.dataset.tab;
   if (!t || t === ed.tab) return;
   ed.tab = t;
+  // The crop frame works on the whole picture.
+  if (t === "crop") edZoom.reset(0);
   ed.geo = null;
   renderTab();
   render();
@@ -842,13 +1121,18 @@ $("edTabs").onclick = (e) => {
 $("edUndo").onclick = editorUndo;
 $("edRedo").onclick = editorRedo;
 $("edReset").onclick = () => {
-  const base = ed.st.base;
-  ed.st = { ...FRESH(), base };
+  // Back to the original picture: every adjustment, crop, markup and AI step (⌘Z brings them back).
+  ed.st = FRESH();
   ed.aspect = 0;
   commit();
   afterJump();
 };
-$("edSave").onclick = guard(saveEdit);
+$("edSave").onclick = guard(() => saveEdit(false));
+$("edStop").onclick = async () => {
+  $("edStop").disabled = true;
+  $("edStop").textContent = "Stopping…";
+  await fetch("/api/edit/stop", { method: "POST", body: new ArrayBuffer(0) }).catch(() => {});
+};
 $("edCancel").onclick = () => closeEditor(false);
 $("editor").addEventListener("cancel", (e) => {
   e.preventDefault();
@@ -867,4 +1151,140 @@ $("edCanvas").addEventListener("pointerdown", markStart);
 $("edCanvas").addEventListener("pointermove", markMove);
 $("edCanvas").addEventListener("pointerup", markEnd);
 $("edCanvas").addEventListener("pointercancel", markEnd);
-new ResizeObserver(() => ed.open && render()).observe($("edStage"));
+new ResizeObserver(() => {
+  if (!ed.open) return;
+  render();
+  requestAnimationFrame(() => edZoom.refit());
+}).observe($("edStage"));
+
+/* ---------- zoom, copy and the right-click menu ---------- */
+let sharpTimer = 0;
+const edZoom = new SmoothZoom(() => $("edStage"), {
+  max: 16,
+  onApply(z) {
+    const t = z.target;
+    $("edZoomPct").textContent = t === 1 ? "Fit" : `${Math.round(t * 100)}%`;
+    $("edZoomOut").disabled = t <= 1;
+    $("edStage").classList.toggle("zoomed", t > 1);
+    // Once the zoom settles, redraw with enough pixels for it.
+    clearTimeout(sharpTimer);
+    if (!z.anim && Math.abs(t - (ed.drawnZoom || 1)) > 0.05) sharpTimer = setTimeout(() => ed.open && render(), 90);
+  },
+});
+function zoomEditor(f, cx, cy) {
+  if (ed.tab === "crop" || ed.comparing) return;
+  edZoom.by(f, cx, cy);
+}
+$("edZoomIn").onclick = () => zoomEditor(1.5);
+$("edZoomOut").onclick = () => zoomEditor(1 / 1.5);
+$("edZoomPct").onclick = () => edZoom.reset();
+$("edStage").addEventListener(
+  "wheel",
+  (e) => {
+    if (!ed.open || !$("edBusy").hidden || e.target.closest(".ed-zoom")) return;
+    e.preventDefault();
+    if (ed.tab === "crop" || ed.comparing) return;
+    edZoom.wheel(e);
+  },
+  { passive: false },
+);
+// Pan a zoomed picture: drag it (except while drawing), drag with the middle button, or hold
+// Space and drag.
+let edPan = null, spaceDown = false;
+addEventListener("keydown", (e) => {
+  if (ed.open && e.code === "Space" && !/input|select|textarea|button/i.test(e.target.tagName)) {
+    spaceDown = true;
+    $("edStage").classList.add("can-pan");
+    e.preventDefault();
+  }
+});
+addEventListener("keyup", (e) => {
+  if (e.code === "Space") {
+    spaceDown = false;
+    $("edStage").classList.remove("can-pan");
+  }
+});
+$("edStage").addEventListener(
+  "pointerdown",
+  (e) => {
+    if (edZoom.target <= 1 || e.target.closest(".ed-zoom, .ed-crop, .ed-busy")) return;
+    const drawing = ed.tab === "markup" && e.button === 0 && !spaceDown;
+    if (!(e.button === 1 || (e.button === 0 && !drawing))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    edPan = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    $("edStage").setPointerCapture(e.pointerId);
+    $("edStage").classList.add("panning");
+  },
+  true,
+);
+$("edStage").addEventListener("pointermove", (e) => {
+  if (!edPan || e.pointerId !== edPan.id) return;
+  edZoom.pan(e.clientX - edPan.x, e.clientY - edPan.y);
+  edPan.x = e.clientX;
+  edPan.y = e.clientY;
+});
+for (const ev of ["pointerup", "pointercancel"])
+  $("edStage").addEventListener(ev, () => {
+    edPan = null;
+    $("edStage").classList.remove("panning");
+  });
+$("edCanvas").addEventListener("dblclick", (e) => {
+  if (ed.tab === "markup" || ed.tab === "crop") return;
+  if (edZoom.target > 1) edZoom.reset();
+  else edZoom.to(2, e.clientX, e.clientY, 280);
+});
+/** The edited picture, full size, on the clipboard. */
+async function copyEdited() {
+  if (!ed.bases.length) return;
+  busy("Copying…");
+  try {
+    const blob = await blobOf(renderFull(true), "image/png");
+    await copyPicture({ png: await blob.arrayBuffer() });
+  } finally {
+    busy("");
+  }
+}
+function geoEdit(fn) {
+  fn();
+  ed.geo = null;
+  commit();
+  renderTab();
+  render();
+}
+$("edStage").addEventListener("contextmenu", (e) => {
+  if (!ed.open || !ed.bases.length || !$("edBusy").hidden) return e.preventDefault();
+  const mac = /Mac/.test(navigator.platform);
+  const crop = ed.tab === "crop";
+  const tools = ed.tools || {};
+  contextMenu(e, [
+    { label: "Copy picture", icon: MI.copy, key: "⌘C", run: copyEdited },
+    { label: "Save copy", icon: MI.save, key: "⌘S", run: () => saveEdit(false) },
+    { label: "Save as…", icon: MI.saveas, key: "⇧⌘S", hidden: !hasNative, run: () => saveEdit(true) },
+    "-",
+    { label: "Undo", icon: MI.undo, key: "⌘Z", disabled: ed.hist.length < 2, run: editorUndo },
+    { label: "Redo", icon: MI.redo, key: "⇧⌘Z", disabled: !ed.fut.length, run: editorRedo },
+    { label: ed.comparing ? "Back to the edit" : "Show the original", icon: MI.compare, key: "\\", run: () => ((ed.comparing = !ed.comparing), render()) },
+    "-",
+    { label: "Zoom in", icon: MI.zin, key: "⌘+", hidden: crop, run: () => zoomEditor(1.5, e.clientX, e.clientY) },
+    { label: "Zoom out", icon: MI.zout, key: "⌘−", hidden: crop, disabled: edZoom.target <= 1, run: () => zoomEditor(1 / 1.5) },
+    { label: "Fit", icon: MI.fit, key: "⌘0", hidden: crop, disabled: edZoom.target <= 1, run: () => edZoom.reset() },
+    "-",
+    { label: "Rotate left", icon: MI.rotl, run: () => geoEdit(() => turn(-1)) },
+    { label: "Rotate right", icon: MI.rotr, run: () => geoEdit(() => turn(1)) },
+    { label: "Flip horizontally", icon: MI.flip, run: () => geoEdit(() => (ed.st.flipX = !ed.st.flipX)) },
+    { label: "Auto adjust", icon: MI.auto, run: () => (render(), requestAnimationFrame(autoAdjust)) },
+    "-",
+    {
+      label: "Enhance…", icon: MI.enhance, disabled: !tools.enhance, run: () => {
+        ed.tab = "ai";
+        renderTab();
+        render();
+      },
+    },
+    { label: "Remove background", icon: MI.cutout, disabled: !tools.cutout, run: () => runAi("cutout") },
+    "-",
+    { label: mac ? "Show original in Finder" : "Show original in folder", icon: MI.finder, hidden: !ed.path, run: () => api("reveal", { path: ed.path }) },
+    { label: "Undo every edit", icon: MI.reset, danger: true, disabled: ed.hist.length < 2, run: () => $("edReset").click() },
+  ]);
+});

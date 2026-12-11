@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      /* Tags film. The app's Graphite palette, its typeface (Geist) and its luggage-tag motif. */
+      @font-face { font-family: "Geist"; src: url("assets/fonts/geist.woff2") format("woff2"); font-weight: 100 900; }
+      :root {
+        --ground: #0b0b0c; --surface: #161617; --raised: #1e1e20; --raised-2: #2a2a2d;
+        --line: rgba(255, 255, 255, 0.08); --line-strong: rgba(255, 255, 255, 0.14);
+        --ink: #ededea; --muted: #a2a29d; --faint: #6e6e6a;
+        --manila: #e8d2a0; --manila-hi: #f1e0b8; --manila-ink: #2f2410; --brass: #c29a5b;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: var(--ground); }
+      #root { width: 100%; height: 100%; position: relative; font-family: "Geist", sans-serif; color: var(--ink); background: var(--ground); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-duration="52" data-width="1920" data-height="1080">
+      <div id="hook" data-composition-id="hook" data-composition-src="compositions/hook.html" data-start="0" data-duration="7.5" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="reveal" data-composition-id="reveal" data-composition-src="compositions/reveal.html" data-start="7.5" data-duration="2.7" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="search" data-composition-id="search" data-composition-src="compositions/search.html" data-start="10.2" data-duration="10.8" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="ocr" data-composition-id="ocr" data-composition-src="compositions/ocr.html" data-start="21" data-duration="6" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="viewer" data-composition-id="viewer" data-composition-src="compositions/viewer.html" data-start="27" data-duration="5.3" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="privacy" data-composition-id="privacy" data-composition-src="compositions/privacy.html" data-start="32.3" data-duration="8.7" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="stats" data-composition-id="stats" data-composition-src="compositions/stats.html" data-start="41" data-duration="5" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+      <div id="endcard" data-composition-id="endcard" data-composition-src="compositions/endcard.html" data-start="46" data-duration="6" data-track-index="1" data-track-kind="graphics" data-width="1920" data-height="1080"></div>
+
+      <!-- Music: "Future Business" by Marco Margna (CC BY 3.0), entered so its drop lands on ⌘T at 7.5 s. -->
+      <audio id="bgm" src="assets/bgm/future-business.mp3" data-start="0" data-duration="52" data-media-start="14.9" data-volume="0.85" data-fade-in="0.4" data-fade-out="3" data-track-index="10"></audio>
+
+      <!-- Sound on visible actions. Riser into the ⌘T impact; keys on typing; pops on tags landing. -->
+      <audio id="sfx-riser" src="assets/sfx/riser.mp3" data-start="5.55" data-duration="2" data-volume="0.45" data-track-index="11"></audio>
+      <audio id="sfx-boom" src="assets/sfx/boom.mp3" data-start="7.53" data-duration="3" data-volume="0.7" data-fade-out="1.2" data-track-index="12"></audio>
+      <audio id="sfx-key-cmd" src="assets/sfx/key.mp3" data-start="7.53" data-duration="0.25" data-volume="0.8" data-track-index="13"></audio>
+      <audio id="sfx-key-d" src="assets/sfx/key.mp3" data-start="11.13" data-duration="0.2" data-volume="0.45" data-track-index="11"></audio>
+      <audio id="sfx-key-o" src="assets/sfx/key.mp3" data-start="11.22" data-duration="0.2" data-volume="0.4" data-track-index="12"></audio>
+      <audio id="sfx-key-g" src="assets/sfx/key.mp3" data-start="11.31" data-duration="0.2" data-volume="0.45" data-track-index="13"></audio>
+      <audio id="sfx-key-s1" src="assets/sfx/key.mp3" data-start="13.7" data-duration="0.2" data-volume="0.4" data-track-index="11"></audio>
+      <audio id="sfx-key-s2" src="assets/sfx/key.mp3" data-start="13.88" data-duration="0.2" data-volume="0.35" data-track-index="12"></audio>
+      <audio id="sfx-key-s3" src="assets/sfx/key.mp3" data-start="14.06" data-duration="0.2" data-volume="0.4" data-track-index="11"></audio>
+      <audio id="sfx-key-s4" src="assets/sfx/key.mp3" data-start="14.24" data-duration="0.2" data-volume="0.35" data-track-index="12"></audio>
+      <audio id="sfx-key-v1" src="assets/sfx/key.mp3" data-start="16.5" data-duration="0.2" data-volume="0.4" data-track-index="11"></audio>
+      <audio id="sfx-key-v2" src="assets/sfx/key.mp3" data-start="16.7" data-duration="0.2" data-volume="0.35" data-track-index="12"></audio>
+      <audio id="sfx-key-v3" src="assets/sfx/key.mp3" data-start="16.9" data-duration="0.2" data-volume="0.4" data-track-index="11"></audio>
+      <audio id="sfx-key-k1" src="assets/sfx/key.mp3" data-start="19.13" data-duration="0.2" data-volume="0.4" data-track-index="11"></audio>
+      <audio id="sfx-key-k2" src="assets/sfx/key.mp3" data-start="19.43" data-duration="0.2" data-volume="0.4" data-track-index="12"></audio>
+      <audio id="sfx-swish-ocr" src="assets/sfx/riser.mp3" data-start="20.55" data-duration="0.5" data-media-start="1.5" data-volume="0.35" data-track-index="11"></audio>
+      <audio id="sfx-pop-1" src="assets/sfx/pop.mp3" data-start="27.53" data-duration="0.1" data-volume="0.5" data-track-index="11"></audio>
+      <audio id="sfx-pop-2" src="assets/sfx/pop.mp3" data-start="27.71" data-duration="0.1" data-volume="0.45" data-track-index="12"></audio>
+      <audio id="sfx-pop-3" src="assets/sfx/pop.mp3" data-start="27.89" data-duration="0.1" data-volume="0.5" data-track-index="11"></audio>
+      <audio id="sfx-pop-4" src="assets/sfx/pop.mp3" data-start="28.07" data-duration="0.1" data-volume="0.45" data-track-index="12"></audio>
+      <audio id="sfx-pop-5" src="assets/sfx/pop.mp3" data-start="28.25" data-duration="0.1" data-volume="0.5" data-track-index="11"></audio>
+      <audio id="sfx-swish-end" src="assets/sfx/riser.mp3" data-start="45.55" data-duration="0.5" data-media-start="1.5" data-volume="0.35" data-track-index="11"></audio>
+      <audio id="sfx-pop-end" src="assets/sfx/pop.mp3" data-start="47.03" data-duration="0.1" data-volume="0.6" data-track-index="12"></audio>
+    </div>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

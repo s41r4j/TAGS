@@ -1,0 +1,52 @@
+<template>
+  <style>
+    #root { position: absolute; inset: 0; overflow: hidden; background: #0b0b0c; font-family: "Geist", sans-serif; color: #ededea; }
+    #p-plane-wrap { position: absolute; inset: 0; perspective: 1400px; }
+    #p-plane { position: absolute; left: 50%; top: 50%; width: 3000px; height: 3000px; margin: -1500px 0 0 -1500px; display: grid; grid-template-columns: repeat(14, 1fr); gap: 18px; opacity: 0.22; }
+    #p-plane img { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; border-radius: 10px; }
+    #p-vig { position: absolute; inset: 0; background: radial-gradient(ellipse 55% 55% at 50% 50%, rgba(11, 11, 12, 0.55), #0b0b0c 85%); }
+    .p-line { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; font-weight: 780; font-size: 150px; letter-spacing: -0.05em; line-height: 1; }
+    .p-line.long { font-size: 104px; }
+    .p-line span { display: inline-block; margin: 0 0.12em; }
+    .p-line em { font-style: normal; color: #e8d2a0; }
+    #p-zero { position: absolute; left: 0; right: 0; top: 150px; text-align: center; font-weight: 800; font-size: 480px; line-height: 1; letter-spacing: -0.06em; color: #e8d2a0; text-shadow: 0 0 120px rgba(232, 210, 160, 0.35); }
+    #p-zl { position: absolute; left: 0; right: 0; top: 690px; text-align: center; font-size: 58px; font-weight: 700; letter-spacing: -0.035em; }
+    #p-zs { position: absolute; left: 0; right: 0; top: 790px; text-align: center; font-size: 34px; font-weight: 500; color: #a2a29d; }
+  </style>
+  <div id="root" data-composition-id="privacy" data-width="1920" data-height="1080">
+    <div id="p-plane-wrap" data-layout-allow-overflow><div id="p-plane"></div></div>
+    <div id="p-vig"></div>
+    <div class="p-line" id="p-1"><span>No</span><span>cloud.</span></div>
+    <div class="p-line" id="p-2"><span>No</span><span>uploads.</span></div>
+    <div class="p-line" id="p-3"><span>No</span><span>account.</span></div>
+    <div class="p-line long" id="p-4"><span>Your</span><span>photos</span><span><em>never</em></span><span>leave</span><span>your</span><span>Mac.</span></div>
+    <div id="p-zero">0</div>
+    <div id="p-zl">network requests while it runs</div>
+    <div id="p-zs">No server. No port. Just your Mac.</div>
+  </div>
+  <script>
+    (function () {
+      const ids = ["43","49","64","133","163","200","211","219","237","244","250","274","292","357","364","376","392","401","403","419","429","431","433","451","452","453","493","509","525","528","553","559","564","582","584","655","669","670","718","766","783","823","832","836","837","838","839","845","885","903","995","1010","1011","1024","1025","1029","1035","1040","1043","1052","1059","1060","1069","1071","1072","1074","1080"];
+      let h = "";
+      for (let i = 0; i < 14 * 14; i++) h += `<img src="assets/photos/${ids[(i * 5) % ids.length]}.jpg" alt="">`;
+      document.getElementById("p-plane").innerHTML = h;
+      const tl = gsap.timeline({ paused: true });
+      // The library lies flat and turns slowly, in the quiet of the breakdown.
+      tl.fromTo("#p-plane", { rotationX: 58, rotationZ: -10 }, { rotationZ: 22, duration: 8.7, ease: "none" }, 0);
+      tl.fromTo("#p-plane", { opacity: 0 }, { opacity: 0.34, duration: 0.8 }, 0);
+      tl.set(["#p-1", "#p-2", "#p-3", "#p-4"], { opacity: 1 }, 0);
+      const swapIn = (sel, at) => tl.fromTo(sel + " span", { opacity: 0, filter: "blur(10px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.14, stagger: 0.067, ease: "power4.out" }, at);
+      const out = (sel, at) => tl.to(sel, { opacity: 0, filter: "blur(10px)", duration: 0.14, ease: "power2.in" }, at);
+      // On the beat: 0.485, 1.225, 1.945, 2.675 … (music beats, scene time).
+      swapIn("#p-1", 0.485); out("#p-1", 1.08);
+      swapIn("#p-2", 1.225); out("#p-2", 1.8);
+      swapIn("#p-3", 1.945); out("#p-3", 2.52);
+      swapIn("#p-4", 2.675); out("#p-4", 5.38);
+      tl.fromTo("#p-zero", { opacity: 0, scale: 1.25, filter: "blur(24px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.45, ease: "expo.out" }, 5.585);
+      tl.fromTo("#p-zl", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 5.85);
+      tl.fromTo("#p-zs", { opacity: 0, filter: "blur(8px)" }, { opacity: 1, filter: "blur(0px)", duration: 0.2, ease: "power4.out" }, 6.305);
+      tl.to(["#p-zero", "#p-zl", "#p-zs"], { opacity: 0, filter: "blur(12px)", duration: 0.2, ease: "power2.in", stagger: 0.04 }, 8.4);
+      window.__timelines["privacy"] = tl;
+    })();
+  </script>
+</template>

@@ -5,8 +5,109 @@ version is set in `Cargo.toml` and shown in **Tags → About Tags**.
 
 ## 0.0.2 (2026-12-10)
 
-A photo editor with on-device AI, an experimental hidden-content check, a cleaner viewer and a
-redesigned Settings.
+A photo editor with on-device AI, search by the text in pictures, scene tags (indoors/outdoors,
+people/place/object photos), more detailed people tags, right-click menus, smooth zoom, Move to
+Trash, an experimental hidden-content check, a cleaner viewer and a redesigned Settings.
+
+### Search the text in pictures
+
+- Tags now **reads the text in every picture** (screenshots, signs, receipts, documents,
+  posters) in the background, on this Mac, with **PP-OCRv6 small** (PaddlePaddle, Apache-2.0).
+  The words are not added as tags: they are kept with the item and searched with everything
+  else, so typing a word that appears in a picture finds it, in instant search and in the full
+  results.
+- The viewer has a **Text in the picture** section (folded, with the first words as its
+  summary) listing the lines read, the words you searched for highlighted, and **Copy text**.
+- Runs after a picture's AI tags, one picture at a time, and steps aside like the rest of
+  indexing; the status bar says *Reading text* with the number left. An existing library is read
+  on the next launch (67 pictures took a few minutes here). Settings → People & AI → **Read
+  text in pictures** turns it off.
+- Latin script, Chinese, Japanese and more (an 18,708-character dictionary). Pictures are read at
+  up to 960 px on the long side; lines read with less than 80% confidence are dropped, so stray
+  marks don't become words.
+
+### More detailed people tags
+
+- 27 new tags describe people: what they're doing (*person jumping*, *person climbing*,
+  *person in the water*, *person on a boat*, *person riding a horse*, *person with a dog*,
+  *person holding a baby*, *person drinking*, *person eating*, *person playing football*,
+  *person playing basketball*, *person playing drums*, *performer on stage*, *audience*), who
+  they are (*musician*, *athlete*, *chef*, *soldier*, *police officer*, *construction worker*)
+  and what they wear or look like (*sports jersey*, *apron*, *cowboy hat*, *hard hat*,
+  *graduation gown*, *blonde hair*, *silhouette of a person*). Each also adds its broader tag
+  (*sports*, *music*, *clothing*, *dog*, *hat*…).
+- They are chosen in their own pass, after the main tags, so they never push a main tag out; at
+  most two per photo, only when the photo shows people, only when they clearly beat the
+  alternatives, and only when something they need is in view (a dog for *person with a dog*,
+  water for *person in the water*). Selfies, close-ups and passport photos get none, since a
+  hand near a face was read as eating or drinking.
+- Worked out from the embedding already stored, so an existing library gets them at the next
+  launch without analysing anything again. Removed ones stay removed.
+
+### Right-click menus
+
+- **Editor**: right-click the picture for **Copy picture** (⌘C, the edited picture at full
+  size), **Save copy** (⌘S), **Save as…** (⇧⌘S, choose the folder and name), Undo, Redo, Show
+  the original, Zoom in, Zoom out, Fit, Rotate left/right, Flip, Auto adjust, Enhance…, Remove
+  background, Show original in Finder and Undo every edit.
+- **Viewer**: Copy picture (⌘C, the original file at full size), Edit a copy, Zoom in/out, Fit,
+  Show in Finder, Copy file path and Move to Trash.
+- **Library grid**: Open, Edit a copy, Copy picture, Select, Show in Finder, Copy file path and
+  Move to Trash; on a selection, Edit tags, Organize, Clear selection and Move to Trash for all
+  of it. The web view's own menu (*Download Image*, *Open Image in New Window*) no longer
+  appears; text fields and selected text keep theirs.
+- Copied pictures go on the clipboard as an image (PNG and TIFF), ready to paste into any app.
+
+### Smooth zoom
+
+- Zoom in the viewer and the editor now **glides**: the mouse wheel zooms in eased steps around
+  the pointer, the trackpad pinch follows your fingers, and double-click, `+`, `−` and `0` ease
+  too. A mouse wheel and a trackpad are told apart, so a trackpad swipe pans a zoomed picture
+  instead of zooming.
+- The picture stays sharp while zoomed: the viewer swaps in the original file, and the editor
+  redraws its preview with more pixels once a zoom settles (up to the picture's own size).
+- The editor has a zoom bar (−, percentage, +) and pans by dragging, with the middle button, or
+  with Space held while drawing. Crop always shows the whole picture.
+
+### Search palette
+
+- **⌘T** opens instant search, as do Control-T, ⌘K and `/`.
+- Only the **last 4 searches** are remembered (was 6). Each has an **×** to forget it, **Clear**
+  forgets them all, and ⇧⌫ forgets the highlighted one.
+
+### Scene tags
+
+- Every photo now says **indoors** or **outdoors** and what kind of photo it is: **people
+  photo**, **place photo**, **object photo** or **animal photo**. Logos, banners, screenshots
+  and artwork are tagged **graphic** instead and get neither. Worked out from the SigLIP 2
+  embedding already stored for each item against averaged prompt vectors
+  (`assets/models/scene.json`), so nothing is analysed again: an existing library gets them a
+  few seconds after launch.
+- More detail from facts already known: **vertical / horizontal / square / panoramic**,
+  **1 person / 2 people / 3+ people** (people, not faces: a photo strip of one person is one
+  person) and **morning / afternoon / evening / night time** from the camera's own clock (EXIF
+  only, never file dates).
+- Too close to call stays untagged rather than guessed, and passport photos get no
+  indoor/outdoor tag (a plain backdrop says nothing). Removed scene tags stay removed.
+- The viewer groups tags as *In the picture*, *Scene* and *File*, each scene tag explaining
+  where it came from on hover. The library's tag strip starts with the scene group.
+- **Search understands synonyms and plurals**: *outside*, *outdoor*, *exterior* find outdoors;
+  *inside*, *interior* find indoors; *person*, *portrait*, *scenery*, *things*, *night* and
+  others map to their tags; *beaches* finds beach. Instant search suggests the matching tag
+  (typing *outside* offers **outdoors**).
+
+### Move to Trash
+
+- **Move to Trash** in the viewer (⌘⌫), for a selection (the selection bar, or ⌘⌫), and for a
+  single copy under *Stored at* when a file is stored in more than one place.
+- Always asks first, saying how many files and copies, how much space, and that they can be
+  put back from the Trash. Files go to the system Trash on macOS (via NSFileManager, so no
+  Finder permission prompt), Windows (Recycle Bin) and Linux (freedesktop Trash); nothing is
+  deleted outright.
+- Files inside a Photos or Photo Booth library are never touched (they'd break the library) and
+  the dialog says which were skipped. Tags forgets the trashed copies, keeps a record in the
+  path history, and no longer indexes the Linux Trash folder (`.Trash`/`.Trashes` were already
+  skipped).
 
 ### Viewer
 
@@ -42,12 +143,30 @@ redesigned Settings.
 - **Markup**: pen, box and arrow in eight colours or any colour, adjustable thickness, and
   *Hide area*, which pixelates faces, plates or text.
 - **AI** (on this Mac, only when clicked):
-  - *Enhance ×2* and *×4* with **Real-ESRGAN General x4v3** (1.2 M parameters, 4.8 MB), in
-    128 px tiles with 8 px of overlap so no seams show. For pictures up to 2.1 MP (×2) or 1 MP
-    (×4); about 6 s for a 0.25 MP picture.
+  - **Enhance** with **Real-ESRGAN General x4v3** (1.2 M parameters, 4.8 MB) at **any size**:
+    *Same size*, *×2* or *×4*. It used to be greyed out for anything above 2.1 MP (×2) or 1 MP
+    (×4), which is nearly every camera photo; now large pictures are worked on at up to 3 MP
+    and the result resized to the size you picked (up to 64 MP; ×4 is offered only when the
+    result fits). 128 px tiles with 8 px of overlap so no seams show. A 12 MP photo takes
+    about 43 s at same size or ×2 (measured: 42.7 s and 43.2 s).
+  - Shows an **estimate** before you start, then a **progress bar** with the time left, and a
+    **Stop** button that ends the run within about a second (ONNX Runtime's run termination),
+    leaving the picture unchanged.
+  - **Strength** slider after Enhance blends the result with the picture before it, since
+    Enhance can smooth fine texture on sharp photos.
   - *Remove background* with **BiRefNet-lite** (about 56 M parameters, 224 MB) at 1024 × 1024, mask
-    scaled back to full size; about 9–10 s on the CPU. Saves as PNG with transparency.
-  - Both replace the working picture and can be undone like any edit.
+    scaled back to full size; about 7.5–10 s on the CPU, also stoppable. Saves as PNG with
+    transparency.
+  - Only one AI tool runs at a time. Both replace the working picture and can be undone like
+    any edit.
+- **Redesigned editor**: an icon rail (Adjust, Filters, Crop, Markup, AI) beside the picture, a
+  side panel with titled groups, and a header with undo, redo, Compare, Revert, the format and
+  *Save copy*. Every slider has its own icon (sun for brightness, half-circle for contrast,
+  thermometer for warmth…), fills from its resting point, shows its value and is marked when
+  changed; double-click resets. **Auto** sets exposure, contrast, highlights, shadows and
+  saturation from the picture's histogram, shown live above the sliders. Crop ratios are drawn
+  as shapes (5:4 added); Markup tools and AI tools are cards with a short explanation.
+  **Compare** also on the `\` key, with an *Original* badge while held.
 - **Compare** (hold) shows the original; **⌘Z / ⇧⌘Z** undo and redo inside the editor; **⌘S**
   saves; Esc twice discards.
 - **Save as copy** draws everything once more at full resolution and writes a new file beside
@@ -89,7 +208,8 @@ redesigned Settings.
   their unit (%, MB, sec, min), segmented choices.
 - Changes are no longer saved with a button at the bottom of a long form: a floating bar
   appears only when something has changed, with **Save changes** and **Revert**.
-- About shows the version, the data folder, open at login, quit, and the credits.
+- About shows the version, the data folder, open at login, quit, and the credits. **Open at
+  login** is a single switch (was two buttons) showing whether Tags really opens at login.
 - **Sidebar**: each section (Photos, Videos, People, Events, Duplicates, Moved or deleted) can
   be *Shown*, shown *On hover* over the sidebar, or *Hidden* behind **More**.
 
@@ -109,6 +229,21 @@ redesigned Settings.
   as one folder) with *Retry these* and **Ignore folder**, and each file has Retry and
   **Ignore**.
 
+### Website and film
+
+- A website in `site/` for GitHub Pages: dark only, in the app's own palette, typeface and
+  luggage-tag logo. The landing page has a live search that types for itself, a feature tour,
+  the measured numbers, privacy, download and questions; `about.html` says why Tags exists.
+- `demo.html` is the app in the browser: search palette (⌘K, ⌘T or Ctrl-T, four removable
+  recent searches), tag and colour filters, the viewer with text, colours and look-alikes,
+  People you can name, Text in pictures and Animals. Its 76 photos (Unsplash licence) were
+  indexed by Tags itself and exported by `scripts/build_site_demo.py`, which lists the few
+  corrections made to the demo data; `site/assets/js/search.js` ports Tags' search rules.
+- A 52-second film (`promo/`, HyperFrames), shown on the site and downloadable as 1080p MP4.
+  Music: "Future Business" by Marco Margna (CC BY 3.0); sound effects are credited on the
+  About page.
+- GitHub Actions: `pages.yml` publishes `site/`, `ci.yml` builds and tests on macOS.
+
 ### Fixes
 
 - Quitting no longer makes macOS report a crash: ONNX Runtime's C++ globals aborted while the
@@ -116,13 +251,23 @@ redesigned Settings.
   step.
 - `scripts/setup.sh` expected an outdated checksum for `labels.json` and stopped there; it now
   verifies every file. Its closing hint no longer says Tags opens in the browser.
+- The README's download size is corrected to about 760 MB (it still said 470 MB).
 - Messages shown while a dialog (such as the editor) is open now appear above it.
+- **Escape** reliably closes the topmost window (search, editor, viewer, sheets); the web view
+  didn't always pass it on. In the viewer it still zooms out first, and in the editor it still
+  asks about unsaved edits.
+- The editor no longer warns about unsaved edits after you've undone them all.
+- The Enhance size buttons no longer wrap out of their box (*Same size* broke onto two lines), and
+  the size tooltip that covered the estimate is gone.
 
 ### Data format
 
 - New tables (created on first launch, `user_version` stays 5): `rejected_faces` (removed faces:
-  picture, box, frame, and enough to restore them) and `thumb_v` (which thumbnails are already
-  768 px).
+  picture, box, frame, and enough to restore them), `thumb_v` (which thumbnails are already
+  768 px), `scene_v` (which items have the current scene tags; version 2 adds the people
+  details) and `ocr` (the text read from each picture, with the reader's version). Tags with
+  source `scene` and `detail`. The search index includes the text read.
+- Trashed copies are recorded in `path_history` as `trashed`.
 - Window preferences (sidebar sections, colour copy format, experimental check) are stored in
   the web view's local storage, like the theme. Which viewer sections are open is kept in memory
   only.
@@ -131,6 +276,13 @@ redesigned Settings.
 
 - `GET /api/edit/tools`, `POST /api/edit/enhance`, `/api/edit/cutout`, `/api/edit/save`,
   `/api/inspect`, `/api/inspect/extract`, `/api/face/remove` (see `docs/API.md`).
+- `GET /api/edit/progress` and `/api/edit/estimate`, `POST /api/edit/stop` (Enhance and Remove
+  background progress, time estimates and stopping); `POST /api/trash` (plan, then move to the
+  Trash). `/api/tags` returns the 60 most used tags (was 40).
+- `POST /api/edit/copy` (a picture to the clipboard: PNG bytes, or an item's file with `?hash=`);
+  `/api/edit/save?to=chosen` writes where the user picked in the Save dialog; `GET
+  /api/autostart` (whether Tags opens at login); `/api/status` adds `text` (pictures read, total,
+  whether the models are present); `/api/detail` adds `text`.
 
 ### Models and data files (SHA-256)
 
@@ -138,26 +290,63 @@ redesigned Settings.
 |---|---|---|
 | `assets/models/real_esrgan_general_x4v3.onnx` | `604aa55f73e84ffc2e423289c5e3973478476a67c8bf0b6ac85d8ed1958dd35e` | Real-ESRGAN General x4v3 (Xintao Wang et al.), BSD-3-Clause; ONNX export by Qualcomm AI Hub v0.68.0 (zip `b9201fd659b77335fcd746bde63d30a989c86a6f479744127a7678df806682c5`) |
 | `assets/models/real_esrgan_general_x4v3.data` | `512d0ec9940c2e9d85d27f2952f12a0b77b7841dc22df4ce9f3ea458bc98f37f` | its weights, same zip |
+| `assets/models/scene.json` | `12315cafe8837cda9c53f50a6a1e24e7c0fd9f13e03cb1178463bf46cf7fc37b` | Averaged SigLIP 2 text vectors for the scene prompts (Apache-2.0 model), made by `scripts/precompute_scene.py`; ships with the source and is verified by `setup.sh` |
+| `assets/models/ocr_det.onnx` | `d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e` | PP-OCRv6 small text detection (PaddlePaddle), Apache-2.0; PaddlePaddle/PP-OCRv6_small_det_onnx revision `28fe5895`, 9.9 MB |
+| `assets/models/ocr_rec.onnx` | `5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634` | PP-OCRv6 small text recognition (PaddlePaddle), Apache-2.0; PaddlePaddle/PP-OCRv6_small_rec_onnx revision `b8f84f0b`, 21.2 MB |
+| `assets/models/ocr_dict.json` | `a6aaf6650c339de9db6789590125d7cda1fbeeb5c7fd29897132fa99b18fe927` | The recogniser's 18,708-character dictionary from its `inference.yml`, made by `scripts/precompute_ocr_dict.py`; ships with the source |
+| `assets/models/labels.json` | `c8a906104aa49a6730a868cb216cc74b7f97c2df0ae8dc81706f55a70eea42ff` | Updated: 567 labels (27 people details added; the 540 existing entries are unchanged byte for byte) |
 | `assets/models/birefnet_lite.onnx` | `5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333` | BiRefNet-lite (Peng Zheng et al.), MIT; onnx-community/BiRefNet_lite-ONNX revision `de15b22b` |
 
 ### Measured
 
 - **Enhance**, 24 Flickr30k photos shrunk 4× and restored: PSNR 22.70 dB vs 22.97 dB for
   bicubic (PSNR penalises the detail a GAN-trained model invents). Side by side it gives clearly
-  crisper edges and lettering but smooths fine texture such as grass and stubble, so it's
-  offered for small or soft pictures.
+  crisper edges and lettering but smooths fine texture such as grass, stubble and fabric, hence
+  the Strength slider.
 - **Remove background**: clean cut-outs on portraits, pets, sports, crowds and a wedding group
   in a visual check of Flickr30k photos; 7.9–8.7 s per picture (fp32), against 10–15 s for the
   half-size fp16 file, which is why fp32 ships. Core ML was tried and took over 10 minutes to
   compile the model, so it isn't used.
+- **Indoors / outdoors** on 285 SUN397 photos (57 scenes, 105 indoor): 97.2% right (indoor
+  100%, outdoor 95.6%); leaving the closest 1.8% untagged, 98.2% of the rest. The obvious
+  alternative, the existing "indoor room" vs "outdoors" tags, managed 64.9%; scene-name label
+  sets 91.9–93.3%.
+- **People / place / object / animal photo** on 1,216 benchmark photos (SUN397, Food-101,
+  Oxford pets, Flickr30k): 93.7% (people 96.8%, place 81.4%, object 100%, animal 98.3%). Places
+  that are mostly about one thing (an aquarium, a cockpit) are its main error.
+- **Photo vs graphic**: 0.25% of the benchmark photos were called graphic; every logo, banner,
+  palette and artwork in the test library was.
+- **Enhance at any size**: a 4032 × 3024 photo in 42.7 s at same size and 43.2 s at ×2 (8064 ×
+  6048); ×4 is refused there (195 MP). Stop ends a run in under 1.5 s (unit test). Core ML was
+  measured per tile against the CPU (159 ms): 186–220 ms on the Neural Engine, GPU or both, so
+  the CPU stays.
+- **Text in pictures**, Tags' own reader on 460 pictures (words found / words read that were
+  right): 60 app and web screenshots 98.0% / 98.4% (median 1.1 s each); 100 CORD receipt photos
+  94.9% / 91.3% (0.25 s); 300 Total-Text photos of curved and stylised text in the street 52.5%
+  / 64.4% (0.14 s). Four threads. PP-OCRv6 small was picked over PP-OCRv6 tiny (41% / 91% on the
+  last two sets) and PP-OCRv5 mobile English (50% / 93%); reading at 1280 or 1600 px instead of
+  960 gained nothing, and dropping lines under 80% confidence raised precision by 6 points with
+  no loss of recall. Your library: 34 of 67 pictures had text.
+- **People details** on Flickr30k photos whose captions mention people: 0.48 details per photo,
+  72.6% of them named by the captions (a strict check, since captions leave a lot out). The gate
+  was chosen by sweeping it (0.03: 71.3%, 0.025: 72.6%, 0.02: 73.5% with fewer tags). On the
+  test library, mostly selfies, none were given; before the selfie and evidence checks, 10 were,
+  all wrong.
 - **Hidden-content check** on all 22 pictures in the test library: no false alarms (phone
   camera data recognised as normal); unit tests confirm it finds an appended ZIP or PDF and
   random LSB embedding (probability above 0.9; a photo-like clean picture stays below 0.2).
 
 ### Known limits
 
+- Scene tags read the whole picture: a place photo that is mostly one thing (an aquarium, a
+  cockpit) can be called a people, object or animal photo, and a window view may read as
+  outdoors.
 - Remove background treats things in front of the subject (bars, fences) as background, which
   can leave gaps; Enhance can't recover detail that isn't there and may smooth textures.
+- Text reading is weak on curved, stylised or tiny text (about half the words in street photos)
+  and can't read handwriting well; small print in a large photo may be too small at 960 px.
+- People details are deliberately rare: they skip selfies and close-ups, and need the scene to
+  show what they describe.
 - The editor draws on a canvas, so very large pictures (beyond about 60 MP) may be slow or
   refused by the web view; animated GIFs are saved as one frame.
 

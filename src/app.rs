@@ -360,6 +360,24 @@ pub fn run(state: Arc<State>, hidden: bool, show_requests: mpsc::Receiver<()>) -
                         let picked = d.set_parent(&window).pick_folder();
                         reply(&webview, &id, json!(picked.map(|p| p.to_string_lossy().to_string())));
                     }
+                    "pick-save" => {
+                        // "Save as…": the chosen path is kept here for the next save only.
+                        let mut d = rfd::FileDialog::new()
+                            .set_title(v["title"].as_str().unwrap_or("Save a copy"))
+                            .set_file_name(v["name"].as_str().unwrap_or("Picture.jpg"));
+                        if let Some(dir) = v["dir"].as_str().map(std::path::PathBuf::from).filter(|d| d.is_dir()) {
+                            d = d.set_directory(dir);
+                        } else if let Some(home) = directories::UserDirs::new() {
+                            d = d.set_directory(home.picture_dir().unwrap_or(home.home_dir()));
+                        }
+                        let ext = v["ext"].as_str().unwrap_or("jpg");
+                        d = d.add_filter(if ext == "png" { "PNG picture" } else { "JPEG picture" }, &[ext]);
+                        let picked = d.set_parent(&window).save_file();
+                        if let Ok(mut g) = crate::tools::SAVE_AS.lock() {
+                            *g = picked.clone();
+                        }
+                        reply(&webview, &id, json!(picked.map(|p| p.to_string_lossy().to_string())));
+                    }
                     "quit" => {
                         let _ = proxy.send_event(UserEvent::Quit);
                     }

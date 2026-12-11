@@ -1,0 +1,16 @@
+# Builds Tags and runs its tests on every push and pull request.
+name: CI
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["site/**", "promo/**", "**.md"]
+  pull_request:
+jobs:
+  test:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked

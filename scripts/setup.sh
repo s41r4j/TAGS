@@ -98,11 +98,30 @@ ESR_DIR="real_esrgan_general_x4v3-onnx-float/real_esrgan_general_x4v3_onnx"
 from_zip "$ESR" $ESR_ZIP "$ESR_DIR/real_esrgan_general_x4v3.onnx" "$MODELS/real_esrgan_general_x4v3.onnx" 604aa55f73e84ffc2e423289c5e3973478476a67c8bf0b6ac85d8ed1958dd35e
 from_zip "$ESR" $ESR_ZIP "$ESR_DIR/real_esrgan_general_x4v3.data" "$MODELS/real_esrgan_general_x4v3.data" 512d0ec9940c2e9d85d27f2952f12a0b77b7841dc22df4ce9f3ea458bc98f37f
 fetch "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx" "$MODELS/birefnet_lite.onnx" 5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333
-if ok "$MODELS/labels.json" 7848e3462e0798849d6dd450d06cb304a6a0218f3e992ac7a5cb0b9fef92fd1d; then
+# Text in pictures (search by the words in photos and screenshots): PP-OCRv6 small detection and
+# recognition, Apache-2.0, official ONNX exports by PaddlePaddle.
+PADDLE="https://huggingface.co/PaddlePaddle"
+fetch "$PADDLE/PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx" "$MODELS/ocr_det.onnx" d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e
+fetch "$PADDLE/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx" "$MODELS/ocr_rec.onnx" 5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634
+if ok "$MODELS/ocr_dict.json" a6aaf6650c339de9db6789590125d7cda1fbeeb5c7fd29897132fa99b18fe927; then
+  say "ocr_dict.json" "verified (ships with the source)"
+else
+  echo "assets/models/ocr_dict.json is missing or was changed. Restore it from the repository," >&2
+  echo "or regenerate it with scripts/precompute_ocr_dict.py." >&2
+  exit 1
+fi
+if ok "$MODELS/labels.json" c8a906104aa49a6730a868cb216cc74b7f97c2df0ae8dc81706f55a70eea42ff; then
   say "labels.json" "verified (ships with the source)"
 else
   echo "assets/models/labels.json is missing or was changed. Restore it from the repository," >&2
   echo "or regenerate it with scripts/precompute_labels.py after editing the tag vocabulary." >&2
+  exit 1
+fi
+if ok "$MODELS/scene.json" 12315cafe8837cda9c53f50a6a1e24e7c0fd9f13e03cb1178463bf46cf7fc37b; then
+  say "scene.json" "verified (ships with the source)"
+else
+  echo "assets/models/scene.json is missing or was changed. Restore it from the repository," >&2
+  echo "or regenerate it with scripts/precompute_scene.py." >&2
   exit 1
 fi
 

@@ -13,6 +13,8 @@ pub struct Config {
     pub whole_computer: bool,
     pub auto_scan: bool,
     pub auto_ai: bool,
+    /// Read the words in pictures so search finds them (on-device OCR).
+    pub read_text: bool,
     pub max_cpu: f32,
     pub min_available_mb: u64,
     pub scan_interval_secs: u64,
@@ -44,6 +46,7 @@ impl Default for Config {
             whole_computer: false,
             auto_scan: true,
             auto_ai: true,
+            read_text: true,
             max_cpu: 65.,
             min_available_mb: 1400,
             scan_interval_secs: 900,
