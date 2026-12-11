@@ -56,7 +56,7 @@ esac
 
 ./configure "${FLAGS[@]}" >"$WORK/configure.log" 2>&1 || { tail -40 "$WORK/configure.log"; exit 1; }
 grep -q "^License: LGPL version 2.1 or later" "$WORK/configure.log" || { grep "^License" "$WORK/configure.log"; echo "Not an LGPL build" >&2; exit 1; }
-make -j"$(jobs)" ffmpeg ffprobe >"$WORK/make.log" 2>&1 || { tail -40 "$WORK/make.log"; exit 1; }
+make -j"$(jobs)" "ffmpeg$EXE" "ffprobe$EXE" >"$WORK/make.log" 2>&1 || { tail -40 "$WORK/make.log"; exit 1; }
 
 mkdir -p "$OUT"
 for p in ffmpeg ffprobe; do cp "$p$EXE" "$OUT/$p$EXE"; done
