@@ -34,10 +34,12 @@ pub enum UserEvent {
     Menu(muda::MenuId),
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
-const START: &str = "tags://localhost/";
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+// WebView2 (Windows) serves custom schemes as http://<scheme>.localhost; WebKit on macOS and
+// Linux serves them as <scheme>://.
+#[cfg(windows)]
 const START: &str = "http://tags.localhost/";
+#[cfg(not(windows))]
+const START: &str = "tags://localhost/";
 
 /// A small pool so slow requests (a large preview, a video range) never block the window.
 fn pool(n: usize) -> mpsc::Sender<Box<dyn FnOnce() + Send>> {
@@ -169,14 +171,24 @@ fn menu() -> (muda::Menu, Vec<(muda::MenuId, &'static str)>) {
     (m, ids)
 }
 
+/// The app icon for the title bar and taskbar (macOS takes it from the app bundle).
+fn window_icon() -> Option<tao::window::Icon> {
+    let im = image::load_from_memory(include_bytes!("../packaging/icon-256.png")).ok()?.to_rgba8();
+    let (w, h) = im.dimensions();
+    tao::window::Icon::from_rgba(im.into_raw(), w, h).ok()
+}
 /// Run the window on the main thread until the user quits.
 pub fn run(state: Arc<State>, hidden: bool, show_requests: mpsc::Receiver<()>) -> Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
+    // The menu bar is a Mac convention; on Windows and Linux the page handles the same
+    // shortcuts with Ctrl (ui/app.js), under the system's own title bar.
     let (menu, ids) = menu();
     #[cfg(target_os = "macos")]
     menu.init_for_nsapp();
+    #[cfg(not(target_os = "macos"))]
+    let _ = &menu;
     {
         let p = Mutex::new(proxy.clone());
         muda::MenuEvent::set_event_handler(Some(move |e: muda::MenuEvent| {
@@ -203,6 +215,8 @@ pub fn run(state: Arc<State>, hidden: bool, show_requests: mpsc::Receiver<()>) -
         .with_title("Tags")
         .with_inner_size(LogicalSize::new(1360.0, 880.0))
         .with_min_inner_size(LogicalSize::new(820.0, 560.0))
+        .with_theme(Some(tao::window::Theme::Dark))
+        .with_window_icon(window_icon())
         .with_visible(false);
     #[cfg(target_os = "macos")]
     {

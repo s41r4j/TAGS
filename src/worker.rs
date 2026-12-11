@@ -656,10 +656,7 @@ fn index_queue(state: &State, g: &mut Governor) -> Result<usize> {
         thread::scope(|s| {
             for _ in 0..workers {
                 s.spawn(|| {
-                    #[cfg(unix)]
-                    unsafe {
-                        libc::setpriority(libc::PRIO_PROCESS, 0, 10);
-                    }
+                    crate::config::background_priority();
                     let Ok(c) = db::open(&state.data) else { return };
                     loop {
                         if state.halt() || state.requested.load(Ordering::Relaxed) {

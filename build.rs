@@ -29,6 +29,16 @@ fn collect(root: &Path, p: &Path, out: &mut String) {
     }
 }
 fn main() {
+    // Windows: the app icon and name in Explorer and the taskbar.
+    #[cfg(windows)]
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=packaging/windows/tags.ico");
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon("packaging/windows/tags.ico");
+        res.set("ProductName", "Tags");
+        res.set("FileDescription", "Tags");
+        res.compile().expect("Windows resources");
+    }
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets");
     println!("cargo:rerun-if-changed=assets");
     let mut out = String::from("pub static EMBEDDED: &[(&str, &[u8])] = &[\n");

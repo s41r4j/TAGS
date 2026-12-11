@@ -8,10 +8,7 @@ use anyhow::{anyhow, Context, Result};
 use image::DynamicImage;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::path::{Path, PathBuf};
 use crate::vocab::{LABELS, PARENTS};
 /// Labels that describe a screen or app rather than a scene. Everyday photos never score high on
 /// them, so the reference correction would over-reward them on a portrait; they are only offered
@@ -637,7 +634,7 @@ fn caption(im: &DynamicImage, assets: &Path, cfg: &Config) -> Result<String> {
         let exe =
             config::tool(assets, "llama-mtmd-cli").context("Bundled llama-mtmd-cli missing")?;
         let m = assets.join("models");
-        let mut cmd = Command::new(exe);
+        let mut cmd = config::command(exe);
         cmd.arg("-m").arg(m.join("smolvlm.gguf")).arg("--mmproj").arg(m.join("smolvlm-mmproj.gguf")).arg("--image").arg(temp.path()).args(["-p","Describe the visible objects, scene, and any likely event in one short factual sentence. Do not guess identities.","-n","80","-t","1","-c","2048","--no-display-prompt","--no-conversation"]);
         let s = String::from_utf8_lossy(&media::command_output(cmd, 180, 64 * 1024)?)
             .trim()

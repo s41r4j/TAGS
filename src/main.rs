@@ -1,3 +1,6 @@
+// A window app on Windows: no console opens with it. Commands run from a terminal still print
+// there (see `attach_console`).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod ai;
 mod api;
 mod app;
@@ -69,7 +72,7 @@ pub fn reveal(p: &Path) {
     let _ = if cfg!(target_os = "macos") {
         Command::new("open").arg("-R").arg(p).spawn()
     } else if cfg!(windows) {
-        Command::new("explorer").arg(format!("/select,{}", p.display())).spawn()
+        config::command("explorer").arg(format!("/select,{}", p.display())).spawn()
     } else {
         Command::new("xdg-open")
             .arg(p.parent().unwrap_or(p))
@@ -84,7 +87,7 @@ pub fn autostart_on() -> bool {
     if cfg!(target_os = "macos") {
         home.join("Library/LaunchAgents/app.tags.plist").is_file()
     } else if cfg!(windows) {
-        Command::new("reg")
+        config::command("reg")
             .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "Tags"])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -125,7 +128,7 @@ pub fn autostart(action: &str) -> Result<()> {
         }
     } else if cfg!(windows) {
         let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-        let mut cmd = Command::new("reg");
+        let mut cmd = config::command("reg");
         if action == "install" {
             cmd.args([
                 "add",
@@ -165,7 +168,17 @@ pub fn autostart(action: &str) -> Result<()> {
     println!("Autostart {action}; effective on next login.");
     Ok(())
 }
+/// A window app on Windows has no console of its own: when started from a terminal, print there.
+#[cfg(windows)]
+fn attach_console() {
+    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
 fn main() -> Result<()> {
+    #[cfg(windows)]
+    attach_console();
     let cli = Cli::parse();
     if let Some(p) = cli.data {
         std::env::set_var("TAGS_DATA", p)
@@ -250,10 +263,7 @@ fn open(data: PathBuf, assets: PathBuf, cfg: config::Config, hidden: bool) -> Re
     }
     let w = state.clone();
     thread::spawn(move || {
-        #[cfg(unix)]
-        unsafe {
-            libc::setpriority(libc::PRIO_PROCESS, 0, 10);
-        };
+        config::background_priority();
         worker::run(w)
     });
     let (tx, rx) = std::sync::mpsc::channel();

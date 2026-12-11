@@ -24,9 +24,34 @@ window.__native = (id, value) => {
 function post(cmd) {
   if (hasNative) window.ipc.postMessage(JSON.stringify({ cmd }));
 }
-// Drag the window from the title areas; double-click zooms, as in any Mac app.
+/* ---------- platform ---------- */
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const WIN = /Win/.test(navigator.platform);
+/** Shortcuts and words for this system: ⌘ and "this Mac" on a Mac; Ctrl and "this computer"
+    on Windows and Linux, where Windows calls the Trash the Recycle Bin. */
+function L(s) {
+  if (MAC || s == null) return s;
+  s = String(s)
+    .replace(/⌘-click/g, "Ctrl+click")
+    .replace(/⌘-scroll/g, "Ctrl+scroll")
+    .replace(/⇧⌘/g, "Ctrl+Shift+")
+    .replace(/⌘⌫/g, "Delete")
+    .replace(/⌘/g, "Ctrl+")
+    .replace(/⇧/g, "Shift+")
+    .replace(/this Mac/g, "this computer");
+  return WIN ? s.replace(/\bthe Trash\b/g, "the Recycle Bin").replace(/\bto Trash\b/g, "to Recycle Bin") : s;
+}
+// The page's own words before any library content arrives.
+if (!MAC) {
+  for (const e of document.querySelectorAll("[title]")) e.title = L(e.title);
+  for (const e of document.querySelectorAll("[aria-label]")) e.setAttribute("aria-label", L(e.getAttribute("aria-label")));
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; (n = w.nextNode()); ) if (/[⌘⇧]|this Mac|Trash/.test(n.nodeValue)) n.nodeValue = L(n.nodeValue);
+}
+// Drag the window from the title areas; double-click zooms, as in any Mac app. Windows and
+// Linux keep their own title bar.
 document.addEventListener("mousedown", (e) => {
-  if (e.button !== 0) return;
+  if (e.button !== 0 || !MAC) return;
   const zone = e.target.closest("[data-drag]");
   if (!zone || e.target.closest("button, input, select, a, kbd, label, [data-nodrag]")) return;
   if (e.detail === 2) post("zoom");
@@ -122,7 +147,7 @@ function contextMenu(e, items) {
     b.type = "button";
     b.setAttribute("role", "menuitem");
     b.disabled = !!it.disabled;
-    b.append(it.icon ? svg(it.icon) : el("i"), el("span", "", it.label), el("kbd", "", it.key || ""));
+    b.append(it.icon ? svg(it.icon) : el("i"), el("span", "", L(it.label)), el("kbd", "", L(it.key || "")));
     b.onclick = (ev) => {
       ev.stopPropagation();
       closeMenu();
@@ -197,6 +222,7 @@ const MI = {
 let toastTimer;
 /** A short message at the bottom; `action` adds a button such as Undo. */
 function toast(message, action) {
+  message = L(message);
   const t = $("toast");
   // Modal dialogs sit in the top layer above the page: show the toast inside the open one.
   const top = [...document.querySelectorAll("dialog[open]")].pop() || document.body;
@@ -255,9 +281,9 @@ async function afterEdit() {
 function ask(title, body, yes = "OK", danger = false) {
   return new Promise((resolve) => {
     const d = $("ask");
-    $("askTitle").textContent = title;
-    $("askBody").textContent = body || "";
-    $("askYes").textContent = yes;
+    $("askTitle").textContent = L(title);
+    $("askBody").textContent = L(body || "");
+    $("askYes").textContent = L(yes);
     $("askYes").className = danger ? "danger-fill" : "primary";
     const done = (v) => {
       d.close();
@@ -833,7 +859,7 @@ function renderEmpty() {
     empty.classList.add("welcome");
     empty.append(el("div", "eyebrow", "Welcome to Tags"));
     empty.append(el("h2", "", "Your photos, quietly organised."));
-    empty.append(el("p", "", "Choose a folder and Tags finds every photo and video in it, then reads, tags and groups them on this Mac. Nothing is uploaded and nothing is moved."));
+    empty.append(el("p", "", L("Choose a folder and Tags finds every photo and video in it, then reads, tags and groups them on this Mac. Nothing is uploaded and nothing is moved.")));
     action("Choose a folder", addFolder);
     const pts = el("ul", "points");
     for (const [b, t] of [["Private", "Runs entirely on this computer"], ["Fast", "Files appear as they are found"], ["Smart", "Tags, faces and events, on-device"]]) {
@@ -1816,7 +1842,7 @@ async function renderPanel(hash) {
       toast("Text copied");
     });
     tf.append(box, el("div", "ocr-foot", ""), copy);
-    tf.querySelector(".ocr-foot").append(el("span", "note", "Read on this Mac. Search finds any of these words."));
+    tf.querySelector(".ocr-foot").append(el("span", "note", L("Read on this Mac. Search finds any of these words.")));
     panel.append(tf);
   }
 
@@ -1941,8 +1967,8 @@ async function renderPanel(hash) {
     if (p.present && onDiskN > 1) {
       const t = el("button", "path-trash");
       t.type = "button";
-      t.title = "Move this copy to the Trash";
-      t.setAttribute("aria-label", "Move this copy to the Trash");
+      t.title = L("Move this copy to the Trash");
+      t.setAttribute("aria-label", L("Move this copy to the Trash"));
       t.append(svg('<path d="M4 7h16M10 11v6M14 11v6M5.5 7l1 12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2l1-12M9 7V4.5h6V7"/>'));
       t.onclick = guard(async () => {
         if (await trashItems({ paths: [p.path] })) await renderPanel(hash);
@@ -2027,8 +2053,8 @@ async function renderPanel(hash) {
     state.viewerKeys.trash = async () => {
       if (await trashItems({ hashes: [hash], name: filename(onDisk.path) })) await afterTrash([hash], true);
     };
-    const t = mk("Move to Trash", state.viewerKeys.trash, "quiet trash-btn", "trash");
-    t.title = "Move to Trash (⌘⌫)";
+    const t = mk(L("Move to Trash"), state.viewerKeys.trash, "quiet trash-btn", "trash");
+    t.title = L("Move to Trash (⌘⌫)");
     actions.append(t);
   }
   act.append(actions);
@@ -3149,6 +3175,18 @@ $("queueScan").onclick = guard(async () => {
 });
 
 /* ---------- menu commands from the native app ---------- */
+// Windows and Linux have no menu bar: the same shortcuts, with Ctrl.
+if (!MAC && hasNative) {
+  document.addEventListener("keydown", (e) => {
+    if (!e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+    const k = e.key.toLowerCase();
+    const cmd = e.shiftKey ? { r: "scan" }[k] : { ",": "settings", j: "queue", o: "add", 1: "library", 2: "people", 3: "events", f: "search", q: "quit" }[k];
+    if (!cmd) return;
+    e.preventDefault();
+    if (cmd === "quit") post("quit");
+    else window.tagsCommand(cmd);
+  });
+}
 window.tagsCommand = (what) => {
   const run = {
     undo: () => (ed.open ? editorUndo() : undo()),

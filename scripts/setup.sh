@@ -5,7 +5,8 @@
 #
 # Downloads only from the pinned sources below and refuses any file whose SHA-256 does not
 # match the copy Tags was tested with. Safe to run again: verified files are skipped.
-# Supported targets: macOS on Apple Silicon (arm64) and Linux x86-64.
+# Supported targets: macOS on Apple Silicon (arm64), Windows x64 (run it in Git Bash) and
+# Linux on x86-64 or arm64.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -64,7 +65,11 @@ from_zip() {
     curl -fL --retry 3 --retry-delay 2 --progress-bar -o "$zip" "$url"
     if ! ok "$zip" "$zsum"; then echo "Checksum mismatch for $(basename "$zip"). Nothing was installed." >&2; exit 1; fi
   fi
-  unzip -p "$zip" "$member" > "$TMP/$name"
+  if command -v unzip >/dev/null; then
+    unzip -p "$zip" "$member" > "$TMP/$name"
+  else
+    "$(command -v python3 || command -v python)" -c 'import sys,zipfile; sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]))' "$zip" "$member" > "$TMP/$name"
+  fi
   if [ "$(sha256 "$TMP/$name")" != "$sum" ]; then
     echo "Checksum mismatch for $name inside $(basename "$zip"). Nothing was installed." >&2
     exit 1
@@ -74,10 +79,15 @@ from_zip() {
 }
 
 OS="$(uname -s)"; ARCH="$(uname -m)"
-# TAGS_TARGET=darwin-arm64 or linux-x86_64 fetches assets for another machine.
+case "$OS" in MINGW*|MSYS*|CYGWIN*) OS=Windows ;; esac
+case "$ARCH" in aarch64) ARCH=arm64 ;; amd64|AMD64) ARCH=x86_64 ;; esac
+# TAGS_TARGET fetches assets for another machine: darwin-arm64, windows-x86_64, linux-x86_64
+# or linux-arm64.
 case "${TAGS_TARGET:-}" in
   darwin-arm64) OS=Darwin; ARCH=arm64 ;;
+  windows-x86_64) OS=Windows; ARCH=x86_64 ;;
   linux-x86_64) OS=Linux; ARCH=x86_64 ;;
+  linux-arm64) OS=Linux; ARCH=arm64 ;;
   "") ;;
   *) echo "Unknown TAGS_TARGET: $TAGS_TARGET" >&2; exit 1 ;;
 esac
@@ -137,12 +147,24 @@ elif [ "$OS" = "Linux" ] && [ "$ARCH" = "x86_64" ]; then
   from_npm "$ORT" package/bin/napi-v6/linux/x64/libonnxruntime.so.1 "$BIN/libonnxruntime.so" 08cf3bf4218f0e816c2a534e960d85221274cb319569bdf1136b29da7065b015
   from_npm "$NPM/@ffmpeg-installer/linux-x64/-/linux-x64-4.1.0.tgz" package/ffmpeg "$BIN/ffmpeg" 6d0c625dbd3f604ed2618981ba6fee7e29678855ab741d654cfc9effb0226624
   from_npm "$NPM/@ffprobe-installer/linux-x64/-/linux-x64-5.2.0.tgz" package/ffprobe "$BIN/ffprobe" 576c21674291ec1948d507ea8ab0d78eb6621a0be8c6f1a6db0f50c5fcb1e0f9
+elif [ "$OS" = "Linux" ] && [ "$ARCH" = "arm64" ]; then
+  from_npm "$ORT" package/bin/napi-v6/linux/arm64/libonnxruntime.so.1 "$BIN/libonnxruntime.so" 0afd69a0ae38c5099fd0e8604dda398ac43dee67cd9c6394b5142b19e82528de
+  from_npm "$NPM/@ffmpeg-installer/linux-arm64/-/linux-arm64-4.1.4.tgz" package/ffmpeg "$BIN/ffmpeg" 115a825e246078acf820ea2afcaf1b3ff87f1b93f7035ecad38d3223cca55297
+  from_npm "$NPM/@ffprobe-installer/linux-arm64/-/linux-arm64-5.2.0.tgz" package/ffprobe "$BIN/ffprobe" 9b63a1715f87c0c476dacf237a4adcb0bf26de29854b137dae4e79f69a98b624
+elif [ "$OS" = "Windows" ] && [ "$ARCH" = "x86_64" ]; then
+  # Microsoft's own CPU build of ONNX Runtime 1.22 (the npm one also needs DirectML).
+  ORTW="https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/onnxruntime-win-x64-1.22.0.zip"
+  ORTW_ZIP=174c616efc0271194488642a72f1a514e01487da4dfe84c49296d66e40ebe0da
+  from_zip "$ORTW" $ORTW_ZIP onnxruntime-win-x64-1.22.0/lib/onnxruntime.dll "$BIN/onnxruntime.dll" 579b636403983254346a5c1d80bd28f1519cd1e284cd204f8d4ff41f8d711559
+  from_zip "$ORTW" $ORTW_ZIP onnxruntime-win-x64-1.22.0/lib/onnxruntime_providers_shared.dll "$BIN/onnxruntime_providers_shared.dll" ba00ea1ef846c9b909c7854bc56c51051a20f9773b3e1153dda118d4b85d0b93
+  from_npm "$NPM/@ffmpeg-installer/win32-x64/-/win32-x64-4.1.0.tgz" package/ffmpeg.exe "$BIN/ffmpeg.exe" c8abc49e7be62dde8e12972af373959e0076a7b8dc8040eb45978e0608f8781e
+  from_npm "$NPM/@ffprobe-installer/win32-x64/-/win32-x64-5.1.0.tgz" package/ffprobe.exe "$BIN/ffprobe.exe" f28c4751e7367205267025aaf0fcfc921e34d9b7edaa46bd9c8abaf367fc9051
 else
   echo "No pinned runtime for $OS $ARCH yet. Supply ONNX Runtime 1.22, ffmpeg and ffprobe with" >&2
   echo "scripts/prepare_assets.py --ort-lib ... --ffmpeg ... --ffprobe ..." >&2
   exit 1
 fi
-chmod 755 "$BIN"/ffmpeg "$BIN"/ffprobe
+[ "$OS" = "Windows" ] || chmod 755 "$BIN"/ffmpeg "$BIN"/ffprobe
 if [ "$(uname -s)" = "Darwin" ]; then
   # Files fetched by curl are not quarantined, but clear the flag in case they were copied
   # in from a browser download, and make sure each binary carries a valid signature.

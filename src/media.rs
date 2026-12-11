@@ -136,7 +136,7 @@ pub fn command_output(mut cmd: Command, timeout: u64, max: usize) -> Result<Vec<
     Ok(v)
 }
 fn ff(assets: &Path, name: &str) -> Result<Command> {
-    Ok(Command::new(
+    Ok(config::command(
         config::tool(assets, name).with_context(|| format!("Bundled {name} unavailable"))?,
     ))
 }

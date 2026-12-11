@@ -741,7 +741,7 @@ function renderAi(body) {
   body.append(en);
   // Remove background
   const cut = card("cutout", "Remove background", "Keeps the main subject on a transparent background, with BiRefNet-lite. Saves as PNG.");
-  const ce = el("span", "ed-est", "About 10 s on this Mac");
+  const ce = el("span", "ed-est", L("About 10 s on this Mac"));
   const go2 = el("button", "primary ed-go", "Remove background");
   go2.type = "button";
   go2.disabled = !have.cutout;
@@ -749,7 +749,7 @@ function renderAi(body) {
   cut.append(ce, go2);
   body.append(cut);
   $("edNote").textContent = have.enhance || have.cutout
-    ? "Runs on this Mac only, nothing is uploaded. You can stop it at any time, and ⌘Z undoes it."
+    ? L("Runs on this Mac only, nothing is uploaded. You can stop it at any time, and ⌘Z undoes it.")
     : "The AI models aren't installed. Run scripts/setup.sh to add them.";
 }
 const dur = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
