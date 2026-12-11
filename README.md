@@ -14,7 +14,7 @@ More in [`docs/screenshots`](docs/screenshots): search, the photo and video view
 
 ## Download
 
-Ready-made builds for **macOS** (Apple Silicon), **Windows** (x64) and **Linux** (x64 and arm64), each with its AI models inside, are on the [Releases](https://github.com/s41r4j/TAGS/releases) page and the [website](https://s41r4j.github.io/TAGS/download.html). They aren't signed yet: on macOS right-click Tags.app and choose *Open* the first time; on Windows choose *More info*, then *Run anyway*; on Linux extract the archive and run `./install.sh`.
+Ready-made builds for **macOS** (Apple Silicon), **Windows** (x64) and **Linux** (x64 and arm64), each with its AI models inside, are on the [Releases](https://github.com/s41r4j/TAGS/releases/latest) page and the [website](https://s41r4j.github.io/TAGS/download.html). They aren't signed yet: on macOS right-click Tags.app and choose *Open* the first time; on Windows choose *More info*, then *Run anyway*; on Linux extract the archive and run `./install.sh`.
 
 ## Build it yourself
 
@@ -38,7 +38,9 @@ To make the package you'd hand to someone else:
 | Windows | `./scripts/bundle_windows.sh` | `dist/Tags-windows-x64/Tags.exe` and its `.zip` |
 | Linux | `./scripts/bundle_linux.sh` | `dist/Tags-linux-<arch>/` with `install.sh`, and its `.tar.gz` |
 
-`python3 scripts/smoke_test.py --exe <app> --assets <assets>` checks a build end to end: it indexes five demo photos and a short video, then checks the tags, a face, the text read and the video. The Release workflow runs it on every system; pushing a tag such as `v0.0.2` publishes the packages.
+`python3 scripts/smoke_test.py --exe <app> --assets <assets>` checks a build end to end: it indexes five demo photos and a short video, then checks the tags, a face, the text read and the video. The Release workflow runs it on every system.
+
+Releases are automatic. Every push to `main` that changes the app runs `.github/workflows/release.yml`: it builds FFmpeg from source (LGPL, `scripts/build_ffmpeg.sh`), builds and checks the four packages, and publishes them as the release for the version in `Cargo.toml` (`v0.0.2` now), replacing that release's files if it already exists. Raise the version to start a new release. You can also run it by hand from the Actions tab. The download links stay the same: `https://github.com/s41r4j/TAGS/releases/latest/download/<file>`, with the files `Tags-macos-arm64.zip`, `Tags-windows-x64.zip`, `Tags-linux-x64.tar.gz` and `Tags-linux-arm64.tar.gz`.
 
 Tags opens and asks for a folder. Choose one (your Pictures folder is a good start) and it starts at once: files are found in a second or two, appear in the library as they are read, and tags and faces follow.
 

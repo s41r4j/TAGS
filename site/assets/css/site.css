@@ -427,6 +427,7 @@ footer { border-top: 1px solid var(--line); padding: 56px 0 48px; color: var(--f
 .foot h4 { margin: 0 0 14px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .foot a { display: block; color: var(--faint); text-decoration: none; padding: 4px 0; }
 .foot a:hover { color: var(--text); }
+.foot a.logo { display: inline-flex; padding: 0 0 0 26px; color: inherit; }
 .foot p { margin: 18px 0 0; max-width: 340px; }
 .foot-base { margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; font-size: 13px; }
 

@@ -137,32 +137,42 @@ fi
 
 echo
 echo "Runtime"
+# TAGS_FFMPEG_DIR=<folder with ffmpeg and ffprobe> uses those instead of the pinned downloads.
+# The Release workflow points it at the LGPL build from scripts/build_ffmpeg.sh.
+npm_ff() { [ -n "${TAGS_FFMPEG_DIR:-}" ] || from_npm "$@"; }
 NPM="https://registry.npmjs.org"
 ORT="$NPM/onnxruntime-node/-/onnxruntime-node-1.22.0.tgz"
 if [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
   from_npm "$ORT" package/bin/napi-v6/darwin/arm64/libonnxruntime.1.22.0.dylib "$BIN/libonnxruntime.dylib" 10b8fdb6c3541cf2c2d170264e0501f284658719e1441e0922c34e6e9b45cf7c
-  from_npm "$NPM/@ffmpeg-installer/darwin-arm64/-/darwin-arm64-4.1.5.tgz" package/ffmpeg "$BIN/ffmpeg" a2ad6f0fc42a3c8f5183ef1d53e906d6bb35478d14a6b67175c30ce6c17e9214
-  from_npm "$NPM/@ffprobe-installer/darwin-arm64/-/darwin-arm64-5.0.1.tgz" package/ffprobe "$BIN/ffprobe" c846d5db9d3b5bc33f987725e21f3ea14953931221c191575918e907ad6c18ff
+  npm_ff "$NPM/@ffmpeg-installer/darwin-arm64/-/darwin-arm64-4.1.5.tgz" package/ffmpeg "$BIN/ffmpeg" a2ad6f0fc42a3c8f5183ef1d53e906d6bb35478d14a6b67175c30ce6c17e9214
+  npm_ff "$NPM/@ffprobe-installer/darwin-arm64/-/darwin-arm64-5.0.1.tgz" package/ffprobe "$BIN/ffprobe" c846d5db9d3b5bc33f987725e21f3ea14953931221c191575918e907ad6c18ff
 elif [ "$OS" = "Linux" ] && [ "$ARCH" = "x86_64" ]; then
   from_npm "$ORT" package/bin/napi-v6/linux/x64/libonnxruntime.so.1 "$BIN/libonnxruntime.so" 08cf3bf4218f0e816c2a534e960d85221274cb319569bdf1136b29da7065b015
-  from_npm "$NPM/@ffmpeg-installer/linux-x64/-/linux-x64-4.1.0.tgz" package/ffmpeg "$BIN/ffmpeg" 6d0c625dbd3f604ed2618981ba6fee7e29678855ab741d654cfc9effb0226624
-  from_npm "$NPM/@ffprobe-installer/linux-x64/-/linux-x64-5.2.0.tgz" package/ffprobe "$BIN/ffprobe" 576c21674291ec1948d507ea8ab0d78eb6621a0be8c6f1a6db0f50c5fcb1e0f9
+  npm_ff "$NPM/@ffmpeg-installer/linux-x64/-/linux-x64-4.1.0.tgz" package/ffmpeg "$BIN/ffmpeg" 6d0c625dbd3f604ed2618981ba6fee7e29678855ab741d654cfc9effb0226624
+  npm_ff "$NPM/@ffprobe-installer/linux-x64/-/linux-x64-5.2.0.tgz" package/ffprobe "$BIN/ffprobe" 576c21674291ec1948d507ea8ab0d78eb6621a0be8c6f1a6db0f50c5fcb1e0f9
 elif [ "$OS" = "Linux" ] && [ "$ARCH" = "arm64" ]; then
   from_npm "$ORT" package/bin/napi-v6/linux/arm64/libonnxruntime.so.1 "$BIN/libonnxruntime.so" 0afd69a0ae38c5099fd0e8604dda398ac43dee67cd9c6394b5142b19e82528de
-  from_npm "$NPM/@ffmpeg-installer/linux-arm64/-/linux-arm64-4.1.4.tgz" package/ffmpeg "$BIN/ffmpeg" 115a825e246078acf820ea2afcaf1b3ff87f1b93f7035ecad38d3223cca55297
-  from_npm "$NPM/@ffprobe-installer/linux-arm64/-/linux-arm64-5.2.0.tgz" package/ffprobe "$BIN/ffprobe" 9b63a1715f87c0c476dacf237a4adcb0bf26de29854b137dae4e79f69a98b624
+  npm_ff "$NPM/@ffmpeg-installer/linux-arm64/-/linux-arm64-4.1.4.tgz" package/ffmpeg "$BIN/ffmpeg" 115a825e246078acf820ea2afcaf1b3ff87f1b93f7035ecad38d3223cca55297
+  npm_ff "$NPM/@ffprobe-installer/linux-arm64/-/linux-arm64-5.2.0.tgz" package/ffprobe "$BIN/ffprobe" 9b63a1715f87c0c476dacf237a4adcb0bf26de29854b137dae4e79f69a98b624
 elif [ "$OS" = "Windows" ] && [ "$ARCH" = "x86_64" ]; then
   # Microsoft's own CPU build of ONNX Runtime 1.22 (the npm one also needs DirectML).
   ORTW="https://github.com/microsoft/onnxruntime/releases/download/v1.22.0/onnxruntime-win-x64-1.22.0.zip"
   ORTW_ZIP=174c616efc0271194488642a72f1a514e01487da4dfe84c49296d66e40ebe0da
   from_zip "$ORTW" $ORTW_ZIP onnxruntime-win-x64-1.22.0/lib/onnxruntime.dll "$BIN/onnxruntime.dll" 579b636403983254346a5c1d80bd28f1519cd1e284cd204f8d4ff41f8d711559
   from_zip "$ORTW" $ORTW_ZIP onnxruntime-win-x64-1.22.0/lib/onnxruntime_providers_shared.dll "$BIN/onnxruntime_providers_shared.dll" ba00ea1ef846c9b909c7854bc56c51051a20f9773b3e1153dda118d4b85d0b93
-  from_npm "$NPM/@ffmpeg-installer/win32-x64/-/win32-x64-4.1.0.tgz" package/ffmpeg.exe "$BIN/ffmpeg.exe" c8abc49e7be62dde8e12972af373959e0076a7b8dc8040eb45978e0608f8781e
-  from_npm "$NPM/@ffprobe-installer/win32-x64/-/win32-x64-5.1.0.tgz" package/ffprobe.exe "$BIN/ffprobe.exe" f28c4751e7367205267025aaf0fcfc921e34d9b7edaa46bd9c8abaf367fc9051
+  npm_ff "$NPM/@ffmpeg-installer/win32-x64/-/win32-x64-4.1.0.tgz" package/ffmpeg.exe "$BIN/ffmpeg.exe" c8abc49e7be62dde8e12972af373959e0076a7b8dc8040eb45978e0608f8781e
+  npm_ff "$NPM/@ffprobe-installer/win32-x64/-/win32-x64-5.1.0.tgz" package/ffprobe.exe "$BIN/ffprobe.exe" f28c4751e7367205267025aaf0fcfc921e34d9b7edaa46bd9c8abaf367fc9051
 else
   echo "No pinned runtime for $OS $ARCH yet. Supply ONNX Runtime 1.22, ffmpeg and ffprobe with" >&2
   echo "scripts/prepare_assets.py --ort-lib ... --ffmpeg ... --ffprobe ..." >&2
   exit 1
+fi
+if [ -n "${TAGS_FFMPEG_DIR:-}" ]; then
+  for p in ffmpeg ffprobe; do
+    f=$p; [ "$OS" = "Windows" ] && f=$p.exe
+    cp "$TAGS_FFMPEG_DIR/$f" "$BIN/$f"; say "$f" "from $TAGS_FFMPEG_DIR"
+  done
+  cp "$TAGS_FFMPEG_DIR/BUILD.txt" "$BIN/BUILD.txt"
 fi
 [ "$OS" = "Windows" ] || chmod 755 "$BIN"/ffmpeg "$BIN"/ffprobe
 if [ "$(uname -s)" = "Darwin" ]; then

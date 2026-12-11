@@ -4,6 +4,7 @@ version = "0.0.2"
 edition = "2021"
 rust-version = "1.85"
 build = "build.rs"
+publish = false
 description = "Tags — a private, native images and videos indexer"
 
 [features]

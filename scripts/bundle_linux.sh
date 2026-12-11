@@ -25,6 +25,7 @@ cp target/release/tags "$OUT/tags"
 rsync -a --exclude README.md --exclude '.downloads' --exclude '*.part' assets/ "$OUT/assets/"
 cp packaging/linux/tags.png "$OUT/tags.png"
 cp README.md THIRD_PARTY.md "$OUT/"
+cp -R packaging/licenses "$OUT/licenses"
 cat > "$OUT/install.sh" <<'SH'
 #!/usr/bin/env bash
 # Install Tags for this user: the app goes to ~/.local/share/tags, a launcher to the
@@ -41,7 +42,7 @@ if [ "${1:-}" = "--remove" ]; then
   exit 0
 fi
 mkdir -p "$DEST" "$APPS" "$ICONS" "$BIN"
-cp -R "$HERE/tags" "$HERE/assets" "$DEST/"
+cp -R "$HERE/tags" "$HERE/assets" "$HERE/licenses" "$DEST/"
 cp "$HERE/tags.png" "$ICONS/tags.png"
 ln -sf "$DEST/tags" "$BIN/tags"
 cat > "$APPS/tags.desktop" <<DESKTOP

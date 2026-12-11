@@ -244,8 +244,14 @@ Trash, an experimental hidden-content check, a cleaner viewer and a redesigned S
 - Fixed for Linux: the page loaded from an address only Windows serves (a blank window), and
   WebKitGTK dropped request bodies, so edits, merges and settings didn't save.
 - `scripts/smoke_test.py` checks a build end to end on any system. GitHub Actions now builds and
-  tests on macOS, Windows and Linux, and the Release workflow packages all four builds, checks
-  each, and publishes them when a version tag is pushed.
+  tests on macOS, Windows and Linux.
+- Releases are automatic: every push to `main` that changes the app builds, checks and
+  publishes all four packages as the release for the version in `Cargo.toml`, at fixed
+  download links the website uses.
+- The packages ship FFmpeg 9.0.3 built from the official source under the LGPL
+  (`scripts/build_ffmpeg.sh`; source attached to each release), in place of the downloaded
+  GPL builds, and a `licenses` folder with every licence text and notice, including all Rust
+  crates (cargo-about).
 
 ### Website and film
 

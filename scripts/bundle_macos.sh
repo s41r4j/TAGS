@@ -39,6 +39,10 @@ if [ $LINK = 1 ]; then
 else
   rsync -a --exclude README.md --exclude '.downloads' --exclude '*.part' assets/ "$APP/Contents/Resources/assets/"
 fi
+# Licence texts and notices for everything inside the app.
+rm -rf "$APP/Contents/Resources/licenses"
+cp -R packaging/licenses "$APP/Contents/Resources/licenses"
+cp THIRD_PARTY.md "$APP/Contents/Resources/licenses/"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

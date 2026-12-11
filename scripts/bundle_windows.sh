@@ -24,6 +24,7 @@ cp target/release/tags.exe "$OUT/Tags.exe"
 (cd assets && find . -type f ! -name README.md ! -name '*.part' ! -path './.downloads/*' -print0 | while IFS= read -r -d '' f; do
   mkdir -p "../$OUT/assets/$(dirname "$f")"; cp "$f" "../$OUT/assets/$f"; done)
 cp README.md THIRD_PARTY.md "$OUT/"
+cp -R packaging/licenses "$OUT/licenses"
 if command -v 7z >/dev/null; then
   (cd dist && 7z a -tzip -mx=5 "$NAME.zip" "$NAME" >/dev/null)
 else
