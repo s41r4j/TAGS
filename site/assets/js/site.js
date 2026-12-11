@@ -77,6 +77,33 @@
     film.addEventListener("ended", () => { play.hidden = false; play.style.opacity = 1; film.controls = false; });
   }
 
+  /* ---------- Downloads: the visitor's system first, real files and sizes from GitHub ---------- */
+  const ua = navigator.userAgent, plat = navigator.platform || "";
+  const os = /Win/.test(plat) || /Windows/.test(ua) ? "win" : /Mac|iPhone|iPad/.test(plat) ? "mac" : /Linux|X11/.test(plat + ua) && !/Android/.test(ua) ? "linux" : "";
+  const osName = { mac: "macOS", win: "Windows", linux: "Linux" }[os];
+  if (osName) {
+    $$(".dl-label").forEach((e) => (e.textContent = `Download for ${osName}`));
+    const card = $(`.dl-card.os[data-os="${os}"]`);
+    if (card) { card.classList.add("here"); card.parentElement.prepend(card); }
+  }
+  if ($(".dl-os")) {
+    fetch("https://api.github.com/repos/s41r4j/TAGS/releases/latest")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rel) => {
+        const files = new Map((rel?.assets || []).map((a) => [a.name, a]));
+        $$("[data-file]").forEach((b) => {
+          const f = files.get(b.dataset.file);
+          if (f) b.href = f.browser_download_url;
+          else { b.href = "#build"; b.classList.remove("primary"); b.lastChild.textContent = b.dataset.arch ? `${b.dataset.arch}: coming soon` : "Coming soon: build it yourself"; }
+        });
+        $$("[data-size]").forEach((e) => {
+          const f = files.get(e.dataset.size);
+          if (f) e.textContent = `${Math.round(f.size / 1048576)} MB`;
+        });
+      })
+      .catch(() => {});
+  }
+
   /* ---------- The hero's live search ---------- */
   const grid = $("#heroGrid");
   if (!grid || !window.TagsSearch) return;

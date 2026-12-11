@@ -12,22 +12,37 @@ More in [`docs/screenshots`](docs/screenshots): search, the photo and video view
 
 **Website:** [s41r4j.github.io/TAGS](https://s41r4j.github.io/TAGS/), with a [live demo](https://s41r4j.github.io/TAGS/demo.html) you can search in the browser and a 52-second film. The site is plain HTML in [`site/`](site) and is published by `.github/workflows/pages.yml`; the film is a HyperFrames project in [`promo/`](promo).
 
-## Quick start (macOS on Apple Silicon)
+## Download
 
-You need Rust (`rustup`) and the Xcode command line tools. Nothing else is installed on your system.
+Ready-made builds for **macOS** (Apple Silicon), **Windows** (x64) and **Linux** (x64 and arm64), each with its AI models inside, are on the [Releases](https://github.com/s41r4j/TAGS/releases) page and the [website](https://s41r4j.github.io/TAGS/#download). They aren't signed yet: on macOS right-click Tags.app and choose *Open* the first time; on Windows choose *More info*, then *Run anyway*; on Linux extract the archive and run `./install.sh`.
+
+## Build it yourself
+
+You need Rust (`rustup`), plus:
+
+- **macOS** (Apple Silicon): the Xcode command line tools.
+- **Windows** (x64): Git for Windows (run the scripts in Git Bash) and the Visual Studio C++ build tools. The window uses Microsoft Edge WebView2, built into Windows 10 and 11.
+- **Linux** (x64 or arm64): `sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev pkg-config` on Debian and Ubuntu (22.04 or later), or the same packages on your distribution.
 
 ```bash
-cd Tags
+git clone https://github.com/s41r4j/TAGS.git Tags && cd Tags
 ./scripts/setup.sh              # downloads and verifies the AI models, ONNX Runtime and ffmpeg (~760 MB, once)
-./scripts/bundle_macos.sh       # builds dist/Tags.app, a self-contained Mac app
-open dist/Tags.app              # or drag it to /Applications first
+cargo run --release             # opens Tags straight from the build
 ```
 
-For development, `cargo run --release` opens the same window straight from the build, and `scripts/bundle_macos.sh --link-assets` makes a quick bundle that points at `./assets` instead of copying 760 MB.
+To make the package you'd hand to someone else:
+
+| System | Command | Result |
+| --- | --- | --- |
+| macOS | `./scripts/bundle_macos.sh` | `dist/Tags.app` (`--link-assets` for a quick bundle that points at `./assets`) |
+| Windows | `./scripts/bundle_windows.sh` | `dist/Tags-windows-x64/Tags.exe` and its `.zip` |
+| Linux | `./scripts/bundle_linux.sh` | `dist/Tags-linux-<arch>/` with `install.sh`, and its `.tar.gz` |
+
+`python3 scripts/smoke_test.py --exe <app> --assets <assets>` checks a build end to end: it indexes five demo photos and a short video, then checks the tags, a face, the text read and the video. The Release workflow runs it on every system; pushing a tag such as `v0.0.2` publishes the packages.
 
 Tags opens and asks for a folder. Choose one (your Pictures folder is a good start) and it starts at once: files are found in a second or two, appear in the library as they are read, and tags and faces follow.
 
-Closing the window doesn't stop Tags; click its Dock icon to bring it back. Quit with **⌘Q**, or turn on **Open Tags at login** in Settings to keep your library current.
+On a Mac, closing the window doesn't stop Tags; click its Dock icon to bring it back, and quit with **⌘Q**. On Windows and Linux, closing the window quits; the shortcuts use **Ctrl** where a Mac uses ⌘. Turn on **Open Tags at login** in Settings to keep your library current.
 
 `setup.sh` also supports Linux x86-64. On other platforms supply ONNX Runtime 1.22, ffmpeg and ffprobe with `scripts/prepare_assets.py`.
 
@@ -36,7 +51,7 @@ Closing the window doesn't stop Tags; click its Dock icon to bring it back. Quit
 | | |
 |---|---|
 | **Instant search** | Press **⌘T**, **⌘K** or **⌘F** (Ctrl-T or Ctrl-K elsewhere) anywhere, or click the search bar. People, tags, events and photos appear as you type, each keystroke answered in under 10 ms even on a 100,000-item library. Enter opens the top hit; Shift-Enter shows every result. The last 4 searches are offered, each removable. |
-| **Text in pictures** | Tags reads the words in screenshots, signs, receipts and documents in the background (PP-OCRv6, on this Mac) and search finds them, without adding them as tags. The viewer shows the text read, with *Copy text*. |
+| **Text in pictures** | Tags reads the words in screenshots, signs, receipts and documents in the background (PP-OCRv6, on this computer) and search finds them, without adding them as tags. The viewer shows the text read, with *Copy text*. |
 | **Library** | Justified photo wall grouped by month, infinite scroll, full-screen viewer with keyboard navigation. Videos play in place. Thumbnails are stored at index time, so a screenful appears in about 20 ms. |
 | **Tags** | On-device AI tags each photo from a 540-subject vocabulary (beach, wedding, pizza, gift box, chat messages, receipt…) with broader tags implied (cat implies pet), cross-checked against the face detector and the measured colours. Colours, file types (JPEG, PNG, GIF…) and places (offline, from GPS) are tags too, and so is the scene: **indoors / outdoors**, **people / place / object / animal photo** (or **graphic**), orientation, how many people, and morning / afternoon / evening / night. People get detail too when the photo clearly shows it: what they're doing (*person riding a horse*, *performer on stage*, *audience*), who they are (*athlete*, *chef*, *musician*) and what they wear (*hard hat*, *graduation gown*). Search knows synonyms (*outside* finds outdoors). Edit tags on one picture or many: removed tags stay removed. |
 | **People** | Faces are found and grouped by person across photos and videos. Name someone once and their photos become searchable by name. Drag one face onto another to merge, *Same as…*, *Unmerge…*, and suggestions for likely matches. In a group photo the person is ringed. |
@@ -186,7 +201,8 @@ Update the `labels.json` checksum in `scripts/setup.sh` afterwards. The scene ve
 - Video analysis samples 5 frames (3 to 9 in Settings), so brief moments can be missed. Full scene detection is a later step.
 - Natural-language search by meaning ("dog on a beach at sunset") isn't exposed yet; search uses tags, names and metadata.
 - *Looks similar* scans vectors (about 200 ms at 100,000 items). It loads beside the viewer, but very large libraries will want a vector index.
-- The native window is built and tested on macOS. Windows and Linux builds use the same code (WebView2, WebKitGTK) but are untested.
+- Windows and Linux builds pass the same end-to-end check as the Mac on GitHub's machines (indexing, AI tags, faces, text, video), but have had less everyday use. HEIC and camera RAW need macOS; elsewhere Tags reads what ffmpeg can.
+- Builds aren't signed yet, so macOS and Windows warn the first time you open Tags.
 - Stored thumbnails take about 40 KB per item (4 GB per 100,000) in the data folder.
 - Face grouping can merge look-alikes or split one person across very different photos. Use *Move to…*, *Same as…* or *Not a face* in the viewer to correct it.
 - Scene tags judge the whole picture: a place that is mostly one thing (an aquarium, a cockpit) can be called a people, object or animal photo.

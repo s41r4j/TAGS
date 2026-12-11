@@ -211,6 +211,7 @@ pub fn run(state: Arc<State>, hidden: bool, show_requests: mpsc::Receiver<()>) -
         }));
     }
 
+    #[allow(unused_mut)] // changed on macOS only
     let mut wb = WindowBuilder::new()
         .with_title("Tags")
         .with_inner_size(LogicalSize::new(1360.0, 880.0))

@@ -229,6 +229,24 @@ Trash, an experimental hidden-content check, a cleaner viewer and a redesigned S
   as one folder) with *Retry these* and **Ignore folder**, and each file has Retry and
   **Ignore**.
 
+### Windows and Linux
+
+- Tags now runs on **Windows** (x64) and **Linux** (x64 and arm64) as well as macOS, from the
+  same code. `scripts/setup.sh` fetches the pinned, SHA-256-checked runtime for each system
+  (Microsoft's CPU build of ONNX Runtime 1.22 on Windows); `scripts/bundle_windows.sh` and
+  `scripts/bundle_linux.sh` make a folder and an archive (`.zip`, or `.tar.gz` with
+  `install.sh`, which adds Tags to the applications menu).
+- On Windows and Linux the app keeps the system title bar (dark), has no menu bar, and the page
+  handles the same shortcuts with Ctrl (Ctrl+K or Ctrl+T search, Ctrl+O add a folder, Ctrl+1/2/3,
+  Ctrl+, settings, Ctrl+Q quit). Wording follows the system: Ctrl instead of ⌘, "this computer",
+  and the Recycle Bin on Windows. The window and taskbar show the Tags icon; Windows gets it in
+  Tags.exe too, and opens no console window, also for ffmpeg and other helpers.
+- Fixed for Linux: the page loaded from an address only Windows serves (a blank window), and
+  WebKitGTK dropped request bodies, so edits, merges and settings didn't save.
+- `scripts/smoke_test.py` checks a build end to end on any system. GitHub Actions now builds and
+  tests on macOS, Windows and Linux, and the Release workflow packages all four builds, checks
+  each, and publishes them when a version tag is pushed.
+
 ### Website and film
 
 - A website in `site/` for GitHub Pages: dark only, in the app's own palette, typeface and
@@ -242,7 +260,7 @@ Trash, an experimental hidden-content check, a cleaner viewer and a redesigned S
 - A 52-second film (`promo/`, HyperFrames), shown on the site and downloadable as 1080p MP4.
   Music: "Future Business" by Marco Margna (CC BY 3.0); sound effects are credited on the
   About page.
-- GitHub Actions: `pages.yml` publishes `site/`, `ci.yml` builds and tests on macOS.
+- GitHub Actions: `pages.yml` publishes `site/`; `ci.yml` and `release.yml` are described above.
 
 ### Fixes
 
