@@ -250,8 +250,10 @@ Trash, an experimental hidden-content check, a cleaner viewer and a redesigned S
 ### Website and film
 
 - A website in `site/` for GitHub Pages: dark only, in the app's own palette, typeface and
-  luggage-tag logo. The landing page has a live search that types for itself, a feature tour,
-  the measured numbers, privacy, download and questions; `about.html` says why Tags exists.
+  luggage-tag logo. It has separate pages: Home (a live search that types for itself, the
+  measured numbers and a card for each page), Features (with how it works), Film, Privacy,
+  Download (a card per system, the visitor's first) and About, which says why Tags exists.
+  Building from source is described in the README, not on the site.
 - `demo.html` is the app in the browser: search palette (⌘K, ⌘T or Ctrl-T, four removable
   recent searches), tag and colour filters, the viewer with text, colours and look-alikes,
   People you can name, Text in pictures and Animals. Its 76 photos (Unsplash licence) were

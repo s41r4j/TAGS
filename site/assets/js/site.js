@@ -94,7 +94,7 @@
         $$("[data-file]").forEach((b) => {
           const f = files.get(b.dataset.file);
           if (f) b.href = f.browser_download_url;
-          else { b.href = "#build"; b.classList.remove("primary"); b.lastChild.textContent = b.dataset.arch ? `${b.dataset.arch}: coming soon` : "Coming soon: build it yourself"; }
+          else { b.href = "https://github.com/s41r4j/TAGS/releases"; b.classList.remove("primary"); b.lastChild.textContent = b.dataset.arch ? `${b.dataset.arch}: coming soon` : "Coming soon"; }
         });
         $$("[data-size]").forEach((e) => {
           const f = files.get(e.dataset.size);
@@ -104,18 +104,19 @@
       .catch(() => {});
   }
 
-  /* ---------- The hero's live search ---------- */
+  /* ---------- The hero's live search, and the feature cards drawn from the same data ---------- */
   const grid = $("#heroGrid");
-  if (!grid || !window.TagsSearch) return;
+  const usesLib = grid || $("#marquee") || $("#paletteViz") || $("#facesViz") || $("#similarViz");
+  if (!usesLib || !window.TagsSearch) return;
   const input = $("#heroInput"), chips = $("#heroChips"), meta = $("#heroMeta");
   let lib, tiles = new Map(), typing = null, userTook = false;
 
   fetch("demo/library.json").then((r) => r.json()).then((data) => {
     lib = new TagsSearch.Library(data);
-    build();
+    if (grid) build();
     extras(data);
-    if (!reduce) autoplay(); else show("");
-  }).catch(() => { meta.textContent = ""; });
+    if (grid) { if (!reduce) autoplay(); else show(""); }
+  }).catch(() => { if (meta) meta.textContent = ""; });
 
   const ORDER = ["237", "906", "453", "274", "1040", "431", "838", "133", "829", "1080", "419", "901", "64", "1074", "392", "845"];
   function build() {
@@ -194,9 +195,11 @@
       + (s && s.text.length ? `<span class="tag text">in text <span class="n">${s.text.length}</span></span>` : "");
   }
 
-  input.addEventListener("input", () => { stopAuto(); show(input.value); });
-  input.addEventListener("focus", stopAuto);
-  addEventListener("keydown", (e) => {
+  if (input) {
+    input.addEventListener("input", () => { stopAuto(); show(input.value); });
+    input.addEventListener("focus", stopAuto);
+  }
+  if (input) addEventListener("keydown", (e) => {
     const k = e.key.toLowerCase();
     if ((e.metaKey || e.ctrlKey) && (k === "t" || k === "k") && !e.altKey && !e.shiftKey) {
       e.preventDefault(); input.focus(); input.select();

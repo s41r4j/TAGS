@@ -430,6 +430,18 @@ footer { border-top: 1px solid var(--line); padding: 56px 0 48px; color: var(--f
 .foot p { margin: 18px 0 0; max-width: 340px; }
 .foot-base { margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; font-size: 13px; }
 
+/* ---------- Inner pages ---------- */
+.section.page-top { padding-top: 170px; }
+.film.page-top { padding-bottom: 140px; }
+.link-card { text-decoration: none; color: inherit; min-height: 0; }
+.link-card .h3 { margin-top: 6px; }
+.link-card .more { margin-top: auto; padding-top: 8px; display: inline-flex; align-items: center; gap: 8px; color: var(--manila); font-weight: 600; font-size: 15px; }
+.link-card .more svg { width: 17px; height: 17px; transition: transform 0.25s var(--ease); }
+.link-card:hover .more svg { transform: translateX(4px); }
+.explore { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+@media (max-width: 1020px) { .explore { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 640px) { .explore { grid-template-columns: 1fr; } }
+
 /* ---------- Prose pages (About) ---------- */
 .page-hero { padding: 170px 0 60px; }
 .page-hero .display { font-size: clamp(44px, 6.4vw, 88px); max-width: 980px; margin-top: 22px; }

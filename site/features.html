@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Features · Tags</title>
+  <meta name="description" content="Instant search, text inside pictures, faces, look-alikes and duplicates, events and a photo editor, all on your computer. And how Tags works." />
+  <meta name="theme-color" content="#0b0b0c" />
+  <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="assets/img/icon-180.png" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Features · Tags" />
+  <meta property="og:description" content="Instant search, text inside pictures, faces, look-alikes and duplicates, events and a photo editor, all on your computer. And how Tags works." />
+  <meta property="og:image" content="https://s41r4j.github.io/TAGS/assets/img/og.png" />
+  <meta property="og:url" content="https://s41r4j.github.io/TAGS/features.html" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="assets/css/site.css" />
+  <script defer src="assets/js/search.js"></script>
+  <script defer src="assets/js/site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="nav" id="nav">
+    <div class="wrap">
+      <a class="logo" href="./" aria-label="Tags home">
+        <svg class="logo-string" viewBox="0 0 58 34" aria-hidden="true"><path d="M57 17c-11 0-15-13-27-13S5 13 2 27" /></svg>
+        <span class="logo-tag">TAGS</span>
+      </a>
+      <nav class="nav-links" aria-label="Site">
+        <a href="features.html" aria-current="page">Features</a>
+        <a href="film.html">Film</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="demo.html">Live demo</a>
+        <a href="about.html">About</a>
+      </nav>
+      <div class="nav-end">
+        <a class="gh" href="https://github.com/s41r4j/TAGS" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg><span>GitHub</span></a>
+        <a class="btn small primary" href="download.html">Download</a>
+        <button class="menu-btn" id="menuBtn" aria-label="Menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="section page-top" id="features">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <span class="eyebrow"><i></i>What it does</span>
+          <h1 class="h2">Your photos, finally<br />searchable like your email.</h1>
+          <p class="lede">Point Tags at a folder. It reads every picture where it is, tags it, and keeps watching for new ones. Then you just type.</p>
+        </div>
+
+        <div class="bento">
+          <article class="card c-6 split reveal">
+            <div>
+              <div class="icon"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg></div>
+              <h3 class="h3">Instant search, from anywhere</h3>
+              <p>Press <kbd>⌘T</kbd> or <kbd>⌘K</kbd>. People, tags, events, text and photos appear as you type, each keystroke answered in under 10 ms. Prefixes work (<i>wed</i> finds wedding), plurals and synonyms too (<i>outside</i> finds outdoors). Your last four searches wait for you, each removable.</p>
+            </div>
+            <div class="viz palette-viz" id="paletteViz" aria-hidden="true"></div>
+          </article>
+
+          <article class="card c-3 reveal">
+            <div class="viz ocr-viz" aria-hidden="true">
+              <img src="demo/photos/419.jpg" alt="" loading="lazy" />
+              <div class="ocr-read"><svg viewBox="0 0 24 24"><path d="M4 7V5.5A1.5 1.5 0 0 1 5.5 4H7M17 4h1.5A1.5 1.5 0 0 1 20 5.5V7M20 17v1.5a1.5 1.5 0 0 1-1.5 1.5H17M7 20H5.5A1.5 1.5 0 0 1 4 18.5V17M8 9h8M8 12h8M8 15h5"/></svg><span>Read: <b>CARREIRA 562 · PRAZERES · ENTRADA</b></span></div>
+            </div>
+            <h3 class="h3">Search the words inside pictures</h3>
+            <p>Signs, screenshots, receipts, slides. Tags reads them in the background and search finds them, without cluttering your tags. Type <i>prazeres</i> and the Lisbon tram appears.</p>
+          </article>
+
+          <article class="card c-3 reveal" data-d="1">
+            <div class="viz tagged-viz" aria-hidden="true">
+              <img src="demo/photos/453.jpg" alt="" loading="lazy" />
+              <div class="chips"><span class="tag">concert</span><span class="tag">person playing guitar</span><span class="tag detail">performer on stage</span><span class="tag detail">musician</span><span class="tag scene">indoors</span></div>
+            </div>
+            <h3 class="h3">Tagged by AI that never leaves your computer</h3>
+            <p>SigLIP 2 looks at every photo and video frame and picks from 567 subjects, scenes and people details. Broader tags follow (a cat is a pet), and colours, formats and places become tags too.</p>
+          </article>
+
+          <article class="card c-2 reveal">
+            <div class="icon"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg></div>
+            <div class="faces-viz" id="facesViz" aria-hidden="true"></div>
+            <h3 class="h3">People</h3>
+            <p>Faces are found and grouped by person across photos and videos. Name someone once and search by name.</p>
+          </article>
+
+          <article class="card c-2 reveal" data-d="1">
+            <div class="similar-viz" id="similarViz" aria-hidden="true"></div>
+            <h3 class="h3">Looks similar &amp; duplicates</h3>
+            <p>Byte-identical copies are recognised wherever they live. Near-duplicates and look-alikes sit side by side.</p>
+          </article>
+
+          <article class="card c-2 reveal" data-d="2">
+            <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5l-1.8-5.8-5.7-1.9L10.2 9z"/></svg></div>
+            <div class="edit-viz" aria-hidden="true"><span class="tag dim">Enhance ×4</span><span class="tag dim">Remove background</span><span class="tag dim">11 filters</span><span class="tag dim">Crop &amp; straighten</span><span class="tag dim">Hide area</span></div>
+            <h3 class="h3">A real photo editor</h3>
+            <p>Light, colour, filters, markup and on-device AI: Enhance (Real-ESRGAN) and Remove background (BiRefNet). It saves a new copy; your original is never touched.</p>
+          </article>
+
+          <article class="card c-3 reveal">
+            <div class="icon"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg></div>
+            <h3 class="h3">Events, made for you</h3>
+            <p>Photos taken close together, with the same camera, in the same place become an event named from what's in them. Rename any of them.</p>
+          </article>
+
+          <article class="card c-3 reveal" data-d="1">
+            <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 6.5h16M4 12h16M4 17.5h10"/></svg></div>
+            <h3 class="h3">Every format you shoot</h3>
+            <ul class="list-dots">
+              <li>JPEG, PNG, WebP, GIF, TIFF, AVIF and common video formats</li>
+              <li>HEIC from iPhone, ProRAW and DNG, and camera RAW (CR3, NEF, ARW, RAF…) on macOS</li>
+              <li>Videos play in place; five frames of each are tagged</li>
+            </ul>
+          </article>
+
+          <article class="card c-2 reveal">
+            <div class="icon"><svg viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg></div>
+            <h3 class="h3">Files stay put</h3>
+            <p>Tags reads your folders where they are. It moves nothing unless you ask, and then shows a preview and verifies every byte.</p>
+          </article>
+          <article class="card c-2 reveal" data-d="1">
+            <div class="icon"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></div>
+            <h3 class="h3">Undo everything</h3>
+            <p><kbd>⌘Z</kbd> takes back tag edits, merges and moved faces. Move to Trash always asks first and uses the system Trash.</p>
+          </article>
+          <article class="card c-2 reveal" data-d="2">
+            <div class="icon"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7v5l3 2"/></svg></div>
+            <h3 class="h3">Gentle in the background</h3>
+            <p>One worker that pauses when you're busy, watches your folders, and keeps going with the window closed.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="how" style="padding-top:40px">
+      <div class="wrap">
+        <div class="section-head reveal">
+          <span class="eyebrow"><i></i>How it works</span>
+          <h2 class="h2">Three passes.<br />Then it just knows.</h2>
+          <p class="lede">A native app written in Rust. Indexing runs in three stages, each finishing its queue before the next, so your library fills in seconds and tags follow.</p>
+        </div>
+        <div class="steps reveal">
+          <div class="step"><span class="num">01 · FIND</span><h3>Walk your folders</h3><p>Names, sizes and dates only. Unchanged files are skipped; new ones join a queue that survives restarts.</p><div class="bar"><i></i></div></div>
+          <div class="step"><span class="num">02 · READ</span><h3>Hash, metadata, thumbnail</h3><p>Several files at once. A BLAKE3 hash spots duplicates; EXIF, colours and a thumbnail make it searchable at once.</p><div class="bar"><i></i></div></div>
+          <div class="step"><span class="num">03 · TAG</span><h3>On-device AI</h3><p>Tags, scenes, faces and the words in the picture, about 0.6 s a photo on one laptop core.</p><div class="bar"><i></i></div></div>
+        </div>
+        <div class="models reveal">
+          <table>
+            <tr><th><a href="https://huggingface.co/google/siglip2-base-patch16-224" rel="noopener">SigLIP 2</a></th><td>Image understanding for tags, scenes and “looks similar”. Label vectors are precomputed, so the 1.1 GB text model never ships.</td></tr>
+            <tr><th><a href="https://github.com/opencv/opencv_zoo" rel="noopener">YuNet + SFace</a></th><td>Finds faces and groups them by person. 99.43% on LFW's standard pairs.</td></tr>
+            <tr><th><a href="https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx" rel="noopener">PP-OCRv6</a></th><td>Reads the text in pictures: 98% of words on screenshots and documents, 95% on receipts.</td></tr>
+            <tr><th><a href="https://github.com/xinntao/Real-ESRGAN" rel="noopener">Real-ESRGAN</a> · <a href="https://github.com/ZhengPeng7/BiRefNet" rel="noopener">BiRefNet</a></th><td>The editor's Enhance and Remove background, only when you click them.</td></tr>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="foot">
+        <div>
+          <a class="logo" href="./" aria-label="Tags home"><svg class="logo-string" viewBox="0 0 58 34" aria-hidden="true"><path d="M57 17c-11 0-15-13-27-13S5 13 2 27" /></svg><span class="logo-tag">TAGS</span></a>
+          <p>A private, on-device library for the photos and videos already on your computer.</p>
+        </div>
+        <div><h4>Product</h4><a href="features.html">Features</a><a href="features.html#how">How it works</a><a href="privacy.html">Privacy</a><a href="demo.html">Live demo</a><a href="film.html">The film</a><a href="download.html">Download</a></div>
+        <div><h4>Project</h4><a href="about.html">About</a><a href="https://github.com/s41r4j/TAGS">Source code</a><a href="https://github.com/s41r4j/TAGS/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/s41r4j/TAGS/issues">Report an issue</a></div>
+        <div><h4>Credits</h4><a href="about.html#credits">Photos &amp; music</a><a href="https://github.com/s41r4j/TAGS/blob/main/THIRD_PARTY.md">Models &amp; licences</a><a href="https://github.com/s41r4j">@s41r4j</a></div>
+      </div>
+      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags 0.0.2</span></div>
+    </div>
+  </footer>
+</body>
+</html>

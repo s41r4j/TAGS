@@ -14,7 +14,7 @@ More in [`docs/screenshots`](docs/screenshots): search, the photo and video view
 
 ## Download
 
-Ready-made builds for **macOS** (Apple Silicon), **Windows** (x64) and **Linux** (x64 and arm64), each with its AI models inside, are on the [Releases](https://github.com/s41r4j/TAGS/releases) page and the [website](https://s41r4j.github.io/TAGS/#download). They aren't signed yet: on macOS right-click Tags.app and choose *Open* the first time; on Windows choose *More info*, then *Run anyway*; on Linux extract the archive and run `./install.sh`.
+Ready-made builds for **macOS** (Apple Silicon), **Windows** (x64) and **Linux** (x64 and arm64), each with its AI models inside, are on the [Releases](https://github.com/s41r4j/TAGS/releases) page and the [website](https://s41r4j.github.io/TAGS/download.html). They aren't signed yet: on macOS right-click Tags.app and choose *Open* the first time; on Windows choose *More info*, then *Run anyway*; on Linux extract the archive and run `./install.sh`.
 
 ## Build it yourself
 
