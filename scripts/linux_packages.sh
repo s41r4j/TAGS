@@ -64,9 +64,16 @@ desktop "/opt/tags/tags" > "$PKG/usr/share/applications/tags.desktop"
 cp packaging/linux/tags.png "$PKG/usr/share/icons/hicolor/512x512/apps/tags.png"
 cp THIRD_PARTY.md "$PKG/usr/share/doc/tags-app/"
 # The libraries the program links to, as package names (ONNX Runtime and FFmpeg are inside).
+# dpkg-shlibdeps gives versioned names; if it can't, each linked library's package, unversioned.
 mkdir -p "$WORK/shl/debian"
-printf 'Source: tags-app\n\nPackage: tags-app\n' > "$WORK/shl/debian/control"
-DEPENDS=$(cd "$WORK/shl" && dpkg-shlibdeps -O --ignore-missing-info -e "$PKG/opt/tags/tags" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
+printf 'Source: tags-app\n\nPackage: tags-app\nArchitecture: any\n' > "$WORK/shl/debian/control"
+DEPENDS=$( (cd "$WORK/shl" && dpkg-shlibdeps -O --ignore-missing-info -e "$PKG/opt/tags/tags") | sed -n 's/^shlibs:Depends=//p') || DEPENDS=""
+if [ -z "$DEPENDS" ]; then
+  echo "dpkg-shlibdeps gave nothing: naming the packages of the linked libraries instead" >&2
+  DEPENDS=$(readelf -d "$PKG/opt/tags/tags" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' |
+    while read -r lib; do dpkg -S "*/$lib" 2>/dev/null | head -1 | cut -d: -f1; done |
+    sort -u | paste -sd, - | sed 's/,/, /g') || true
+fi
 [ -n "$DEPENDS" ] || DEPENDS="libc6, libgtk-3-0, libwebkit2gtk-4.1-0"
 cat > "$PKG/DEBIAN/control" <<CONTROL
 Package: tags-app
