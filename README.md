@@ -54,7 +54,7 @@ Each download is about 590 MB, with the AI models inside. The apps aren't signed
 
 Tags opens and asks for a folder. Choose one (your Pictures folder is a good start) and it starts at once: files appear in the library as they are read, and tags, text and faces follow. On a Mac, closing the window keeps Tags indexing (click its Dock icon to bring it back, **⌘Q** quits); on Windows and Linux, closing the window quits. Turn on **Open Tags at login** in Settings to keep your library current.
 
-**Updates install themselves** (from 0.0.3). Twice a day Tags asks GitHub whether a new version is out, downloads it in the background, checks it against the release's SHA-256 list, test-runs it, and swaps it in when Tags restarts, putting the old version back if anything goes wrong. A sidebar notice offers **Restart** as soon as it's ready; on a Mac, where Tags keeps running with the window closed, it restarts quietly on its own while the window is closed. Turn it off in **Settings › About**. Builds you compile yourself never update.
+**Updates install themselves** (from 0.0.3). Twice a day Tags asks GitHub whether a new version is out, downloads it in the background, checks it against the release's SHA-256 list, test-runs it, and swaps it in when Tags restarts, putting the old version back if anything goes wrong. A sidebar notice offers **Restart** as soon as it's ready; when Tags is running without a window (closed on a Mac, or opened at login), it restarts quietly on its own. Turn it off in **Settings › About**. Builds you compile yourself never update.
 
 ## What it does
 

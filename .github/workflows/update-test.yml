@@ -1,0 +1,43 @@
+# Checks that Tags updates itself on every system (scripts/update_test.py): a debug build finds
+# a fake newer release served on the runner, downloads and verifies it, restarts quietly, swaps
+# its files and opens the new version. Nothing is published. Runs when the updater changes, and
+# the Release workflow runs it before building, since every installed copy updates from there.
+name: Update test
+on:
+  push:
+    paths:
+      - src/update.rs
+      - src/net.rs
+      - src/app.rs
+      - scripts/update_test.py
+      - .github/workflows/update-test.yml
+  workflow_call:
+  workflow_dispatch:
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04, ubuntu-22.04-arm]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev pkg-config xvfb
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --no-default-features
+      - name: Update end to end
+        run: |
+          EXE=target/debug/tags; [ "${{ runner.os }}" = Windows ] && EXE=target/debug/tags.exe
+          if [ "${{ runner.os }}" = Linux ]; then
+            xvfb-run -a python3 scripts/update_test.py --exe "$EXE"
+          elif [ "${{ runner.os }}" = Windows ]; then
+            python scripts/update_test.py --exe "$EXE"
+          else
+            python3 scripts/update_test.py --exe "$EXE"
+          fi

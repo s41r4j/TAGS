@@ -10,15 +10,15 @@ version is set in `Cargo.toml` and shown in **Tags → About Tags**.
   downloads the package for its system in the background (resuming if interrupted), checks it
   against the release's SHA256SUMS.txt, unpacks it and test-runs the new program. It goes in
   when Tags quits or restarts: a small script waits for Tags to exit, swaps the files, and puts
-  the old ones back if anything fails. A sidebar notice offers **Restart**; on a Mac, where
-  Tags keeps running with its window closed, it restarts quietly once the window has been
-  closed for two minutes. Settings › About shows the state, with **Check now** and an
+  the old ones back if anything fails. A sidebar notice offers **Restart**; when Tags is
+  running with no window (closed on a Mac, or opened at login in the background), it
+  restarts quietly after two minutes and comes back without a window. Settings › About shows the state, with **Check now** and an
   **Update automatically** switch (on by default). Builds compiled from source never update;
   neither does a copy Tags can't write to (it says so and links the release instead).
-- Tested on macOS end to end against a local test release: download, checksum, test run,
-  quiet restart, swap and relaunch; a tampered download is deleted and nothing changes; a swap
-  that fails half-way restores the old files. The Windows (PowerShell) and Linux installers
-  follow the same steps but haven't been run on those systems yet.
+- Tested end to end against a local test release: on macOS by hand (download, checksum, test
+  run, quiet restart, swap, relaunch; a tampered download is deleted and nothing changes; a
+  swap that fails half-way restores the old files), and on Windows and Linux by the
+  Update test workflow (`scripts/update_test.py`), which runs whenever the updater changes.
 
 ### Smaller downloads, more formats
 - Remove background's model (224 MB) is no longer in the packages: the editor downloads it

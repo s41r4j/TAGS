@@ -5,8 +5,9 @@
 //! the background, checked against the release's SHA256SUMS.txt, unpacked, and its program is
 //! test-run. It goes in when Tags quits or restarts: a small script waits for Tags to exit,
 //! moves the old files aside, moves the new ones in, and puts the old ones back if anything
-//! fails. On a Mac, where Tags keeps running with its window closed, a ready update is
-//! installed by restarting Tags quietly once the window has been closed for a while.
+//! fails. When Tags is running with no window (closed on a Mac, or opened at login in the
+//! background on any system), a ready update is installed by restarting Tags quietly once
+//! there has been no window for a while: it reopens without one.
 //!
 //! Only packaged builds update themselves: the bundle scripts write a `PACKAGE` file naming the
 //! release file to fetch. A build run with cargo never does, and neither does one started with
@@ -117,7 +118,8 @@ struct Package {
 }
 fn package() -> Option<Package> {
     let exe = std::env::current_exe().ok()?;
-    let exe = exe.canonicalize().unwrap_or(exe);
+    // Plain paths on Windows (C:\..., not \\?\C:\...), which the install script and Start-Process need.
+    let exe = dunce::canonicalize(&exe).unwrap_or(exe);
     let dir = exe.parent()?;
     let (marker, root) = if cfg!(target_os = "macos") {
         let contents = dir.parent()?;
@@ -234,9 +236,10 @@ pub fn run(st: Arc<State>) {
                 }
             }
         }
-        // A Mac keeps Tags running with no window: install a ready update by restarting quietly.
+        // Running with no window (closed on a Mac, or opened at login): nobody is using Tags, and
+        // it may never be quit normally, so install a ready update by restarting quietly.
         let ready = READY.lock().unwrap().is_some();
-        if ready && auto && cfg!(target_os = "macos") && !WINDOW_SHOWN.load(Ordering::Relaxed) {
+        if ready && auto && !WINDOW_SHOWN.load(Ordering::Relaxed) {
             let since = *hidden_since.get_or_insert_with(Instant::now);
             if since.elapsed() >= wait(IDLE_BEFORE_RESTART) {
                 RELAUNCH.store(true, Ordering::Relaxed);

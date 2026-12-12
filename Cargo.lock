@@ -3642,6 +3642,7 @@ dependencies = [
  "chrono",
  "clap",
  "directories",
+ "dunce",
  "fs2",
  "image",
  "kamadak-exif",

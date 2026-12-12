@@ -37,8 +37,12 @@ jobs:
           path: packaging/licenses/Rust-crates.txt
           retention-days: 3
 
+  # Every installed copy updates itself from a release: check that still works first.
+  update-test:
+    uses: ./.github/workflows/update-test.yml
+
   build:
-    needs: [ffmpeg, licenses]
+    needs: [ffmpeg, licenses, update-test]
     strategy:
       fail-fast: false
       matrix:
