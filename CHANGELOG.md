@@ -23,7 +23,7 @@ version is set in `Cargo.toml` and shown in **Tags → About Tags**.
 ### Smaller downloads, more formats
 - Remove background's model (224 MB) is no longer in the packages: the editor downloads it
   from its pinned source the first time the tool is used, with progress and Stop, and checks
-  its SHA-256. Each package is about 220 MB smaller.
+  its SHA-256. Each download is about 155 MB smaller (about 430 MB, down from 585 MB).
 - FFmpeg in the packages now includes dav1d (VideoLAN, BSD-2-Clause), so AV1 videos and AVIF
   photos are read on every system; FFmpeg can't decode AV1 in software on its own.
 - HEIC photos on Windows and Linux are read whole: Tags used to take only the first 512-pixel
