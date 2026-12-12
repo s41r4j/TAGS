@@ -6,12 +6,12 @@ Window actions that need the operating system (the folder picker, dragging and z
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/status` | Worker phase (including `reading text`), CPU/RAM, counters (live assets, images, videos, duplicates, bytes, people, events, errors, queued files), AI and video tool presence, `text` (`read`, `total`, `available`: pictures whose text has been read, pictures to read, whether the text models are present), data folder, version |
+| GET | `/api/status` | Worker phase (`discovering`, `indexing`, `AI tagging`, `reading text`, `listening to videos`, `describing photos`, `learning your tags`, `waiting for resources`, `restarting`, `idle`…), CPU/RAM, `away`, counters (live assets, images, videos, duplicates, bytes, people, events, errors, queued files), AI and video tool presence, `text` (`read`, `total`, `available`), `left` (what's left of the stage running now, or null), `drive_offer` (a plugged-in drive not yet answered: `id`, `name`, `total` bytes, `found` photos and videos, `complete`), `meaning`, data folder, version. Counts are cached for 20 times as long as they took to compute (1.2 to 10 s) |
 | GET | `/api/queue` | Live pipeline: discovery progress, files waiting to be read (next 40, with kinds and total size), items waiting for AI, what is being worked on, recently finished items with timings and errors, pace per stage |
 | GET / POST | `/api/config` | Read/update recognized configuration keys |
 | POST | `/api/scan`, `/api/pause` | Request scan; pause/resume with `{"paused":true}` |
 | POST | `/api/search` | Filter JSON including q, kind, color, device, dates, size/duration bounds, min dimensions, person/event ID, codec, tag, `near` (a hash: items within about 1 km of it), sort, offset, limit, duplicate/missing flags. With a person, each item also has `focus` (that person's face box, 0–1) and `faces` (faces in the picture) |
-| GET | `/api/detail?hash=...` | Asset metadata, current/missing paths, tags (with source: `ai`, `user`, `color`, `format`, `place`, `metadata`, `event-inferred`, `scene`, `detail`), face assignments, history, `text` (the text read from the picture, one line per line, empty if none) |
+| GET | `/api/detail?hash=...` | Asset metadata, current/missing paths (a path on a known drive has `drive` and `connected`), `quality`, `speech`, tags (with source: `ai`, `user`, `color`, `format`, `place`, `metadata`, `event-inferred`, `scene`, `detail`), face assignments, history, `text` (the text read from the picture, one line per line, empty if none) |
 | GET | `/api/metadata?hash=...` | Read from the file now: path, name, format, dates and camera details (lens, aperture, shutter, ISO…) |
 | GET | `/api/preview?hash=...` | JPEG preview (480 px; `size=large` for 1600 px); optional `frame` or `face` id for a square face crop. Falls back to the saved thumbnail when the original can't be read. Browser-cacheable. |
 | GET | `/api/file?hash=...` | Streams an indexed video (HTTP Range) or image (up to 256 MB, for full-resolution zoom) |
@@ -21,7 +21,16 @@ Window actions that need the operating system (the folder picker, dragging and z
 | GET | `/api/tags/vocabulary` | Every label the AI knows plus tags already in use, for autocomplete |
 | POST | `/api/tags/edit` | `{"hashes":[...],"add":[...],"remove":[...]}`: removing takes any tag off and remembers it, adding makes a user tag. Returns `undo` (the label ⌘Z would undo) |
 | GET | `/api/colors` | Measured colours with how many items show each |
-| GET | `/api/similar?hash=...` | Approximate media candidates using pHash and/or vector cosine |
+| GET | `/api/similar?hash=...` | Approximate media candidates using pHash and/or vector cosine, each with `quality` (0–1) |
+| POST | `/api/meaning` | `{"q":"kids playing in the snow","kind":"","offset":0,"limit":60}`: items ranked by meaning, each with `score` and, for videos, `moment` (seconds); `total`, `near` |
+| GET | `/api/models` | Optional model packs (`meaning`, `describe`, `speech`, `readplus`, `cutout`): size, installed, download progress |
+| POST | `/api/models/download`, `/api/models/stop`, `/api/models/remove` | `{"id":"meaning"}` (stop takes nothing); each returns the list again |
+| GET | `/api/albums` | Saved albums: `id`, `name`, `filter` (the search they keep) |
+| POST | `/api/albums/save`, `/api/albums/remove` | `{"name":"Beach","filter":{...}}` (with `id` to update); `{"id":1}` returns what was removed, for Undo |
+| GET | `/api/memories?today=YYYY-MM-DD` | On this day: earlier years with photos within three days of the date, best first |
+| GET | `/api/drives` | Drives Tags has seen: `id`, `name`, `mount`, `decision` (`ask`, `yes`, `no`), `total`, `items` in the library, `connected`, `last_seen` |
+| POST | `/api/drives/decide` | `{"id":"...","decision":"yes"}`: `yes`, `no`, `ask`, or `later` (not again while it stays plugged in) |
+| POST | `/api/drives/remove` | `{"id":"..."}`: takes the drive's files out of the library (the drive is untouched) and stops indexing it |
 | GET | `/api/people`, `/api/events` | People with their clearest face crop, photo count and `merged` (people merged into them); events with cover, time range and top tags |
 | GET | `/api/people/similar?id=1` | Other people, most alike first, with `similarity` |
 | GET | `/api/people/suggestions` | Pairs that might be the same person |

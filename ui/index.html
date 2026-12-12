@@ -136,7 +136,9 @@
                   <div id="rootList" class="root-list"></div>
                   <div class="row-end"><button type="button" id="browse" class="primary">Add folder…</button></div>
                 </div>
-                <label class="card-row"><span class="rt"><b>Index the whole computer</b><small>Every folder you can read, apart from system folders.</small></span><span class="tgl"><input type="checkbox" name="whole_computer" /><i></i></span></label>
+                <label class="card-row"><span class="rt"><b>Index the whole computer</b><small>Every folder you can read, apart from system folders, apps, code projects and tiny images like icons. External drives are asked about on their own.</small></span><span class="tgl"><input type="checkbox" name="whole_computer" /><i></i></span></label>
+                <label class="card-row"><span class="rt"><b>Ask about drives</b><small>When a USB stick, memory card or external disk is plugged in, Tags offers to index it.</small></span><span class="tgl"><input type="checkbox" name="ask_drives" /><i></i></span></label>
+                <div class="card-row stack" id="driveRow" hidden><span class="rt"><b>Drives</b><small>A drive's photos stay in your library while it's unplugged: still searchable, with their tags and thumbnails. Tags never writes to a drive.</small></span><div id="driveList" class="drive-list"></div></div>
                 <label class="card-row"><span class="rt"><b>Device marker in file names</b><small>When organizing, add the camera or phone to each file name.</small></span><span class="tgl"><input type="checkbox" name="device_marker" /><i></i></span></label>
               </div>
             </section>
@@ -420,5 +422,13 @@
     </dialog>
 
     <div id="toast" class="toast" role="status" hidden></div>
+    <div id="driveOffer" class="drive-offer" role="dialog" aria-labelledby="driveOfferTitle" aria-describedby="driveOfferNote" hidden>
+      <span class="drive-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="9" width="10" height="12" rx="2"/><path d="M9 9V3.5h6V9M10.5 6h.01M13.5 6h.01"/></svg></span>
+      <div class="drive-body">
+        <b id="driveOfferTitle"></b>
+        <small id="driveOfferNote"></small>
+        <div class="drive-acts"><button type="button" class="primary" id="driveYes">Index it</button><button type="button" id="driveLater">Not now</button><button type="button" class="quiet" id="driveNo">Never for this drive</button></div>
+      </div>
+    </div>
   </body>
 </html>

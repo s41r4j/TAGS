@@ -37,6 +37,8 @@ pub struct Config {
     pub auto_update: bool,
     /// Use more cores while nobody is at the computer and it's on mains power (idle.rs).
     pub faster_when_away: bool,
+    /// Ask whether to index a USB stick, card or external disk when one is plugged in.
+    pub ask_drives: bool,
 }
 /// Closest-face SFace similarity for "same person". Measured on LFW (6,000 pairs): only 0.1% of
 /// different-people pairs score above 0.35. On a hand-labelled personal library, side profiles
@@ -68,6 +70,7 @@ impl Default for Config {
             ignored: vec![],
             auto_update: true,
             faster_when_away: true,
+            ask_drives: true,
         }
     }
 }

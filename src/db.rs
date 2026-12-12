@@ -112,6 +112,7 @@ CREATE INDEX IF NOT EXISTS tags_src_name ON tags(source, name);
 CREATE INDEX IF NOT EXISTS a_date_hash ON assets(capture_ts, hash);
 CREATE INDEX IF NOT EXISTS a_size_hash ON assets(size, hash);
 CREATE INDEX IF NOT EXISTS a_quality_hash ON assets(quality, hash);
+CREATE TABLE IF NOT EXISTS drives(id TEXT PRIMARY KEY, name TEXT NOT NULL, mount TEXT NOT NULL, decision TEXT NOT NULL DEFAULT 'ask', total INTEGER NOT NULL DEFAULT 0, first_seen INTEGER NOT NULL DEFAULT (unixepoch()), last_seen INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE TABLE IF NOT EXISTS albums(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, filter TEXT NOT NULL, created INTEGER DEFAULT (unixepoch()));
 CREATE INDEX IF NOT EXISTS a_copies ON assets(copies);
 CREATE INDEX IF NOT EXISTS tags_name_hash ON tags(name, hash);
@@ -305,8 +306,8 @@ pub fn insert_asset(c: &Connection, h: &str, m: &Meta) -> Result<()> {
 /// files are not touched), so items only found there disappear, with their errors. Used when
 /// the user ignores a file or folder; stopping ignoring brings them back on the next scan.
 pub fn forget_under(c: &Connection, prefix: &str) -> Result<usize> {
-    let p = prefix.trim_end_matches('/');
-    let under = format!("{p}/");
+    let p = prefix.trim_end_matches(['/', '\\']);
+    let under = format!("{p}{}", std::path::MAIN_SEPARATOR);
     let tx = c.unchecked_transaction()?;
     let hashes: Vec<String> = tx
         .prepare("SELECT DISTINCT hash FROM locations WHERE path=?1 OR substr(path,1,length(?2))=?2")?
@@ -323,6 +324,30 @@ pub fn forget_under(c: &Connection, prefix: &str) -> Result<usize> {
         refresh(&tx, h)?;
     }
     refresh_event_summaries(&tx)?;
+    tx.commit()?;
+    Ok(n)
+}
+/// Like `forget_under` for single files, in one transaction: files the scan now leaves out
+/// (an icon or app picture a whole-computer scan once took) leave the library quietly
+/// instead of showing as moved or deleted.
+pub fn forget_paths(c: &Connection, paths: &[String]) -> Result<usize> {
+    let tx = c.unchecked_transaction()?;
+    let mut hashes = std::collections::HashSet::new();
+    let mut n = 0;
+    for p in paths {
+        if let Some(h) = tx.query_row("SELECT hash FROM locations WHERE path=?1", [p], |r| r.get::<_, String>(0)).optional()? {
+            tx.execute("INSERT INTO path_history(path,hash,action) VALUES (?1,?2,'ignored')", params![p, h])?;
+            n += tx.execute("DELETE FROM locations WHERE path=?1", [p])?;
+            tx.execute("DELETE FROM errors WHERE path=?1", [p])?;
+            hashes.insert(h);
+        }
+    }
+    for h in &hashes {
+        refresh(&tx, h)?;
+    }
+    if n > 0 {
+        refresh_event_summaries(&tx)?;
+    }
     tx.commit()?;
     Ok(n)
 }

@@ -96,7 +96,7 @@ pub fn handle(st: &State, r: Req) -> Resp {
         };
         let response = match (get, path.as_str()) {
             (true, "/api/status") => {
-                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"data_dir":st.data,"version":env!("CARGO_PKG_VERSION"),"ai_assets":ai::available(&st.assets),"text":st.progress(&c).map(|p|json!({"read":p["text"]["read"],"total":p["text"]["total"],"available":crate::ocr::available(&st.assets)})).unwrap_or_default(),"left":st.progress(&c).map(|p|p["left"].clone()).unwrap_or_default(),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some(),"update":crate::update::info(),"meaning":crate::meaning::available(&st.assets)})
+                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"data_dir":st.data,"version":env!("CARGO_PKG_VERSION"),"ai_assets":ai::available(&st.assets),"text":st.progress(&c).map(|p|json!({"read":p["text"]["read"],"total":p["text"]["total"],"available":crate::ocr::available(&st.assets)})).unwrap_or_default(),"left":st.progress(&c).map(|p|p["left"].clone()).unwrap_or_default(),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some(),"update":crate::update::info(),"drive_offer":st.drive_offer.lock().unwrap().clone(),"meaning":crate::meaning::available(&st.assets)})
             }
             (true, "/api/config") => {
                 let mut v = serde_json::to_value(st.config())?;
@@ -144,7 +144,44 @@ pub fn handle(st: &State, r: Req) -> Resp {
                 json!({"ok":true})
             }
             (false, "/api/search") => json!(db::search(&c, &serde_json::from_value(v)?)?),
-            (true, "/api/detail") => db::detail(&c, &query(&u, "hash"))?,
+            (true, "/api/detail") => {
+                let mut a = db::detail(&c, &query(&u, "hash"))?;
+                // Copies on an external drive say which drive, and whether it's plugged in.
+                let now = st.drives.lock().unwrap().clone();
+                for p in a["paths"].as_array_mut().into_iter().flatten() {
+                    if let Some((name, mount)) = crate::drives::of_path(&c, p["path"].as_str().unwrap_or(""))? {
+                        p["drive"] = json!(name);
+                        p["connected"] = json!(now.iter().any(|v| v.mount.to_string_lossy() == mount));
+                    }
+                }
+                a
+            }
+            (true, "/api/drives") => {
+                let now = st.drives.lock().unwrap().clone();
+                json!(crate::drives::list(&c, &now)?)
+            }
+            // "yes", "no", "ask" (asked again next time), or "later" (not while it stays plugged in).
+            (false, "/api/drives/decide") => {
+                let id = v["id"].as_str().unwrap_or("");
+                match v["decision"].as_str().unwrap_or("") {
+                    "later" => st.drive_snoozed.lock().unwrap().push(id.to_string()),
+                    d => crate::drives::decide(&c, id, d)?,
+                }
+                *st.drive_offer.lock().unwrap() = None;
+                crate::worker::watch_drives(&c, st, &st.config())?;
+                json!({"ok":true})
+            }
+            // Take a drive's photos out of the library (the files are untouched) and stop
+            // indexing it.
+            (false, "/api/drives/remove") => {
+                let id = v["id"].as_str().unwrap_or("");
+                let mount: String = c.query_row("SELECT mount FROM drives WHERE id=?1", [id], |r| r.get(0))?;
+                crate::drives::decide(&c, id, "no")?;
+                let n = db::forget_under(&c, &mount)?;
+                crate::worker::watch_drives(&c, st, &st.config())?;
+                st.invalidate();
+                json!({"removed": n})
+            }
             (true, "/api/metadata") => {
                 let h = query(&u, "hash");
                 let p = PathBuf::from(db::best_path(&c, &h)?);
@@ -194,7 +231,7 @@ pub fn handle(st: &State, r: Req) -> Resp {
                     return Err(anyhow!("Type what you're looking for"));
                 }
                 if !crate::meaning::available(&st.assets) {
-                    return Err(anyhow!("Search by meaning isn't turned on (Settings › People & AI)"));
+                    return Err(anyhow!("Search by meaning isn't turned on (Settings › More AI)"));
                 }
                 let (ranked, near) = crate::meaning::rank(st, &c, &q, v["kind"].as_str().unwrap_or(""))?;
                 let offset = v["offset"].as_u64().unwrap_or(0) as usize;

@@ -405,6 +405,79 @@ async function loadColorStrip() {
   }
 }
 
+/* ---------- external drives ---------- */
+const DRIVE_SVG = '<rect x="7" y="9" width="10" height="12" rx="2"/><path d="M9 9V3.5h6V9M10.5 6h.01M13.5 6h.01"/>';
+function showDriveOffer(o) {
+  const box = $("driveOffer");
+  if (!o) {
+    box.hidden = true;
+    box.dataset.id = "";
+    return;
+  }
+  if (box.dataset.id === o.id && !box.hidden) return;
+  box.dataset.id = o.id;
+  box.dataset.name = o.name;
+  $("driveOfferTitle").textContent = `“${o.name}” is plugged in`;
+  const n = o.found || 0;
+  const on = o.total ? ` on this ${size(o.total)} drive` : "";
+  $("driveOfferNote").textContent = n
+    ? `${o.complete ? "" : "At least "}${n.toLocaleString()} ${n === 1 ? "photo or video" : "photos and videos"}${on}. Add ${n === 1 ? "it" : "them"} to your library? They stay searchable after you unplug it.`
+    : `No photos or videos found${o.complete ? "" : " yet"}${on}. Index it anyway?`;
+  box.hidden = false;
+}
+const decideDrive = (decision) =>
+  guard(async () => {
+    const box = $("driveOffer");
+    const id = box.dataset.id;
+    box.hidden = true;
+    await api("drives/decide", { id, decision });
+    if (decision === "yes") toast(`Adding “${box.dataset.name}” to your library`);
+    else if (decision === "no") toast(`Tags won't ask about “${box.dataset.name}” again. Change it in Settings › Library.`);
+    box.dataset.id = "";
+    if (!$("settings").hidden) renderDrives();
+    status();
+  });
+$("driveYes").onclick = decideDrive("yes");
+$("driveLater").onclick = decideDrive("later");
+$("driveNo").onclick = decideDrive("no");
+
+async function renderDrives() {
+  const list = await api("drives").catch(() => []);
+  $("driveRow").hidden = !list.length;
+  $("driveList").replaceChildren(
+    ...list.map((d) => {
+      const row = el("div", "drive-item" + (d.connected ? "" : " offline"));
+      const ico = el("span", "drive-ico");
+      ico.append(svg(DRIVE_SVG));
+      const what =
+        d.decision === "yes" ? (d.items ? `${plural(d.items, "item")} in your library` : "Indexed") : d.decision === "no" ? "Not indexed" : "Not asked yet";
+      const when = d.connected ? "plugged in" : `last seen ${fmtDay.format(new Date(d.last_seen * 1000))}`;
+      const rt = el("span", "rt");
+      rt.append(el("b", "", d.name), el("small", "", `${what} · ${when}${d.total ? ` · ${size(d.total)}` : ""}`));
+      const acts = el("span", "acts");
+      const btn = (label, fn, cls = "") => {
+        const b = el("button", cls, label);
+        b.type = "button";
+        b.onclick = guard(async () => {
+          await fn();
+          await renderDrives();
+          status();
+        });
+        acts.append(b);
+      };
+      if (d.decision === "yes") btn("Stop indexing", () => api("drives/decide", { id: d.id, decision: "no" }));
+      else btn("Index", () => api("drives/decide", { id: d.id, decision: "yes" }), "primary");
+      if (d.items)
+        btn("Remove from library", async () => {
+          const r = await api("drives/remove", { id: d.id });
+          toast(`${plural(r.removed, "file")} from “${d.name}” taken out of your library. The drive is untouched.`);
+        });
+      row.append(ico, rt, acts);
+      return row;
+    }),
+  );
+}
+
 /* ---------- status & engine ---------- */
 // Stages after tagging: title, the thing counted (one, many), and a line when there's no count.
 const EXTRA_PHASES = {
@@ -552,6 +625,7 @@ async function status() {
   if (v.data_dir && $("dataDir")) $("dataDir").textContent = v.data_dir;
   if (v.version && $("appVersion")) $("appVersion").textContent = v.version;
   if (v.update) showUpdate(v.update);
+  showDriveOffer(v.drive_offer);
   if ($("phase").textContent !== title) $("phase").textContent = title;
   if (count) tweenCount(title, count[0], (n) => `${n.toLocaleString()} ${n === 1 ? count[1] : count[2]} left${away}`);
   else {
@@ -2148,8 +2222,10 @@ async function renderPanel(hash) {
   const onDiskN = a.paths.filter((p) => p.present).length;
   for (const p of a.paths) {
     const row = el("div");
-    row.append(el("span", "dot" + (p.present ? "" : " gone")), el("span", "", p.path + (p.present ? "" : " (no longer there)")));
-    if (p.present && onDiskN > 1) {
+    const unplugged = p.drive && !p.connected;
+    const note = unplugged ? ` (on “${p.drive}”, not plugged in)` : p.present ? "" : " (no longer there)";
+    row.append(el("span", "dot" + (unplugged ? " offline" : p.present ? "" : " gone")), el("span", "", p.path + note));
+    if (p.present && !unplugged && onDiskN > 1) {
       const t = el("button", "path-trash");
       t.type = "button";
       t.title = L("Move this copy to the Trash");
@@ -2320,6 +2396,7 @@ async function renderSettings() {
   }
   renderRoots();
   renderModels();
+  renderDrives();
   settingsDirty(false);
   requestAnimationFrame(settingsSpy);
 }

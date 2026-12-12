@@ -66,6 +66,7 @@ Tags opens and asks for a folder. Choose one (your Pictures folder is a good sta
 | **More AI, if you want it** | Optional, downloaded once in Settings › More AI and run on your computer: **photo descriptions** (Florence-2) that search finds and screen readers read; **speech in videos** (Whisper), so "happy birthday" finds the video; **sharper text reading** (PP-OCRv6 medium) for signs and posters. |
 | **Learns your tags** | Tag five or more photos yourself ("our dogs") and Tags finds the others that look the same, marked as learned until you confirm (✓) or remove (×) them. Both answers teach it. |
 | **Best shots** | Each photo has a quality score (sharpness, exposure, how it looks), fitted to human ratings. Sort by **Best shots first**; in a burst, the better shot is marked **Best**. |
+| **Drives** | Plug in a USB stick, card or external disk and Tags offers to index it. Its photos stay in your library while it's unplugged, and a drive that comes back under another name is recognised by its volume ID, not read again. Tags never writes to a drive. |
 | **Albums and memories** | **Save as album** keeps any search in the sidebar, and new matching photos join it by themselves. **On this day** shows photos from this date in earlier years. |
 | **Text in pictures** | Tags reads the words in screenshots, signs, receipts and documents in the background (PP-OCRv6, on this computer) and search finds them, without adding them as tags. The viewer shows the text read, with *Copy text*. |
 | **Library** | Justified photo wall grouped by month, infinite scroll, full-screen viewer with keyboard navigation. Videos play in place. Thumbnails are stored at index time, so a screenful appears in about 20 ms. |
@@ -226,6 +227,7 @@ src/speech.rs        Speech in videos (Whisper): log-mel and decoding
 src/seq2seq.rs       Step-by-step decoding shared by Florence-2 and Whisper
 src/models.rs        Optional model packs: download, verify, remove
 src/idle.rs          Away detection for faster indexing
+src/drives.rs        External drives: detection, volume IDs, offers, paths moved on reconnect
 src/db.rs            SQLite schema, full-text search, stats, people and events
 src/events.rs        Time, device and location event grouping
 src/fingerprint.rs   BLAKE3, perceptual hash, palette, colour names, compact vectors
@@ -267,6 +269,8 @@ Update the `labels.json` checksum in `scripts/setup.sh` afterwards. Scene vector
 - Video analysis looks at one frame per shot, up to 5 (3 to 9 in Settings), so brief moments can be missed.
 - Search by meaning works on the photo as a whole: it finds "a red car" reliably, small details less so, and it can't count ("three dogs").
 - Photo descriptions take about 2.6 s a photo and speech about 1 s per 30 s of sound, so a large library takes hours to finish in the background. Speech covers the first ten minutes of each video.
+- Windows counts a USB hard disk as a fixed drive, so Tags offers one only when it's plugged in while Tags runs; one already plugged in at start-up can be added with *Add folder*.
+- *Index the whole computer* leaves out images under 16 KB and anything inside code projects, apps and ~/Library; add such a folder yourself to have it read in full.
 - Learned tags need at least five of your own examples and work best for things that look alike (a pet, a car, a place); ideas that look different each time ("my favourites") are hard to learn.
 - Windows and Linux builds pass the same end-to-end check as the Mac on GitHub's machines (indexing, AI tags, faces, text, video), but have had less everyday use. Camera RAW files need macOS; on Windows and Linux, HEIC and AVIF photos and every common video format (AV1 included) are read with the bundled ffmpeg.
 - Builds aren't signed yet, so macOS and Windows warn the first time you open Tags.

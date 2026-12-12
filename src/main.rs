@@ -8,6 +8,7 @@ mod app;
 mod config;
 mod db;
 mod describe;
+mod drives;
 mod edits;
 mod events;
 mod fingerprint;

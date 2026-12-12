@@ -85,6 +85,60 @@ version is set in `Cargo.toml` and shown in **Tags → About Tags**.
   against 123 ms), batching gave nothing on the CPU, and WebP thumbnails were only 6% smaller
   than JPEG at the same quality, not worth re-encoding every library.
 
+### External drives
+- Plug in a USB stick, memory card or external disk and Tags offers to index it, with a
+  quick count of its photos and videos: **Index it**, **Not now** (asked again next time) or
+  **Never for this drive**. Settings › Library lists every drive Tags has seen, with
+  **Index** / **Stop indexing** and **Remove from library**, and an **Ask about drives**
+  switch.
+- A drive's photos stay in the library while it's unplugged: searchable, with thumbnails,
+  tags and names; the viewer says which drive a copy is on and that it isn't plugged in.
+  They are never shown as moved or deleted.
+- Drives are known by their volume ID (UUID on a Mac and Linux, serial number on Windows),
+  so a drive that comes back under another name ("CARD 1", another drive letter) has its
+  paths moved over instead of being read again. Tested end to end with a disk image: offer,
+  index, unplug, plug back under another name (12 paths moved, nothing re-read), remove.
+- Tags never writes to a drive, and on Windows doesn't watch one (a watched folder can't be
+  ejected); drives are rescanned when plugged in.
+
+### The whole computer, without the clutter
+- **Index the whole computer** now leaves out what holds pictures but never photos: the
+  Mac's ~/Library (app data, which also triggered "access data from other apps" prompts),
+  temporary folders, /opt, apps, frameworks and plug-ins, code projects (folders with
+  `.git`), Python packages, and images under 16 KB (icons). On a developer's Mac it found
+  752 photos and videos instead of 82,716, and the walk visits 10,300 folders instead of
+  152,000 (0.5 s). Files a previous scan took that are now left out leave the library quietly rather
+  than showing as moved or deleted. External drives are no longer walked as part of `/`.
+- Folders you add yourself are still read in full, whatever their contents.
+
+### Smoother status card
+- The sidebar card no longer stutters: one ring for the whole job that only moves forward
+  (reading counts a quarter, tagging the rest), counts that glide between updates, every
+  stage named ("Reading text · 56 pictures left", "Describing photos", "Listening to
+  videos", "Learning your tags") instead of "Up to date" while work went on, no flash of
+  "Up to date" between stages, and a step shine the compositor animates instead of
+  repainting the card every frame. While files pour in, the photo wall catches up every few
+  seconds, never under a scrolling hand.
+- Its counts are cached for 20 times as long as they take: on a 100,000-item library they
+  took 190 ms, asked every 1.5 s.
+
+### Fixes
+- Text reading could stop the worker with "user-provided comparison function does not
+  correctly implement a total order" on pictures with many text boxes (also in 0.0.3): the
+  reading-order sort compared boxes "on the same line" in a way that isn't consistent. Lines
+  are now grouped first, then sorted.
+- If the worker ever hits such a bug again it notes it in Diagnostics and restarts (up to 3
+  times in 10 minutes) instead of leaving the card frozen on its last stage.
+- After the computer had been busy, text reading, descriptions and speech waited up to two
+  minutes before starting again; they now resume at once.
+- When idle, the worker no longer rescans the library about once a second to see whether
+  text, descriptions or speech have work (0.3 s each time at 100,000 items).
+- The "Search by meaning isn't turned on" message pointed to the wrong Settings section.
+
+### About
+- Settings › About links to the website, the changelog and the source code, and has a
+  **Sponsor** button; its licence note lists the optional models and KonIQ-10k.
+
 ### Website
 - A **Changelog** page, built from this file on every deploy: released versions only, with a
   version list that follows as you scroll.

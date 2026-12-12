@@ -54,6 +54,13 @@ pub struct State {
     pub finished: AtomicBool,
     /// Nobody is at the computer and it's on mains power: indexing uses more cores (idle.rs).
     pub away: AtomicBool,
+    /// External drives plugged in now, and the mount points of those you said yes to.
+    pub drives: Mutex<Vec<crate::drives::Volume>>,
+    pub drive_roots: Mutex<Vec<PathBuf>>,
+    /// The drive Tags is asking about, shown in the window until answered.
+    pub drive_offer: Mutex<Option<Value>>,
+    /// Drives answered "Not now": not asked again while they stay plugged in.
+    pub drive_snoozed: Mutex<Vec<String>>,
 }
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -175,6 +182,10 @@ impl State {
             on_quit: std::sync::OnceLock::new(),
             finished: AtomicBool::new(false),
             away: AtomicBool::new(false),
+            drives: Mutex::new(vec![]),
+            drive_roots: Mutex::new(vec![]),
+            drive_offer: Mutex::new(None),
+            drive_snoozed: Mutex::new(vec![]),
         }
     }
     pub fn config(&self) -> Config {
@@ -325,37 +336,99 @@ fn available_mb(sys: &System) -> u64 {
     }
     sys.available_memory() / 1048576
 }
-pub fn roots(c: &Config) -> Vec<PathBuf> {
-    let mut v = c.roots.clone();
+/// The folders to walk: the ones you chose, the drives you said yes to, and with "Index the
+/// whole computer" the system disk and other internal disks. External drives are never
+/// walked without a yes, and each root is walked on its own (the others are skipped inside
+/// it), so unplugging a drive never makes its photos look deleted.
+pub fn roots(c: &Config, drives: &[PathBuf]) -> Vec<PathBuf> {
+    let mut chosen: Vec<PathBuf> = c.roots.iter().chain(drives).filter_map(|p| p.canonicalize().ok()).filter(|p| p.is_dir()).collect();
+    chosen.sort_by_key(|p| p.components().count());
+    let mut out: Vec<PathBuf> = vec![];
+    for p in chosen {
+        if !out.iter().any(|r| p.starts_with(r)) {
+            out.push(p)
+        }
+    }
     if c.whole_computer {
-        if cfg!(windows) {
-            for d in Disks::new_with_refreshed_list().list() {
-                v.push(d.mount_point().to_path_buf());
+        let disks = Disks::new_with_refreshed_list_specifics(sysinfo::DiskRefreshKind::nothing());
+        let mut mounts: Vec<PathBuf> = if cfg!(windows) { vec![] } else { vec![PathBuf::from("/")] };
+        for d in disks.list() {
+            let p = d.mount_point();
+            let other_disk = cfg!(windows) || p.starts_with("/Volumes") || p.starts_with("/mnt") || p.starts_with("/media");
+            if other_disk && !crate::drives::is_external(p) {
+                mounts.push(p.to_path_buf());
             }
-        } else {
-            v.push(PathBuf::from("/"));
-            for d in Disks::new_with_refreshed_list().list() {
-                let p = d.mount_point();
-                if p.starts_with("/Volumes") || p.starts_with("/mnt") || p.starts_with("/media") {
-                    v.push(p.to_path_buf());
-                }
+        }
+        for m in mounts.into_iter().filter_map(|p| p.canonicalize().ok()).filter(|p| p.is_dir()) {
+            // A chosen folder that is itself a disk adds nothing.
+            out.retain(|r| r != &m);
+            if !out.contains(&m) {
+                out.push(m);
             }
         }
     }
-    let mut out: Vec<PathBuf> = v
-        .into_iter()
-        .filter_map(|p| p.canonicalize().ok())
-        .filter(|p| p.is_dir())
-        .collect();
-    out.sort_by_key(|p| p.components().count());
-    let mut clean: Vec<PathBuf> = vec![];
-    for p in out {
-        if !clean.iter().any(|r| p.starts_with(r)) {
-            clean.push(p)
-        }
-    }
-    clean
+    out
 }
+
+/// Every few seconds: which external drives are plugged in. Each is noted (and its paths
+/// moved if it came back under another name); a drive you said yes to is scanned as it
+/// arrives; the first drive not yet answered is offered, with a quick count of its photos.
+pub fn watch_drives(c: &rusqlite::Connection, state: &State, cfg: &Config) -> Result<()> {
+    let now = crate::drives::mounted();
+    let mut yes = vec![];
+    let mut offer = None;
+    let mut moved = false;
+    for v in &now {
+        moved |= crate::drives::seen(c, v)?;
+        match crate::drives::decision(c, &v.id)?.as_deref() {
+            Some("yes") => yes.push(v.mount.clone()),
+            Some("ask") if offer.is_none() && cfg.ask_drives && !state.drive_snoozed.lock().unwrap().contains(&v.id) => offer = Some(v.clone()),
+            _ => {}
+        }
+    }
+    state.drive_snoozed.lock().unwrap().retain(|id| now.iter().any(|v| &v.id == id));
+    let shown = state.drive_offer.lock().unwrap().clone();
+    let next = match offer {
+        Some(v) if shown.as_ref().is_some_and(|s| s["id"] == json!(v.id)) => shown,
+        Some(v) => {
+            let (found, complete) = crate::drives::estimate(&v.mount, Duration::from_secs(2), |p, dir| skip(p, dir, true, false, &[], state, cfg));
+            Some(json!({"id":v.id,"name":v.name,"total":v.total,"found":found,"complete":complete}))
+        }
+        None => None,
+    };
+    *state.drive_offer.lock().unwrap() = next;
+    let before = std::mem::replace(&mut *state.drive_roots.lock().unwrap(), yes.clone());
+    if moved || yes.iter().any(|m| !before.contains(m)) {
+        state.requested.store(true, Ordering::Relaxed);
+    }
+    if moved || before != yes {
+        state.invalidate();
+    }
+    *state.drives.lock().unwrap() = now;
+    Ok(())
+}
+
+/// Whether a root is (or is inside) a folder the user added, which is walked in full.
+fn roots_chosen(cfg: &Config, root: &Path) -> bool {
+    cfg.roots.iter().filter_map(|p| p.canonicalize().ok()).any(|p| root.starts_with(&p))
+}
+
+/// Images under 16 KB, which a broad scan leaves out: icons, buttons and thumbnails.
+pub fn tiny(p: &Path, size: u64) -> bool {
+    size < 16 * 1024 && media::kind(p) == Some("image")
+}
+
+/// The user's own Library folder on a Mac: app data, never their photos.
+fn home_library() -> Option<&'static str> {
+    static H: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    H.get_or_init(|| {
+        cfg!(target_os = "macos")
+            .then(|| directories::BaseDirs::new().map(|d| d.home_dir().join("Library").to_string_lossy().to_lowercase()))
+            .flatten()
+    })
+    .as_deref()
+}
+
 /// Thumbnails written before Tags 0.0.1's 768 px size are remade from the original, oldest
 /// first, `n` per call; returns how many were remade (0 when none are left). Unreadable
 /// originals keep their old thumbnail. Progress lives in the `thumb_v` table.
@@ -386,8 +459,12 @@ fn sharpen_thumbs(c: &rusqlite::Connection, state: &State, n: usize) -> Result<u
     }
     Ok(done)
 }
-fn skip(p: &Path, state: &State, cfg: &Config) -> bool {
-    let whole = cfg.whole_computer;
+/// Whether a walk leaves this file or folder out. `broad` scans (the whole computer, a
+/// drive) also leave out hidden folders, apps, code projects, packages and system folders,
+/// which on a typical Mac hold 99% of the pictures and none of the photos. `others` are
+/// roots walked on their own; `top` is set when walking the system disk from `/`.
+fn skip(p: &Path, dir: bool, broad: bool, top: bool, others: &[PathBuf], state: &State, cfg: &Config) -> bool {
+    let whole = broad;
     if p.starts_with(&state.data) || p.starts_with(&state.assets) {
         return true;
     }
@@ -415,12 +492,39 @@ fn skip(p: &Path, state: &State, cfg: &Config) -> bool {
     {
         return true;
     }
+    if dir && others.iter().any(|o| o == p) {
+        return true;
+    }
     if whole {
         if n.starts_with('.') && n.len() > 1 {
             return true;
         }
         let l = p.to_string_lossy().to_lowercase().replace('\\', "/");
-        if [
+        if dir {
+            let ln = n.to_lowercase();
+            // Apps, plug-ins and code: their pictures are artwork, not photos.
+            if [".app", ".framework", ".bundle", ".xcassets", ".lproj", ".plugin", ".appex", ".kext"].iter().any(|x| ln.ends_with(x))
+                || ["site-packages", "dist-packages", "pods", "deriveddata", "$winreagent", "windows.old", "perflogs", "msocache", "recovery", "onedrivetemp"].contains(&ln.as_str())
+                || p.join(".git").exists()
+            {
+                return true;
+            }
+            if top && home_library().is_some_and(|h| l == h) {
+                return true;
+            }
+            // Other disks are their own roots (or, for external drives, only with a yes).
+            if top && ["/volumes", "/mnt", "/media", "/run/media"].iter().any(|x| l == *x) {
+                return true;
+            }
+        }
+        // System folders, by where they sit on the system disk (walked from `/`).
+        if top && [
+            "/tmp",
+            "/private/tmp",
+            "/opt",
+            "/nix",
+            "/snap",
+            "/cores",
             "/proc",
             "/sys",
             "/dev",
@@ -532,8 +636,11 @@ fn one(
 fn discover(c: &rusqlite::Connection, state: &State) -> Result<bool> {
     let cfg = state.config();
     let seen = now_ms();
-    let roots = roots(&cfg);
+    let drive_roots = state.drive_roots.lock().unwrap().clone();
+    let roots = roots(&cfg, &drive_roots);
     let mut changed = false;
+    // Roots walked to the end: their unseen files are checked once every root is done.
+    let mut complete_roots: Vec<PathBuf> = vec![];
     {
         let mut p = state.progress.lock().unwrap();
         p.discovery = Discovery {
@@ -554,17 +661,21 @@ fn discover(c: &rusqlite::Connection, state: &State) -> Result<bool> {
         }
     }
     let (mut found, mut queued) = (0u64, 0u64);
-    for root in roots {
+    for root in roots.iter().cloned() {
         let r = root.to_string_lossy().to_string();
         state.progress.lock().unwrap().discovery.root = r.clone();
         let mut complete = true;
+        // Folders you chose are walked in full; disks and drives with the broad rules.
+        let broad = drive_roots.contains(&root) || (cfg.whole_computer && !roots_chosen(&cfg, &root));
+        let top = root == Path::new("/");
+        let others: Vec<PathBuf> = roots.iter().filter(|o| **o != root).cloned().collect();
         let mut tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
         let mut pending = 0;
         for entry in WalkDir::new(&root)
             .follow_links(false)
             .sort_by_file_name()
             .into_iter()
-            .filter_entry(|e| e.depth() == 0 || !skip(e.path(), state, &cfg))
+            .filter_entry(|e| e.depth() == 0 || !skip(e.path(), e.file_type().is_dir(), broad, top, &others, state, &cfg))
         {
             if state.stopping.load(Ordering::Relaxed) {
                 tx.commit()?;
@@ -596,6 +707,9 @@ fn discover(c: &rusqlite::Connection, state: &State) -> Result<bool> {
                 continue;
             };
             let size = md.len();
+            if broad && tiny(e.path(), size) {
+                continue;
+            }
             let mt = md
                 .modified()
                 .ok()
@@ -632,29 +746,36 @@ fn discover(c: &rusqlite::Connection, state: &State) -> Result<bool> {
         }
         tx.commit()?;
         if complete {
-            let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
-            let mut s = tx.prepare(
-                "SELECT path,hash FROM locations WHERE root=?1 AND seen!=?2 AND present=1",
-            )?;
-            let missing = s
-                .query_map(rusqlite::params![r, seen], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(s);
-            for (p, h) in missing {
-                changed = true;
-                tx.execute("UPDATE locations SET present=0 WHERE path=?1", [&p])?;
-                tx.execute(
-                    "INSERT INTO path_history(path,hash,action) VALUES (?1,?2,'missing')",
-                    rusqlite::params![p, h],
-                )?;
-                db::refresh(&tx, &h)?;
-            }
-            // Queued files that vanished before they were read.
-            tx.execute("DELETE FROM queue WHERE root=?1 AND seen!=?2", rusqlite::params![r, seen])?;
-            tx.commit()?;
+            complete_roots.push(root);
         }
+    }
+    // Files not seen in a complete walk: gone (moved or deleted), or still there but now left
+    // out by the rules, which leave the library quietly. A drive unplugged during the walk
+    // is not "complete", and its files keep their place.
+    for root in complete_roots {
+        if !root.is_dir() {
+            continue;
+        }
+        let r = root.to_string_lossy().to_string();
+        let unseen = c
+            .prepare("SELECT path,hash FROM locations WHERE root=?1 AND seen!=?2 AND present=1")?
+            .query_map(rusqlite::params![r, seen], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let (left_out, gone): (Vec<_>, Vec<_>) = unseen.into_iter().partition(|(p, _)| Path::new(p).exists());
+        if !left_out.is_empty() {
+            let paths: Vec<String> = left_out.into_iter().map(|(p, _)| p).collect();
+            changed |= db::forget_paths(c, &paths)? > 0;
+        }
+        let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+        for (p, h) in gone {
+            changed = true;
+            tx.execute("UPDATE locations SET present=0 WHERE path=?1", [&p])?;
+            tx.execute("INSERT INTO path_history(path,hash,action) VALUES (?1,?2,'missing')", rusqlite::params![p, h])?;
+            db::refresh(&tx, &h)?;
+        }
+        // Queued files that vanished before they were read.
+        tx.execute("DELETE FROM queue WHERE root=?1 AND seen!=?2", rusqlite::params![r, seen])?;
+        tx.commit()?;
     }
     {
         let mut p = state.progress.lock().unwrap();
@@ -829,6 +950,7 @@ fn inner(state: &Arc<State>) -> Result<()> {
     let mut learned_from = String::new();
     let mut learn_checked = Instant::now() - Duration::from_secs(60);
     let mut threads_now = 0;
+    let mut drives_checked = Instant::now() - Duration::from_secs(60);
     loop {
         if state.stopping.load(Ordering::Relaxed) {
             break;
@@ -842,14 +964,23 @@ fn inner(state: &Arc<State>) -> Result<()> {
             }
         }
         let cfg = state.config();
-        let current = roots(&cfg);
+        if drives_checked.elapsed() > Duration::from_secs(3) {
+            drives_checked = Instant::now();
+            if let Err(e) = watch_drives(&c, state, &cfg) {
+                db::error(&c, "<drives>", &e.to_string());
+            }
+        }
+        let drive_roots = state.drive_roots.lock().unwrap().clone();
+        let current = roots(&cfg, &drive_roots);
         if watched != current {
             if let Some(w) = watcher.as_mut() {
                 for p in &watched {
                     let _ = w.unwatch(p);
                 }
                 if !cfg.whole_computer {
-                    for p in &current {
+                    // On Windows a watched folder can't be ejected, so drives are rescanned
+                    // when plugged in and on the usual schedule instead.
+                    for p in current.iter().filter(|p| !(cfg!(windows) && drive_roots.iter().any(|d| p.starts_with(d)))) {
                         let _ = w.watch(p, notify::RecursiveMode::Recursive);
                     }
                 }
@@ -1131,4 +1262,85 @@ fn inner(state: &Arc<State>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod whole_probe {
+    use super::*;
+    /// Discovery over the whole computer, into a scratch library (file names only; nothing
+    /// is read or written outside TAGS_DATA). `TAGS_DATA=<scratch> cargo test --release
+    /// probe_whole -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn probe_whole() {
+        let data = crate::config::data_dir().unwrap();
+        assert!(std::env::var_os("TAGS_DATA").is_some(), "set TAGS_DATA to a scratch folder");
+        std::fs::create_dir_all(&data).unwrap();
+        let cfg = Config { whole_computer: true, roots: vec![], ..Default::default() };
+        let c = db::open(&data).unwrap();
+        db::init(&c).unwrap();
+        let st = State::new(data.clone(), PathBuf::from("assets"), cfg);
+        for pass in ["first", "again"] {
+            let t = Instant::now();
+            discover(&c, &st).unwrap();
+            let q: i64 = c.query_row("SELECT count(*) FROM queue", [], |r| r.get(0)).unwrap();
+            println!("{pass}: {:.2} s, {q} queued, {} found", t.elapsed().as_secs_f64(), st.progress.lock().unwrap().discovery.found);
+        }
+        let mut s = c.prepare("SELECT substr(path,1,instr(substr(path,8),'/')+7) d, count(*) FROM queue GROUP BY d ORDER BY 2 DESC LIMIT 6").unwrap();
+        for r in s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).unwrap().flatten() {
+            println!("  {:6} {}", r.1, r.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    use rusqlite::OptionalExtension;
+    fn indexed(c: &rusqlite::Connection, p: &Path, root: &Path, h: &str) {
+        let (size, mt) = media::mtime(p).unwrap();
+        c.execute("INSERT INTO assets(hash,kind,size) VALUES (?1,'image',?2)", rusqlite::params![h, size as i64]).unwrap();
+        db::link(c, p.to_str().unwrap(), h, size, mt, &root.to_string_lossy(), 0).unwrap();
+    }
+    #[test]
+    fn deleted_files_go_missing_and_left_out_files_leave_quietly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("lib");
+        std::fs::create_dir_all(&data).unwrap();
+        let folder = tmp.path().join("photos").canonicalize().unwrap_or_else(|_| {
+            std::fs::create_dir_all(tmp.path().join("photos")).unwrap();
+            tmp.path().join("photos").canonicalize().unwrap()
+        });
+        let drive = tmp.path().join("drive");
+        std::fs::create_dir_all(drive.join("DCIM")).unwrap();
+        let drive = drive.canonicalize().unwrap();
+        let big = vec![7u8; 40_000];
+        std::fs::write(folder.join("keep.jpg"), &big).unwrap();
+        std::fs::write(folder.join("gone.jpg"), &big).unwrap();
+        std::fs::write(drive.join("DCIM/photo.jpg"), &big).unwrap();
+        std::fs::write(drive.join("DCIM/icon.png"), [1u8; 900]).unwrap();
+        let c = db::open(&data).unwrap();
+        db::init(&c).unwrap();
+        indexed(&c, &folder.join("keep.jpg"), &folder, "k");
+        indexed(&c, &folder.join("gone.jpg"), &folder, "g");
+        indexed(&c, &drive.join("DCIM/photo.jpg"), &drive, "p");
+        indexed(&c, &drive.join("DCIM/icon.png"), &drive, "i");
+        std::fs::remove_file(folder.join("gone.jpg")).unwrap();
+        let cfg = Config { roots: vec![folder.clone()], ..Default::default() };
+        let st = State::new(data, PathBuf::from("assets"), cfg);
+        *st.drive_roots.lock().unwrap() = vec![drive.clone()];
+        discover(&c, &st).unwrap();
+        let present = |p: PathBuf| -> Option<i64> {
+            c.query_row("SELECT present FROM locations WHERE path=?1", [p.to_str().unwrap()], |r| r.get(0)).optional().unwrap()
+        };
+        assert_eq!(present(folder.join("keep.jpg")), Some(1));
+        assert_eq!(present(folder.join("gone.jpg")), Some(0), "deleted: moved or deleted");
+        assert_eq!(present(drive.join("DCIM/photo.jpg")), Some(1));
+        assert_eq!(present(drive.join("DCIM/icon.png")), None, "a tiny image on a drive leaves the library");
+        // The drive unplugged: its photos keep their place.
+        *st.drive_roots.lock().unwrap() = vec![];
+        std::fs::remove_dir_all(&drive).unwrap();
+        discover(&c, &st).unwrap();
+        assert_eq!(present(drive.join("DCIM/photo.jpg")), Some(1));
+    }
 }
