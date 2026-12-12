@@ -3,7 +3,7 @@
 All notable changes to Tags. Versions follow [Semantic Versioning](https://semver.org); the
 version is set in `Cargo.toml` and shown in **Tags → About Tags**.
 
-## 0.0.3 (in progress, not released)
+## 0.0.3 (released 2026-12-12)
 
 ### Updates install themselves
 - Tags checks GitHub for a new release a couple of minutes after it opens and then twice a day,
