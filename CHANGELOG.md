@@ -3,7 +3,7 @@
 All notable changes to Tags. Versions follow [Semantic Versioning](https://semver.org); the
 version is set in `Cargo.toml` and shown in **Tags → About Tags**.
 
-## 0.0.4 (unreleased)
+## 0.0.4 (released 2026-12-12)
 
 ### Search by meaning
 - Describe what you're looking for ("kids playing in the snow", "receipt from a restaurant")
