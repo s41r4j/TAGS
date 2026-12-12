@@ -175,7 +175,7 @@ fn external(d: &Mount) -> Option<Volume> {
         GetVolumeInformationW(root.as_ptr(), label.as_mut_ptr(), label.len() as u32, &mut serial, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), 0)
     } != 0;
     let label = String::from_utf16_lossy(&label[..label.iter().position(|&c| c == 0).unwrap_or(0)]);
-    let name = if label.is_empty() { format!("Drive {}", m.to_string_lossy().trim_end_matches('\\')) } else { label };
+    let name = if label.is_empty() { format!("Drive {}", name_of(m)) } else { label };
     let id = if ok && serial != 0 { format!("{serial:08X}") } else { fallback_id(&name, d.total) };
     Some(Volume { id, name, mount: m.to_path_buf(), total: d.total })
 }
