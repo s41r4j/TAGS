@@ -182,6 +182,8 @@ struct Staged {
     old: PathBuf,
     /// Removed once the update is in.
     cleanup: PathBuf,
+    /// The app or folder (the Mac reopens the app by it).
+    #[cfg_attr(windows, allow(dead_code))]
     root: PathBuf,
     exe: PathBuf,
 }
