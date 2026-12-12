@@ -4,13 +4,13 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Privacy · Tags</title>
-  <meta name="description" content="Tags runs entirely on your computer: no server, no account, no tracking, and no network requests while it runs." />
+  <meta name="description" content="Tags runs entirely on your computer: no server, no account, no tracking. Your photos, tags and names never leave it." />
   <meta name="theme-color" content="#0b0b0c" />
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="assets/img/icon-180.png" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Privacy · Tags" />
-  <meta property="og:description" content="Tags runs entirely on your computer: no server, no account, no tracking, and no network requests while it runs." />
+  <meta property="og:description" content="Tags runs entirely on your computer: no server, no account, no tracking. Your photos, tags and names never leave it." />
   <meta property="og:image" content="https://s41r4j.github.io/TAGS/assets/img/og.png" />
   <meta property="og:url" content="https://s41r4j.github.io/TAGS/privacy.html" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -47,15 +47,15 @@
       <div class="wrap">
         <div class="privacy reveal">
           <div>
-            <span class="eyebrow"><i></i>Private by design</span>
-            <h1 class="h2" style="margin:20px 0 22px">Your photos never<br />leave your computer.</h1>
+            <h1 class="h2" style="margin:0 0 22px">Your photos never<br />leave your computer.</h1>
             <div class="zero" aria-hidden="true">0</div>
-            <p class="muted" style="margin:10px 0 0">network requests while Tags runs.</p>
+            <p class="muted" style="margin:10px 0 0">photos, tags or names sent anywhere.</p>
           </div>
           <ul>
             <li><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><div><b>Everything runs on your computer</b>The AI models, the text reading and the face grouping all run locally on the CPU.</div></li>
             <li><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><div><b>No server, no open port</b>The window talks to the app over a private in-process scheme. Nothing listens on your network.</div></li>
             <li><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg><div><b>No account, no tracking</b>No sign-in, no analytics, no telemetry. The index lives in <code>~/.tags</code>; delete it to start over.</div></li>
+            <li><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg><div><b>One connection, to GitHub</b>Twice a day Tags asks GitHub whether a new version is out, and downloads it. It sends nothing else, and you can turn it off in Settings.</div></li>
             <li><svg viewBox="0 0 24 24"><path d="M8 3.5h8l4 4v13H4v-17z"/><path d="M15.5 3.5v4.5h4.5"/></svg><div><b>Source on GitHub</b>Read every line that touches your photos, and every model checksum it verifies.</div></li>
           </ul>
         </div>
@@ -64,9 +64,9 @@
 
     <section class="section" style="padding-top:40px">
       <div class="wrap">
-        <div class="section-head center reveal"><span class="eyebrow"><i></i>Questions</span><h2 class="h2">Good to know</h2></div>
+        <div class="section-head center reveal"><h2 class="h2">Good to know</h2></div>
         <div class="faq reveal">
-          <details><summary>Does Tags upload my photos anywhere?</summary><p>No. Tags makes no network requests while it runs. The AI models ship inside the app and run on your computer's CPU. Optional photo captions can use a service you choose, but they are off by default and a remote one needs your explicit consent and HTTPS.</p></details>
+          <details><summary>Does Tags upload my photos anywhere?</summary><p>No. Your photos, tags and names never leave your computer: the AI models ship inside the app and run on its CPU. Tags connects to the internet for two things only, and neither sends anything about your library: checking GitHub for a new version (turn it off in Settings), and, the first time you use the editor's Remove background, downloading that tool's model. Optional photo captions can use a service you choose, but they are off by default and a remote one needs your explicit consent and HTTPS.</p></details>
           <details><summary>Will it move, rename or change my files?</summary><p>No. Tags reads your folders where they are and keeps its index in <code>~/.tags</code>. Files move only when you use Organize, which shows a preview first, never overwrites, and verifies every byte. The editor always saves a new copy.</p></details>
           <details><summary>Does it work with my Photos library?</summary><p>If you add a folder that holds a Photos library, Tags reads the pictures inside it and never writes to or deletes anything there.</p></details>
         </div>
@@ -85,7 +85,7 @@
         <div><h4>Project</h4><a href="about.html">About</a><a href="https://github.com/s41r4j/TAGS">Source code</a><a href="https://github.com/s41r4j/TAGS/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/s41r4j/TAGS/issues">Report an issue</a></div>
         <div><h4>Credits</h4><a href="about.html#credits">Photos &amp; music</a><a href="https://github.com/s41r4j/TAGS/blob/main/THIRD_PARTY.md">Models &amp; licences</a><a href="https://github.com/s41r4j">@s41r4j</a></div>
       </div>
-      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags 0.0.2</span></div>
+      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.2</span></span></div>
     </div>
   </footer>
 </body>

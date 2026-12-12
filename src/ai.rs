@@ -1,5 +1,5 @@
 // The tag-selection helpers are only reachable from the native engine (feature "ai").
-#![cfg_attr(not(feature = "ai"), allow(dead_code))]
+#![cfg_attr(not(feature = "ai"), allow(dead_code, unused_imports))]
 use crate::{
     config::{self, Config},
     db, fingerprint, media,
@@ -324,10 +324,6 @@ mod native {
                 })
                 .collect()
         }
-        #[allow(dead_code)]
-        pub fn query(&self, q: &str) -> Result<Vec<u8>> {
-            Ok(fingerprint::compact(&self.text(&[q])?.remove(0)))
-        }
         pub fn image(&mut self, im: &DynamicImage) -> Result<ResultFrame> {
             if self.labels.is_none() {
                 self.labels = Some(self.label_vectors()?);
@@ -587,13 +583,12 @@ mod native {
                     let y0 = sy.floor() as u32;
                     let fx = sx - x0 as f32;
                     let fy = sy - y0 as f32;
-                    let mut p = [0; 3];
-                    for j in 0..3 {
+                    let p: [u8; 3] = std::array::from_fn(|j| {
                         let r = |x, y| rgb.get_pixel(x, y)[j] as f32;
-                        p[j] = ((1. - fy) * ((1. - fx) * r(x0, y0) + fx * r(x0 + 1, y0))
+                        ((1. - fy) * ((1. - fx) * r(x0, y0) + fx * r(x0 + 1, y0))
                             + fy * ((1. - fx) * r(x0, y0 + 1) + fx * r(x0 + 1, y0 + 1)))
-                        .round() as u8;
-                    }
+                        .round() as u8
+                    });
                     out.put_pixel(x, y, image::Rgb(p));
                 }
             }
@@ -615,10 +610,6 @@ impl Engine {
         Err(anyhow!("Built without AI feature"))
     }
     pub fn release(&mut self) {}
-    #[allow(dead_code)]
-    pub fn query(&self, _: &str) -> Result<Vec<u8>> {
-        Err(anyhow!("AI disabled"))
-    }
     fn image(&mut self, _: &DynamicImage) -> Result<ResultFrame> {
         Err(anyhow!("AI disabled"))
     }
@@ -708,23 +699,36 @@ pub fn next(
         let mut colors = vec![];
         let mut text = String::new();
         let mut caption_error = String::new();
-        for (i, t) in times.into_iter().enumerate() {
+        let mut last_error = None;
+        for t in times {
             let im = if kind == "image" {
                 media::read_image(&path, assets)?
             } else {
-                media::frame(&path, assets, t)?
+                // A moment that won't decode (past the last frame of a very short clip, a
+                // damaged stretch) is skipped; the video fails only if none decodes.
+                match media::frame(&path, assets, t) {
+                    Ok(im) => im,
+                    Err(e) => {
+                        last_error = Some(e);
+                        continue;
+                    }
+                }
             };
             let r = engine.image(&im)?;
-            if i == 0 {
+            let first = results.is_empty();
+            if first {
                 colors = fingerprint::color_names(&im);
             }
-            if i == 0 && cfg.caption_mode != "off" {
+            if first && cfg.caption_mode != "off" {
                 match caption(&im, assets, cfg) {
                     Ok(s) => text = s,
                     Err(e) => caption_error = e.to_string(),
                 }
             }
             results.push((t, r));
+        }
+        if results.is_empty() {
+            return Err(last_error.unwrap_or_else(|| anyhow!("No decoded video frames")));
         }
         if media::mtime(&path)? != initial {
             return Err(anyhow!("File changed while analyzing"));

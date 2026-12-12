@@ -741,7 +741,8 @@ function renderAi(body) {
   body.append(en);
   // Remove background
   const cut = card("cutout", "Remove background", "Keeps the main subject on a transparent background, with BiRefNet-lite. Saves as PNG.");
-  const ce = el("span", "ed-est", L("About 10 s on this Mac"));
+  const mb = Math.round((have.cutout_download || 0) / 1048576);
+  const ce = el("span", "ed-est", mb ? `The first time, Tags downloads this tool's model (${mb} MB) from Hugging Face. After that it runs offline, in about 10 s.` : L("About 10 s on this Mac"));
   const go2 = el("button", "primary ed-go", "Remove background");
   go2.type = "button";
   go2.disabled = !have.cutout;
@@ -923,14 +924,29 @@ function busy(text, opts = {}) {
 }
 /** Follow the running AI job until it ends. */
 function watchJob(kind, expect) {
-  const t0 = performance.now();
+  let t0 = performance.now();
   let alive = true;
+  let dl = false;
   const tick = async () => {
     if (!alive) return;
     const p = await api("edit/progress").catch(() => null);
     if (!alive) return;
+    // After a model download the tool itself starts: time it from there.
+    if (dl && p?.running && p.kind !== "download") {
+      dl = false;
+      t0 = performance.now();
+      $("edBusyText").textContent = kind === "cutout" ? "Removing the background" : "Enhancing";
+      $("edProg").classList.toggle("indeterminate", kind === "cutout");
+      $("edProgBar").style.width = "0";
+    }
     const secs = (performance.now() - t0) / 1000;
-    if (p?.running && p.total > 1) {
+    if (p?.running && p.kind === "download") {
+      $("edProg").classList.remove("indeterminate");
+      $("edBusyText").textContent = "Downloading the model, once";
+      $("edProgBar").style.width = ((p.done / Math.max(1, p.total)) * 100).toFixed(1) + "%";
+      $("edBusySub").textContent = p.stopping ? "Stopping…" : `${p.done} of ${p.total} MB`;
+      dl = true;
+    } else if (p?.running && p.total > 1) {
       const f = p.done / p.total;
       $("edProgBar").style.width = (f * 100).toFixed(1) + "%";
       const left = f > 0.03 ? (secs / f) * (1 - f) : expect - secs;

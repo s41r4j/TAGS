@@ -133,8 +133,6 @@ button.tag:active { transform: scale(0.97); }
 .menu-btn svg { width: 20px; height: 20px; margin: auto; }
 
 /* ---------- Type ---------- */
-.eyebrow { display: inline-flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
-.eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: var(--manila); box-shadow: 0 0 14px var(--manila); }
 h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: -0.045em; line-height: 1.02; }
 .display { font-size: clamp(46px, 7.6vw, 104px); letter-spacing: -0.055em; line-height: 0.98; }
 .h2 { font-size: clamp(36px, 5vw, 64px); }
@@ -430,6 +428,14 @@ footer { border-top: 1px solid var(--line); padding: 56px 0 48px; color: var(--f
 .foot a.logo { display: inline-flex; padding: 0 0 0 26px; color: inherit; }
 .foot p { margin: 18px 0 0; max-width: 340px; }
 .foot-base { margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; font-size: 13px; }
+
+/* ---------- Real app screenshots ---------- */
+.shots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.shot { margin: 0; display: grid; gap: 12px; }
+.shot.big { grid-column: 1 / -1; }
+.shot img { width: 100%; height: auto; border-radius: 16px; border: 1px solid var(--line-strong); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8); }
+.shot figcaption { color: var(--faint); font-size: 14px; text-align: center; }
+@media (max-width: 760px) { .shots { grid-template-columns: 1fr; } }
 
 /* ---------- Inner pages ---------- */
 .section.page-top { padding-top: 170px; }

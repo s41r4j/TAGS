@@ -818,6 +818,17 @@ button.tag.format:hover { --chip: var(--line-strong); --ink: var(--text); }
 .set-group h3 { margin: 14px 2px 0; font-size: 11.5px; font-weight: 650; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
 .card { border-radius: 14px; background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, white 2%), var(--surface)); box-shadow: 0 0 0 1px var(--line), 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 14px 34px -26px rgba(0, 0, 0, 0.7); overflow: hidden; }
 [data-theme="paper"] .card { background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 10px 26px -20px rgba(0, 0, 0, 0.25); }
+.upd-act { display: flex; align-items: center; gap: 14px; flex: none; }
+.quiet-link { color: var(--muted); font-size: 13px; text-decoration: none; }
+.quiet-link:hover { color: var(--text); }
+.upd-ready { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; width: 100%; margin-top: 8px; padding: 9px 10px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--manila) 45%, transparent); background: color-mix(in srgb, var(--manila) 12%, transparent); color: var(--text); text-align: left; cursor: pointer; }
+.upd-ready[hidden] { display: none; }
+.upd-ready svg { width: 18px; height: 18px; fill: none; stroke: var(--manila); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.upd-ready span { display: grid; gap: 1px; min-width: 0; }
+.upd-ready b { font-size: 12.5px; font-weight: 600; }
+.upd-ready small { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.upd-ready em { font-style: normal; font-size: 12px; font-weight: 600; color: var(--manila); }
+.upd-ready:hover { background: color-mix(in srgb, var(--manila) 18%, transparent); }
 .card-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; min-height: 58px; padding: 12px 18px; cursor: default; }
 .card-row + .card-row { border-top: 1px solid var(--line); }
 label.card-row { cursor: pointer; }

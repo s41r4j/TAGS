@@ -1,6 +1,6 @@
 # App API overview
 
-The interface runs in the app's own window and reaches the Rust process over a private `tags://` scheme (`http://tags.localhost` on Windows and Linux) handled in-process by `src/api.rs`. Nothing listens on a network port, so no session token or Host check is needed: only the app's own web view can make these requests. Responses carry a restrictive content security policy. JSON bodies are capped at 1 MiB; the editor routes under `/api/edit/` take raw picture bytes instead.
+The interface runs in the app's own window and reaches the Rust process over a private `tags://` scheme (`http://tags.localhost` on Windows, where WebView2 needs an http address) handled in-process by `src/api.rs`. Nothing listens on a network port, so no session token or Host check is needed: only the app's own web view can make these requests. Responses carry a restrictive content security policy. JSON bodies are capped at 1 MiB; the editor routes under `/api/edit/` take raw picture bytes instead.
 
 Window actions that need the operating system (the folder picker, dragging and zooming the window, quitting) go through the web view's IPC channel instead: `window.ipc.postMessage(JSON.stringify({id, cmd}))`, answered with `window.__native(id, value)`.
 

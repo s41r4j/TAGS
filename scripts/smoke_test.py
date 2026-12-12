@@ -42,6 +42,7 @@ def main():
     ffmpeg = assets / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
     run([ffmpeg, "-nostdin", "-loglevel", "error", "-loop", "1", "-i", pics / "906.jpg", "-t", "2",
          "-vf", "scale=640:-2", "-pix_fmt", "yuv420p", pics / "clip.mp4"])
+    os.environ["TAGS_NO_UPDATE"] = "1"  # a check of this build, not of the latest release
     base = [exe, "--data", data, "--assets", assets]
     print(run(base + ["doctor"]).stdout, flush=True)
     run(base + ["scan", pics])

@@ -20,11 +20,14 @@ OUT="dist/$NAME"
 rm -rf "$OUT" "dist/$NAME.zip"
 mkdir -p "$OUT/assets"
 cp target/release/tags.exe "$OUT/Tags.exe"
-# Everything in assets/ except notes and partial downloads.
-(cd assets && find . -type f ! -name README.md ! -name '*.part' ! -path './.downloads/*' -print0 | while IFS= read -r -d '' f; do
+# Everything in assets/ except notes, partial downloads and Remove background's model, which is
+# fetched on first use (src/tools.rs).
+(cd assets && find . -type f ! -name README.md ! -name '*.part' ! -name birefnet_lite.onnx ! -path './.downloads/*' -print0 | while IFS= read -r -d '' f; do
   mkdir -p "../$OUT/assets/$(dirname "$f")"; cp "$f" "../$OUT/assets/$f"; done)
 cp README.md THIRD_PARTY.md "$OUT/"
 cp -R packaging/licenses "$OUT/licenses"
+# Names the release file this copy updates itself from (src/update.rs).
+echo "$NAME.zip" > "$OUT/PACKAGE"
 if command -v 7z >/dev/null; then
   (cd dist && 7z a -tzip -mx=5 "$NAME.zip" "$NAME" >/dev/null)
 else

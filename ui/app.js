@@ -38,7 +38,8 @@ function L(s) {
     .replace(/⌘⌫/g, "Delete")
     .replace(/⌘/g, "Ctrl+")
     .replace(/⇧/g, "Shift+")
-    .replace(/this Mac/g, "this computer");
+    .replace(/this Mac/g, "this computer")
+    .replace(/your Mac/g, "your computer");
   return WIN ? s.replace(/\bthe Trash\b/g, "the Recycle Bin").replace(/\bto Trash\b/g, "to Recycle Bin") : s;
 }
 // The page's own words before any library content arrives.
@@ -46,7 +47,7 @@ if (!MAC) {
   for (const e of document.querySelectorAll("[title]")) e.title = L(e.title);
   for (const e of document.querySelectorAll("[aria-label]")) e.setAttribute("aria-label", L(e.getAttribute("aria-label")));
   const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  for (let n; (n = w.nextNode()); ) if (/[⌘⇧]|this Mac|Trash/.test(n.nodeValue)) n.nodeValue = L(n.nodeValue);
+  for (let n; (n = w.nextNode()); ) if (/[⌘⇧]|this Mac|your Mac|Trash/.test(n.nodeValue)) n.nodeValue = L(n.nodeValue);
 }
 // Drag the window from the title areas; double-click zooms, as in any Mac app. Windows and
 // Linux keep their own title bar.
@@ -481,6 +482,7 @@ async function status() {
   state.busy = busy;
   if (v.data_dir && $("dataDir")) $("dataDir").textContent = v.data_dir;
   if (v.version && $("appVersion")) $("appVersion").textContent = v.version;
+  if (v.update) showUpdate(v.update);
   $("phase").textContent = title;
   $("phaseDetail").textContent = detail;
   $("engine").classList.toggle("busy", busy);
@@ -2833,6 +2835,62 @@ $("autostart").onchange = async () => {
   } finally {
     box.disabled = false;
   }
+};
+/* ---------- updates (src/update.rs) ---------- */
+const openLink = (url) => url && hasNative && native("open-url", { url });
+const mbOf = (n) => Math.round(n / 1048576).toLocaleString();
+function ago(t) {
+  const s = Date.now() / 1000 - t;
+  return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} minutes ago` : s < 129600 ? `${Math.round(s / 3600)} hours ago` : `${Math.round(s / 86400)} days ago`;
+}
+function showUpdate(u) {
+  const latest = (u.latest || "").replace(/^v/, "");
+  const notes = {
+    dev: "A development build doesn't update itself. Pull the latest source and build it.",
+    off: "Updates are turned off for this run (TAGS_NO_UPDATE).",
+    idle: "Tags will check for a new version shortly.",
+    checking: "Checking GitHub for a new version…",
+    current: `Tags ${u.version} is the latest version${u.checked ? `. Checked ${ago(u.checked)}` : ""}.`,
+    available: `Tags ${latest} is out. ${u.message || ""}`,
+    downloading: `Downloading Tags ${latest}: ${mbOf(u.done)} of ${mbOf(u.total)} MB`,
+    preparing: `Checking Tags ${latest} before it's installed…`,
+    ready: `Tags ${latest} is downloaded and checked. It's installed when Tags restarts.`,
+    error: u.message || "The last check didn't work. Tags will try again later.",
+  };
+  let note = notes[u.state] || "";
+  if (u.message && !["available", "error"].includes(u.state)) note += " " + u.message;
+  $("updNote").textContent = note.trim();
+  const btn = $("updBtn");
+  btn.hidden = u.state === "dev" || u.state === "off";
+  btn.textContent = u.state === "ready" ? "Restart now" : u.state === "available" ? "Download" : "Check now";
+  btn.classList.toggle("primary", u.state === "ready" || u.state === "available");
+  btn.disabled = ["checking", "downloading", "preparing"].includes(u.state);
+  btn.dataset.state = u.state;
+  $("updPage").hidden = !u.page || !["available", "ready", "downloading", "preparing"].includes(u.state);
+  $("updReady").hidden = u.state !== "ready";
+  $("updReadyNote").textContent = `Tags ${latest}`;
+  // Say once that an update went in.
+  if (u.updated && prefs.get("updatedTo", "") !== u.version) {
+    prefs.set("updatedTo", u.version);
+    toast(`Tags was updated to ${u.version}`);
+  }
+  state.update = u;
+}
+async function restartForUpdate() {
+  if (!(await ask("Restart Tags now?", `Tags ${(state.update?.latest || "").replace(/^v/, "")} goes in while Tags is closed, then Tags opens again. Indexing carries on where it left off.`, "Restart"))) return;
+  await api("update/restart", {});
+}
+$("updBtn").onclick = guard(async () => {
+  const s = $("updBtn").dataset.state;
+  if (s === "ready") return restartForUpdate();
+  if (s === "available") return openLink(state.update.page);
+  await api("update/check", {});
+  setTimeout(status, 600);
+});
+$("updReady").onclick = guard(restartForUpdate);
+$("updPage").onclick = (e) => {
+  e.preventDefault();
+  openLink(state.update?.page);
 };
 $("retry").onclick = guard(async () => {
   await api("retry-ai", {});

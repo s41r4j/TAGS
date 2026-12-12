@@ -302,6 +302,7 @@ pub fn run(state: Arc<State>, hidden: bool, show_requests: mpsc::Receiver<()>) -
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
+        crate::update::WINDOW_SHOWN.store(window.is_visible(), Ordering::Relaxed);
         // Keyboard focus goes to the page, so shortcuts like Escape reach it.
         let show = |w: &tao::window::Window| {
             w.set_visible(true);
@@ -339,7 +340,11 @@ pub fn run(state: Arc<State>, hidden: bool, show_requests: mpsc::Receiver<()>) -
                     let _ = p.send_event(UserEvent::Exit);
                 });
             }
-            Event::UserEvent(UserEvent::Exit) => *control_flow = ControlFlow::Exit,
+            Event::UserEvent(UserEvent::Exit) => {
+                // A downloaded update goes in now, once Tags has gone.
+                crate::update::install_on_exit(&state.data);
+                *control_flow = ControlFlow::Exit
+            }
             Event::UserEvent(UserEvent::Menu(id)) => {
                 let Some((_, what)) = ids.iter().find(|(i, _)| *i == id) else {
                     return;
@@ -395,6 +400,19 @@ pub fn run(state: Arc<State>, hidden: bool, show_requests: mpsc::Receiver<()>) -
                     }
                     "quit" => {
                         let _ = proxy.send_event(UserEvent::Quit);
+                    }
+                    // Release notes, in the browser. Only this project's GitHub pages.
+                    "open-url" => {
+                        if let Some(u) = v["url"].as_str().filter(|u| u.starts_with("https://github.com/s41r4j/TAGS/") && !u.contains(['"', ' ', '\\'])) {
+                            let _ = if cfg!(target_os = "macos") {
+                                std::process::Command::new("open").arg(u).spawn()
+                            } else if cfg!(windows) {
+                                crate::config::command("explorer").arg(u).spawn()
+                            } else {
+                                std::process::Command::new("xdg-open").arg(u).spawn()
+                            };
+                        }
+                        reply(&webview, &id, Value::Null);
                     }
                     _ => {}
                 }

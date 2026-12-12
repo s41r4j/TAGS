@@ -33,6 +33,8 @@ pub struct Config {
     pub ai_threads: usize,
     /// Folders and files never scanned (Diagnostics → Ignore).
     pub ignored: Vec<PathBuf>,
+    /// Check GitHub for new versions, download them and install them on restart (update.rs).
+    pub auto_update: bool,
 }
 /// Closest-face SFace similarity for "same person". Measured on LFW (6,000 pairs): only 0.1% of
 /// different-people pairs score above 0.35. On a hand-labelled personal library, side profiles
@@ -62,6 +64,7 @@ impl Default for Config {
             index_threads: 0,
             ai_threads: 0,
             ignored: vec![],
+            auto_update: true,
         }
     }
 }

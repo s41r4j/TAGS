@@ -1,0 +1,50 @@
+# Builds the LGPL FFmpeg with dav1d (scripts/build_ffmpeg.sh) for every package target.
+# Runs when the script changes, so a broken build shows up before a release, and is called by
+# the Release workflow, which takes the programs from here. Builds are cached by the script's
+# contents. Publishes nothing.
+name: FFmpeg
+on:
+  push:
+    paths: ["scripts/build_ffmpeg.sh", ".github/workflows/ffmpeg.yml"]
+  workflow_call:
+  workflow_dispatch:
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, os: macos-latest }
+          - { target: windows-x64, os: ubuntu-22.04 }
+          - { target: linux-x64, os: ubuntu-22.04 }
+          - { target: linux-arm64, os: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: cache
+        uses: actions/cache@v5
+        with:
+          path: ffmpeg-out
+          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('scripts/build_ffmpeg.sh') }}
+      - name: Build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update
+            sudo apt-get install -y nasm zlib1g-dev meson ninja-build pkg-config ${{ matrix.target == 'windows-x64' && 'mingw-w64' || '' }}
+          else
+            brew install meson ninja pkg-config
+          fi
+      - name: Build FFmpeg (LGPL) with dav1d
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./scripts/build_ffmpeg.sh ${{ matrix.target }} ffmpeg-out
+      - name: Check it reads AV1
+        if: matrix.target != 'windows-x64'
+        run: |
+          cat ffmpeg-out/BUILD.txt
+          ffmpeg-out/ffmpeg -hide_banner -decoders | grep libdav1d
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ffmpeg-${{ matrix.target }}
+          path: ffmpeg-out
+          retention-days: 3

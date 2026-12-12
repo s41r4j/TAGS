@@ -46,9 +46,8 @@
     <section class="section page-top" id="download">
       <div class="wrap">
         <div class="section-head reveal">
-          <span class="eyebrow"><i></i>Get Tags</span>
           <h1 class="h2">Free. Yours to keep.</h1>
-          <p class="lede">Version 0.0.2 for macOS, Windows and Linux. The same app on each, with its AI models inside, and nothing to sign up for.</p>
+          <p class="lede">Version <span data-version>0.0.2</span> for macOS, Windows and Linux. The same app on each, with its AI models inside, and nothing to sign up for.</p>
         </div>
         <div class="dl-os">
           <article class="dl-card os reveal" data-os="mac">
@@ -75,11 +74,13 @@
 
     <section class="section" style="padding-top:40px">
       <div class="wrap">
-        <div class="section-head center reveal"><span class="eyebrow"><i></i>Questions</span><h2 class="h2">Before you download</h2></div>
+        <div class="section-head center reveal"><h2 class="h2">Before you download</h2></div>
         <div class="faq reveal">
           <details><summary>How big a library can it handle?</summary><p>It was measured on a synthetic 100,000-item library with a million tags: library pages in 3 ms and searches in 4 to 9 ms. Tagging takes about 0.6 s a photo and runs in the background, pausing when your computer is busy.</p></details>
           <details><summary>Can I search by a description, like “dog on a beach at sunset”?</summary><p>Search uses tags, the text in pictures, names and metadata, and every word must match: <i>dog beach</i> finds dogs on beaches. Free-form search by meaning isn't exposed yet.</p></details>
+          <details><summary>Do I need to download new versions myself?</summary><p>No, from version 0.0.3 on. Twice a day Tags asks GitHub whether a new version is out, downloads it in the background, checks it against the release's checksums and installs it the next time Tags restarts, putting the old version back if anything goes wrong. A notice in the sidebar lets you restart right away. Nothing about your library is sent, and you can turn it off in Settings.</p></details>
           <details><summary>Why does my computer warn me the first time I open it?</summary><p>Tags isn't signed or notarised yet. On macOS, right-click Tags.app and choose Open once. On Windows, choose More info, then Run anyway.</p></details>
+          <details><summary>Does it work offline?</summary><p>Yes. Everything Tags does with your photos runs on your computer. It goes online only to check for updates, and once to download the model for the editor's Remove background, the first time you use it.</p></details>
           <details><summary>Is it free?</summary><p>Yes. Tags is free and its source is on GitHub.</p></details>
         </div>
       </div>
@@ -97,7 +98,7 @@
         <div><h4>Project</h4><a href="about.html">About</a><a href="https://github.com/s41r4j/TAGS">Source code</a><a href="https://github.com/s41r4j/TAGS/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/s41r4j/TAGS/issues">Report an issue</a></div>
         <div><h4>Credits</h4><a href="about.html#credits">Photos &amp; music</a><a href="https://github.com/s41r4j/TAGS/blob/main/THIRD_PARTY.md">Models &amp; licences</a><a href="https://github.com/s41r4j">@s41r4j</a></div>
       </div>
-      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags 0.0.2</span></div>
+      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.2</span></span></div>
     </div>
   </footer>
 </body>

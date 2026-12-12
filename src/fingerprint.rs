@@ -18,9 +18,9 @@ pub fn exact(p: &Path) -> Result<String> {
 pub fn phash(im: &DynamicImage) -> String {
     let gray = im.resize_exact(32, 32, FilterType::Triangle).to_luma8();
     let mut c = [[0f64; 32]; 8];
-    for u in 0..8 {
-        for x in 0..32 {
-            c[u][x] = (((2 * x + 1) as f64 * u as f64 * std::f64::consts::PI) / 64.).cos();
+    for (u, row) in c.iter_mut().enumerate() {
+        for (x, v) in row.iter_mut().enumerate() {
+            *v = (((2 * x + 1) as f64 * u as f64 * std::f64::consts::PI) / 64.).cos();
         }
     }
     let mut a = [0f64; 64];
@@ -190,13 +190,6 @@ pub fn color_names(im: &DynamicImage) -> Vec<(&'static str, f32)> {
         out.push(("colorful", vivid));
     }
     out
-}
-#[allow(dead_code)]
-pub fn quantize(v: &[f32]) -> Vec<u8> {
-    let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
-    v.iter()
-        .map(|x| ((x / norm * 127.).round().clamp(-127., 127.) as i8) as u8)
-        .collect()
 }
 pub fn cosine(a: &[u8], b: &[u8]) -> f32 {
     if a.len() != b.len() || a.is_empty() {

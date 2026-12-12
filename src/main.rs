@@ -10,11 +10,13 @@ mod edits;
 mod events;
 mod fingerprint;
 mod media;
+mod net;
 mod places;
 mod ocr;
 mod scene;
 mod tools;
 mod organize;
+mod update;
 mod vocab;
 mod worker;
 use anyhow::{anyhow, Context, Result};
@@ -266,6 +268,8 @@ fn open(data: PathBuf, assets: PathBuf, cfg: config::Config, hidden: bool) -> Re
         config::background_priority();
         worker::run(w)
     });
+    let u = state.clone();
+    thread::spawn(move || update::run(u));
     let (tx, rx) = std::sync::mpsc::channel();
     {
         let st = state.clone();

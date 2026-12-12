@@ -3,7 +3,81 @@
 All notable changes to Tags. Versions follow [Semantic Versioning](https://semver.org); the
 version is set in `Cargo.toml` and shown in **Tags → About Tags**.
 
-## 0.0.2 (2026-12-10)
+## 0.0.3 (in progress, not released)
+
+### Updates install themselves
+- Tags checks GitHub for a new release a couple of minutes after it opens and then twice a day,
+  downloads the package for its system in the background (resuming if interrupted), checks it
+  against the release's SHA256SUMS.txt, unpacks it and test-runs the new program. It goes in
+  when Tags quits or restarts: a small script waits for Tags to exit, swaps the files, and puts
+  the old ones back if anything fails. A sidebar notice offers **Restart**; on a Mac, where
+  Tags keeps running with its window closed, it restarts quietly once the window has been
+  closed for two minutes. Settings › About shows the state, with **Check now** and an
+  **Update automatically** switch (on by default). Builds compiled from source never update;
+  neither does a copy Tags can't write to (it says so and links the release instead).
+- Tested on macOS end to end against a local test release: download, checksum, test run,
+  quiet restart, swap and relaunch; a tampered download is deleted and nothing changes; a swap
+  that fails half-way restores the old files. The Windows (PowerShell) and Linux installers
+  follow the same steps but haven't been run on those systems yet.
+
+### Smaller downloads, more formats
+- Remove background's model (224 MB) is no longer in the packages: the editor downloads it
+  from its pinned source the first time the tool is used, with progress and Stop, and checks
+  its SHA-256. Each package is about 220 MB smaller.
+- FFmpeg in the packages now includes dav1d (VideoLAN, BSD-2-Clause), so AV1 videos and AVIF
+  photos are read on every system; FFmpeg can't decode AV1 in software on its own.
+- HEIC photos on Windows and Linux are read whole: Tags used to take only the first 512-pixel
+  tile of a phone's tiled HEIC.
+- Videos: the AI now looks at one frame from each shot (shot changes are found from keyframes
+  in a fraction of a second), longest shots first, instead of only evenly spaced moments.
+  Fingerprints still use the even frames, so duplicate matching is unchanged.
+- Fixed: a very short video failed analysis when one sampled moment fell after its last
+  frame; moments that don't decode are now skipped.
+
+### Privacy wording
+- Tags now makes two kinds of connection, neither carrying anything about your library: the
+  update check and its download, and the one-time model download. "No network requests while
+  it runs" is gone from the site, README and film; they now say your photos, tags and names
+  never leave your computer, and the Privacy page lists the update check.
+
+### Build and checks
+- CI also runs Clippy (no warnings allowed; the 9 there were are fixed) and the end-to-end
+  smoke test on all three systems, with the models cached.
+- The FFmpeg build has its own workflow, run whenever `scripts/build_ffmpeg.sh` changes, so a
+  broken build shows up before a release; the Release workflow calls it.
+- Each release regenerates the crate licence list from `Cargo.lock` (cargo-about) and attaches
+  the dav1d source next to FFmpeg's.
+- GitHub Actions moved to versions that run on Node 24 (cache v5, upload-artifact v6,
+  download-artifact v7).
+- The film project's HyperFrames pin moved from 0.10.33 to 0.10.35 (check passes).
+
+### Website
+- No small capital labels above headings; pages open straight on their titles. "Free for Mac,
+  Windows and Linux" moved into the ticks under the home page buttons.
+- Features has a "The real app" gallery: screenshots of Tags itself, indexing the demo photos.
+- The version on the Download page and in the footers follows the latest GitHub release.
+- Fixed: when GitHub's API refused a request (it allows 60 an hour), every download button
+  turned into "Coming soon". Now only a missing release does that; otherwise the fixed
+  download links stay. The release is asked once per visit.
+
+### Releases
+- The Release workflow runs only by hand (Actions > Release > Run workflow), so pushing to
+  `main` never publishes a release.
+
+### Repository
+- README rewritten: banner, download table with direct links, new screenshots of the current
+  app (Library, search, viewer, editor), and the reference sections (measurements, command
+  line, project layout, vocabulary) folded away. Corrected: 567 labels in `src/vocab.rs`,
+  shortcuts for Windows and Linux, and the checks that actually run.
+- THIRD_PARTY.md rewritten as a grouped list (models, libraries, FFmpeg, data, optional
+  captions, website and film); `assets/bin` and `assets/models` READMEs describe `setup.sh`.
+- Removed: `scripts/package.py` and its unused `embed-assets` feature (replaced by the
+  `bundle_*.sh` scripts), `docs/VALIDATION.md` (out of date; CI and `smoke_test.py` cover it)
+  and the screenshots of the pre-0.0.1 interface. `about.toml` moved to `packaging/`.
+- Code: removed two unused functions (`fingerprint::quantize`, the AI text `query`), and the
+  build without AI (`--no-default-features`) compiles without warnings.
+
+## 0.0.2 (released 2026-12-11)
 
 A photo editor with on-device AI, search by the text in pictures, scene tags (indoors/outdoors,
 people/place/object photos), more detailed people tags, right-click menus, smooth zoom, Move to

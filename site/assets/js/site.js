@@ -86,22 +86,35 @@
     const card = $(`.dl-card.os[data-os="${os}"]`);
     if (card) { card.classList.add("here"); card.parentElement.prepend(card); }
   }
-  if ($(".dl-os")) {
-    fetch("https://api.github.com/repos/s41r4j/TAGS/releases/latest")
-      .then((r) => (r.ok ? r.json() : null))
+  /* The latest release, asked once per visit. null: GitHub didn't answer, so the default
+     links (releases/latest/download/...) stay; {none: true}: there is no release yet. */
+  const latestRelease = () => {
+    try { const c = sessionStorage.getItem("tags-release"); if (c) return Promise.resolve(JSON.parse(c)); } catch {}
+    return fetch("https://api.github.com/repos/s41r4j/TAGS/releases/latest")
+      .then((r) => (r.status === 404 ? { none: true } : r.ok ? r.json() : null))
       .then((rel) => {
-        const files = new Map((rel?.assets || []).map((a) => [a.name, a]));
-        $$("[data-file]").forEach((b) => {
-          const f = files.get(b.dataset.file);
-          if (f) b.href = f.browser_download_url;
-          else { b.href = "https://github.com/s41r4j/TAGS/releases"; b.classList.remove("primary"); b.lastChild.textContent = b.dataset.arch ? `${b.dataset.arch}: coming soon` : "Coming soon"; }
-        });
-        $$("[data-size]").forEach((e) => {
-          const f = files.get(e.dataset.size);
-          if (f) e.textContent = `${Math.round(f.size / 1048576)} MB`;
-        });
+        if (!rel) return null;
+        const keep = rel.none ? rel : { tag: rel.tag_name, assets: (rel.assets || []).map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url })) };
+        try { sessionStorage.setItem("tags-release", JSON.stringify(keep)); } catch {}
+        return keep;
       })
-      .catch(() => {});
+      .catch(() => null);
+  };
+  if ($(".dl-os") || $("[data-version]")) {
+    latestRelease().then((rel) => {
+      if (!rel) return;
+      if (rel.tag) $$("[data-version]").forEach((e) => (e.textContent = rel.tag.replace(/^v/, "")));
+      const files = new Map((rel.assets || []).map((a) => [a.name, a]));
+      $$("[data-file]").forEach((b) => {
+        const f = files.get(b.dataset.file);
+        if (f) b.href = f.url;
+        else if (rel.none) { b.href = "https://github.com/s41r4j/TAGS/releases"; b.classList.remove("primary"); b.lastChild.textContent = b.dataset.arch ? `${b.dataset.arch}: coming soon` : "Coming soon"; }
+      });
+      $$("[data-size]").forEach((e) => {
+        const f = files.get(e.dataset.size);
+        if (f) e.textContent = `${Math.round(f.size / 1048576)} MB`;
+      });
+    });
   }
 
   /* ---------- The hero's live search, and the feature cards drawn from the same data ---------- */

@@ -96,7 +96,7 @@ pub fn handle(st: &State, r: Req) -> Resp {
         };
         let response = match (get, path.as_str()) {
             (true, "/api/status") => {
-                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"data_dir":st.data,"version":env!("CARGO_PKG_VERSION"),"ai_assets":ai::available(&st.assets),"text":crate::ocr::counts(&c).map(|(read,total)|json!({"read":read,"total":total,"available":crate::ocr::available(&st.assets)})).unwrap_or_default(),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some()})
+                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"data_dir":st.data,"version":env!("CARGO_PKG_VERSION"),"ai_assets":ai::available(&st.assets),"text":crate::ocr::counts(&c).map(|(read,total)|json!({"read":read,"total":total,"available":crate::ocr::available(&st.assets)})).unwrap_or_default(),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some(),"update":crate::update::info()})
             }
             (true, "/api/config") => {
                 let mut v = serde_json::to_value(st.config())?;
@@ -655,6 +655,15 @@ pub fn handle(st: &State, r: Req) -> Resp {
                 crate::reveal(Path::new(p));
                 json!({"ok":true})
             }
+            (true, "/api/update") => json!(crate::update::info()),
+            (false, "/api/update/check") => {
+                crate::update::check_now();
+                json!({"ok":true})
+            }
+            (false, "/api/update/restart") => {
+                crate::update::restart(st)?;
+                json!({"ok":true})
+            }
             (true, "/api/autostart") => json!({"on": crate::autostart_on()}),
             (false, "/api/autostart") => {
                 crate::autostart(strv(&v, "action")?)?;
@@ -720,8 +729,8 @@ fn edit_route(st: &State, c: &rusqlite::Connection, u: &url::Url, path: &str, b:
         "/api/edit/save" => {
             let h = query(u, "hash");
             let ext = match (query(u, "ext").as_str(), b) {
-                ("jpg", b) if b.starts_with(&[0xFF, 0xD8]) => "jpg",
-                ("png", b) if b.starts_with(b"\x89PNG") => "png",
+                ("jpg", [0xFF, 0xD8, ..]) => "jpg",
+                ("png", [0x89, b'P', b'N', b'G', ..]) => "png",
                 _ => return Err(anyhow!("Expected a JPEG or PNG picture")),
             };
             crate::tools::decode(b).context("The edited picture couldn't be read back")?;

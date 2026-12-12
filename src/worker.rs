@@ -13,6 +13,8 @@ use std::{
 };
 use sysinfo::{Disks, System};
 use walkdir::WalkDir;
+/// A cache entry: when it was made, the library generation it reflects, and the value.
+pub type Cached<T> = Mutex<Option<(Instant, u64, std::sync::Arc<T>)>>;
 pub struct State {
     pub data: PathBuf,
     pub assets: PathBuf,
@@ -24,8 +26,8 @@ pub struct State {
     pub preview_cache: Mutex<std::collections::VecDeque<(String, Vec<u8>)>>,
     /// Short-lived caches for the hot read paths: library counters and tag counts.
     pub stats_cache: Mutex<Option<(Instant, Value)>>,
-    pub tag_cache: Mutex<Option<(Instant, u64, std::sync::Arc<Vec<(String, i64, bool)>>)>>,
-    pub people_cache: Mutex<Option<(Instant, u64, std::sync::Arc<Value>)>>,
+    pub tag_cache: Cached<Vec<(String, i64, bool)>>,
+    pub people_cache: Cached<Value>,
     /// Bumped whenever the worker commits library changes; caches compare against it.
     pub generation: std::sync::atomic::AtomicU64,
     /// Live view of the pipeline for the queue panel.

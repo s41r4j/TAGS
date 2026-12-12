@@ -5,18 +5,24 @@
 #   ./scripts/build_ffmpeg.sh TARGET [OUT_DIR]
 #
 # TARGET is macos-arm64 or linux-x64 / linux-arm64 (build on that system), or windows-x64
-# (cross-built on Linux with mingw-w64: apt install mingw-w64 nasm). Needs a C compiler and
-# make; x86-64 builds also need nasm. OUT_DIR (default dist/ffmpeg-TARGET) gets the two
-# programs. Tags only reads videos and saves frames as JPEG, so FFmpeg's own decoders are
-# all it needs: no external codec libraries are linked, and network protocols are left out.
+# (cross-built on Linux with mingw-w64). Needs a C compiler, make, meson and ninja; x86-64
+# builds also need nasm (Debian/Ubuntu: apt install meson ninja-build nasm zlib1g-dev, plus
+# mingw-w64 for Windows; macOS: brew install meson ninja). OUT_DIR (default
+# dist/ffmpeg-TARGET) gets the two programs. Tags only reads videos and pictures and saves
+# frames as JPEG. FFmpeg's own decoders cover nearly everything; the one library linked in is
+# dav1d (VideoLAN, BSD-2-Clause) for AV1, which FFmpeg can't decode in software by itself.
+# Network protocols are left out.
 #
-# The exact source is the tarball below; the Release workflow attaches it, and this script,
-# to every GitHub release, as the LGPL asks.
+# The exact sources are the tarballs below; the Release workflow attaches them, and this
+# script, to every GitHub release, as the LGPL asks.
 set -euo pipefail
 
 VERSION=9.0.3
 SHA256=ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da
 URL="https://ffmpeg.org/releases/ffmpeg-$VERSION.tar.xz"
+DAV1D_VERSION=1.5.5
+DAV1D_SHA256=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
+DAV1D_URL="https://downloads.videolan.org/pub/videolan/dav1d/$DAV1D_VERSION/dav1d-$DAV1D_VERSION.tar.xz"
 
 TARGET="${1:?usage: build_ffmpeg.sh macos-arm64|linux-x64|linux-arm64|windows-x64 [OUT_DIR]}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,10 +34,26 @@ jobs() { getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null 
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-TARBALL="${FFMPEG_TARBALL:-$WORK/ffmpeg-$VERSION.tar.xz}"
-[ -f "$TARBALL" ] || curl -fsSL --retry 3 -o "$TARBALL" "$URL"
-[ "$(sha256 "$TARBALL")" = "$SHA256" ] || { echo "ffmpeg-$VERSION.tar.xz: checksum mismatch" >&2; exit 1; }
-tar -xJf "$TARBALL" -C "$WORK"
+# get URL SHA256 [LOCAL]: download (or take LOCAL), check, unpack into $WORK.
+get() {
+  local file="${3:-$WORK/$(basename "$1")}"
+  [ -f "$file" ] || curl -fsSL --retry 3 -o "$file" "$1"
+  [ "$(sha256 "$file")" = "$2" ] || { echo "$(basename "$1"): checksum mismatch" >&2; exit 1; }
+  tar -xJf "$file" -C "$WORK"
+}
+get "$URL" "$SHA256" "${FFMPEG_TARBALL:-}"
+get "$DAV1D_URL" "$DAV1D_SHA256" "${DAV1D_TARBALL:-}"
+[ "$TARGET" = macos-arm64 ] && export MACOSX_DEPLOYMENT_TARGET=11.0
+
+# dav1d, as a static library FFmpeg links in.
+PREFIX="$WORK/prefix"
+MESON=(--prefix="$PREFIX" --libdir=lib --default-library=static --buildtype=release
+  -Denable_tools=false -Denable_examples=false -Denable_tests=false -Denable_docs=false)
+[ "$TARGET" = windows-x64 ] && MESON+=(--cross-file="$WORK/dav1d-$DAV1D_VERSION/package/crossfiles/x86_64-w64-mingw32.meson")
+(cd "$WORK/dav1d-$DAV1D_VERSION" && meson setup build "${MESON[@]}" >"$WORK/dav1d.log" 2>&1 \
+  && ninja -C build install >>"$WORK/dav1d.log" 2>&1) || { tail -40 "$WORK/dav1d.log"; exit 1; }
+export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+
 cd "$WORK/ffmpeg-$VERSION"
 
 # Shared by every target. --disable-autodetect keeps out anything the build machine happens
@@ -39,6 +61,7 @@ cd "$WORK/ffmpeg-$VERSION"
 FLAGS=(
   --disable-shared --enable-static --disable-debug --disable-doc
   --disable-ffplay --disable-network --disable-autodetect
+  --enable-libdav1d --pkg-config=pkg-config --pkg-config-flags=--static
 )
 EXE=""
 case "$TARGET" in
@@ -66,6 +89,7 @@ case "$TARGET" in
   *) strip "$OUT"/ffmpeg "$OUT"/ffprobe ;;
 esac
 printf '%s\n' "FFmpeg $VERSION, built by scripts/build_ffmpeg.sh for $TARGET" \
-  "Source: $URL (SHA-256 $SHA256)" "Configure: ${FLAGS[*]}" >"$OUT/BUILD.txt"
-echo "Built $OUT (FFmpeg $VERSION, LGPL 2.1 or later)"
+  "Source: $URL (SHA-256 $SHA256)" "Configure: ${FLAGS[*]}" \
+  "With dav1d $DAV1D_VERSION (BSD-2-Clause), static: $DAV1D_URL (SHA-256 $DAV1D_SHA256)" >"$OUT/BUILD.txt"
+echo "Built $OUT (FFmpeg $VERSION with dav1d $DAV1D_VERSION, LGPL 2.1 or later)"
 ls -la "$OUT"

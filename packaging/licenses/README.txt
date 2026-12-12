@@ -13,16 +13,23 @@ General Public License version 2.1 or later: FFmpeg-LGPL-2.1.txt.
 
 Tags runs ffmpeg and ffprobe as separate programs to read videos. They were built from the
 unmodified official source release, without GPL or non-free components and without network
-support, by scripts/build_ffmpeg.sh in the Tags repository:
+support, by scripts/build_ffmpeg.sh in the Tags repository. They include dav1d (below), for
+AV1 videos and pictures:
 
   Source:     https://ffmpeg.org/releases/ffmpeg-9.0.3.tar.xz
   SHA-256:    ca9648b3add91f598ae8fecdddc18d8e58adc210efff22fd14a3ed39664aa7da
   Configure:  --disable-shared --enable-static --disable-debug --disable-doc
               --disable-ffplay --disable-network --disable-autodetect
+              --enable-libdav1d --pkg-config=pkg-config --pkg-config-flags=--static
               plus, per system: --enable-pthreads --enable-zlib (macOS, Linux) or
               --enable-w32threads (Windows); assets/bin/BUILD.txt has the exact line.
 
-The same source tarball and build script are attached to every Tags release at
+dav1d 1.5.5 by VideoLAN and the dav1d authors, https://code.videolan.org/videolan/dav1d,
+BSD 2-Clause: dav1d-LICENSE.txt. Linked into ffmpeg and ffprobe as a static library, built
+from https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
+(SHA-256 ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e).
+
+The same source tarballs and build script are attached to every Tags release at
 https://github.com/s41r4j/TAGS/releases. You may replace ffmpeg and ffprobe in
 assets/bin with your own build of FFmpeg.
 
@@ -38,7 +45,8 @@ AI models (in assets/models)
 - Real-ESRGAN General x4v3 (Xintao Wang et al.), BSD 3-Clause: Real-ESRGAN-LICENSE.txt.
   ONNX export by Qualcomm AI Hub Models (BSD 3-Clause).
 - BiRefNet-lite (Peng Zheng et al.), MIT: BiRefNet-LICENSE.txt.
-  ONNX export by onnx-community (MIT).
+  ONNX export by onnx-community (MIT). Downloaded into the data folder the first time
+  Remove background is used, rather than shipped.
 
 
 Libraries

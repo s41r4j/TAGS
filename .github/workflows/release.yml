@@ -1,28 +1,15 @@
 # Builds Tags for every system with its AI models, checks each package end to end
 # (scripts/smoke_test.py) and publishes them on GitHub Releases as v<version in Cargo.toml>.
 #
-# Runs on every push to main that changes the app, and by hand (Actions > Release > Run).
-# A new version in Cargo.toml makes a new release; otherwise the release of the current
-# version gets the new packages, so the website's links always give the latest build:
+# Runs only by hand: Actions > Release > Run workflow, on main. If a release for the
+# version in Cargo.toml exists, its files are replaced; otherwise a new release is made.
+# The website's links always give the latest release:
 #   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-macos-arm64.zip
 #   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-windows-x64.zip
 #   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-x64.tar.gz
 #   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-arm64.tar.gz
 name: Release
 on:
-  push:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "ui/**"
-      - "assets/**"
-      - "scripts/**"
-      - "packaging/**"
-      - "build.rs"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "THIRD_PARTY.md"
-      - ".github/workflows/release.yml"
   workflow_dispatch:
 permissions:
   contents: write
@@ -30,41 +17,28 @@ concurrency:
   group: release
   cancel-in-progress: false
 jobs:
-  # The packages ship FFmpeg built from the official source under the LGPL
+  # The packages ship FFmpeg built from the official source under the LGPL, with dav1d
   # (scripts/build_ffmpeg.sh), not the developer downloads in setup.sh.
   ffmpeg:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: macos-arm64, os: macos-latest }
-          - { target: windows-x64, os: ubuntu-22.04 }
-          - { target: linux-x64, os: ubuntu-22.04 }
-          - { target: linux-arm64, os: ubuntu-22.04-arm }
-    runs-on: ${{ matrix.os }}
+    uses: ./.github/workflows/ffmpeg.yml
+
+  # Licence notices for every Rust crate inside, made fresh from Cargo.lock for each release.
+  licenses:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - id: cache
-        uses: actions/cache@v4
+      - uses: taiki-e/install-action@v2
         with:
-          path: ffmpeg-out
-          key: ffmpeg-${{ matrix.target }}-${{ hashFiles('scripts/build_ffmpeg.sh') }}
-      - name: Build tools
-        if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y nasm zlib1g-dev ${{ matrix.target == 'windows-x64' && 'mingw-w64' || '' }}
-      - name: Build FFmpeg (LGPL)
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: ./scripts/build_ffmpeg.sh ${{ matrix.target }} ffmpeg-out
-      - uses: actions/upload-artifact@v4
+          tool: cargo-about@0.9
+      - run: cargo about generate --locked -c packaging/about.toml -o packaging/licenses/Rust-crates.txt packaging/about.hbs
+      - uses: actions/upload-artifact@v6
         with:
-          name: ffmpeg-${{ matrix.target }}
-          path: ffmpeg-out
+          name: rust-crates
+          path: packaging/licenses/Rust-crates.txt
           retention-days: 3
 
   build:
-    needs: ffmpeg
+    needs: [ffmpeg, licenses]
     strategy:
       fail-fast: false
       matrix:
@@ -85,16 +59,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Models and runtime (pinned, SHA-256 checked)
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             assets/models
             assets/bin
           key: assets-${{ matrix.name }}-${{ hashFiles('scripts/setup.sh') }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: ffmpeg-${{ matrix.ff }}
           path: ffmpeg-in
+      - uses: actions/download-artifact@v7
+        with:
+          name: rust-crates
+          path: packaging/licenses
       - run: TAGS_FFMPEG_DIR=ffmpeg-in ./scripts/setup.sh
       - name: Build and package
         run: |
@@ -119,7 +97,7 @@ jobs:
           else
             python scripts/smoke_test.py --exe "$EXE" --assets "$ASSETS"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.name }}
           path: dist/${{ matrix.file }}
@@ -132,17 +110,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: out
           pattern: Tags-*
           merge-multiple: true
-      - name: Add the FFmpeg source, as its licence asks
+      - name: Add the FFmpeg and dav1d sources, as their licences ask
         run: |
           VER=$(sed -n 's/^VERSION=//p' scripts/build_ffmpeg.sh)
           SUM=$(sed -n 's/^SHA256=//p' scripts/build_ffmpeg.sh)
           curl -fsSL --retry 3 -o "out/ffmpeg-$VER.tar.xz" "https://ffmpeg.org/releases/ffmpeg-$VER.tar.xz"
           echo "$SUM  out/ffmpeg-$VER.tar.xz" | sha256sum -c
+          DV=$(sed -n 's/^DAV1D_VERSION=//p' scripts/build_ffmpeg.sh)
+          DSUM=$(sed -n 's/^DAV1D_SHA256=//p' scripts/build_ffmpeg.sh)
+          curl -fsSL --retry 3 -o "out/dav1d-$DV.tar.xz" "https://downloads.videolan.org/pub/videolan/dav1d/$DV/dav1d-$DV.tar.xz"
+          echo "$DSUM  out/dav1d-$DV.tar.xz" | sha256sum -c
           cp scripts/build_ffmpeg.sh out/
           cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Publish
@@ -151,6 +133,7 @@ jobs:
         run: |
           V="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           FFV=$(sed -n 's/^VERSION=//p' scripts/build_ffmpeg.sh)
+          DV=$(sed -n 's/^DAV1D_VERSION=//p' scripts/build_ffmpeg.sh)
           cat > notes.md <<EOF
           Tags for **macOS** (Apple Silicon), **Windows** (x64) and **Linux** (x64 and arm64), each with its AI models inside.
 
@@ -165,7 +148,9 @@ jobs:
 
           Built from commit ${GITHUB_SHA::7}. What's new: [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md). Checksums: SHA256SUMS.txt.
 
-          Each package includes FFmpeg ${FFV}, built under the LGPL 2.1 by \`scripts/build_ffmpeg.sh\` from the unmodified source attached here (ffmpeg-${FFV}.tar.xz). Licences for everything inside are in the package's \`licenses\` folder.
+          Each package includes FFmpeg ${FFV} with dav1d ${DV}, built under the LGPL 2.1 by \`scripts/build_ffmpeg.sh\` from the unmodified sources attached here (ffmpeg-${FFV}.tar.xz, dav1d-${DV}.tar.xz). Licences for everything inside are in the package's \`licenses\` folder.
+
+          Tags 0.0.3 and later update themselves: they download a new release in the background, check it against SHA256SUMS.txt and install it when Tags restarts.
           EOF
           if gh release view "$V" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$V" -f sha="$GITHUB_SHA" -F force=true >/dev/null

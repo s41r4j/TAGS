@@ -1,0 +1,591 @@
+//! Automatic updates from GitHub Releases.
+//!
+//! A couple of minutes after launch, then twice a day (or when you click Check now), Tags asks
+//! GitHub for the latest release. If it is newer, the package for this system is downloaded in
+//! the background, checked against the release's SHA256SUMS.txt, unpacked, and its program is
+//! test-run. It goes in when Tags quits or restarts: a small script waits for Tags to exit,
+//! moves the old files aside, moves the new ones in, and puts the old ones back if anything
+//! fails. On a Mac, where Tags keeps running with its window closed, a ready update is
+//! installed by restarting Tags quietly once the window has been closed for a while.
+//!
+//! Only packaged builds update themselves: the bundle scripts write a `PACKAGE` file naming the
+//! release file to fetch. A build run with cargo never does, and neither does one started with
+//! `TAGS_NO_UPDATE` set. The requests carry nothing about the library.
+use crate::{config, net, worker::State};
+use anyhow::{anyhow, Context, Result};
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+const LATEST: &str = "https://api.github.com/repos/s41r4j/TAGS/releases/latest";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const FIRST_CHECK: Duration = Duration::from_secs(120);
+const EVERY: Duration = Duration::from_secs(12 * 3600);
+const RETRY: Duration = Duration::from_secs(3600);
+/// How long the window must have been closed before a ready update restarts Tags by itself.
+const IDLE_BEFORE_RESTART: Duration = Duration::from_secs(120);
+
+/// What Settings shows.
+#[derive(Clone, Serialize)]
+pub struct Info {
+    /// dev (not a package), off (TAGS_NO_UPDATE), idle, checking, current, available (newer,
+    /// but Tags can't replace itself where it is), downloading, preparing, ready, error.
+    pub state: &'static str,
+    pub version: &'static str,
+    pub latest: Option<String>,
+    pub done: u64,
+    pub total: u64,
+    /// Unix time of the last answer from GitHub.
+    pub checked: Option<i64>,
+    pub message: Option<String>,
+    /// The release page.
+    pub page: Option<String>,
+    /// Set when this launch is the first of a version an update installed.
+    pub updated: bool,
+}
+static INFO: Mutex<Info> = Mutex::new(Info {
+    state: "idle",
+    version: VERSION,
+    latest: None,
+    done: 0,
+    total: 0,
+    checked: None,
+    message: None,
+    page: None,
+    updated: false,
+});
+static CHECK_NOW: AtomicBool = AtomicBool::new(false);
+static RELAUNCH: AtomicBool = AtomicBool::new(false);
+static RELAUNCH_HIDDEN: AtomicBool = AtomicBool::new(false);
+/// Whether the window is on screen (kept by app.rs).
+pub static WINDOW_SHOWN: AtomicBool = AtomicBool::new(true);
+static READY: Mutex<Option<Staged>> = Mutex::new(None);
+
+/// Debug builds only: `TAGS_UPDATE_URL` points the check at a test release and shortens the
+/// waits, so the whole update can be tried without publishing anything.
+fn test_url() -> Option<String> {
+    if cfg!(debug_assertions) {
+        std::env::var("TAGS_UPDATE_URL").ok()
+    } else {
+        None
+    }
+}
+fn wait(d: Duration) -> Duration {
+    if test_url().is_some() {
+        Duration::from_secs(3)
+    } else {
+        d
+    }
+}
+
+fn set(f: impl FnOnce(&mut Info)) {
+    f(&mut INFO.lock().unwrap_or_else(|e| e.into_inner()))
+}
+pub fn info() -> Info {
+    INFO.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+pub fn check_now() {
+    CHECK_NOW.store(true, Ordering::Relaxed);
+}
+/// Quit, install the ready update and open the new version.
+pub fn restart(st: &State) -> Result<()> {
+    if READY.lock().unwrap().is_none() {
+        return Err(anyhow!("No update is ready"));
+    }
+    RELAUNCH.store(true, Ordering::Relaxed);
+    st.stopping.store(true, Ordering::Relaxed);
+    if let Some(f) = st.on_quit.get() {
+        f()
+    }
+    Ok(())
+}
+
+/// The installed package: which release file it came from, and what an update replaces.
+struct Package {
+    asset: String,
+    /// Tags.app on a Mac; the folder holding the program elsewhere.
+    root: PathBuf,
+}
+fn package() -> Option<Package> {
+    let exe = std::env::current_exe().ok()?;
+    let exe = exe.canonicalize().unwrap_or(exe);
+    let dir = exe.parent()?;
+    let (marker, root) = if cfg!(target_os = "macos") {
+        let contents = dir.parent()?;
+        (contents.join("Resources/PACKAGE"), contents.parent()?.to_path_buf())
+    } else {
+        (dir.join("PACKAGE"), dir.to_path_buf())
+    };
+    let asset = fs::read_to_string(marker).ok()?.trim().to_string();
+    (!asset.is_empty()).then_some(Package { asset, root })
+}
+fn writable(dir: &Path) -> bool {
+    tempfile::Builder::new().prefix(".tags-write-check").tempfile_in(dir).is_ok()
+}
+/// Why Tags can't replace itself where it is, if it can't.
+fn blocked(p: &Package) -> Option<String> {
+    let s = p.root.to_string_lossy();
+    if s.contains("/AppTranslocation/") {
+        return Some("Move Tags to your Applications folder, and it will update itself.".into());
+    }
+    let parent = p.root.parent()?;
+    let ok = if cfg!(target_os = "macos") { writable(parent) && writable(&p.root) } else { writable(&p.root) };
+    (!ok).then(|| format!("Tags can't write to {}, so it can't update itself there.", p.root.display()))
+}
+/// Where a download is unpacked: on the same disk as the installed files, so swapping them is
+/// a quick rename.
+fn staging(data: &Path, p: &Package) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        let parent = p.root.parent().unwrap_or(&p.root);
+        if same_disk(data, parent) {
+            data.join("update")
+        } else {
+            parent.join(".tags-update")
+        }
+    } else {
+        p.root.join(".update")
+    }
+}
+#[cfg(unix)]
+fn same_disk(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    matches!((fs::metadata(a), fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev())
+}
+#[cfg(not(unix))]
+fn same_disk(_: &Path, _: &Path) -> bool {
+    false
+}
+
+fn parse(v: &str) -> Vec<u64> {
+    v.trim().trim_start_matches('v').split('.').map_while(|p| p.parse().ok()).collect()
+}
+fn newer(tag: &str, than: &str) -> bool {
+    let (a, b) = (parse(tag), parse(than));
+    !a.is_empty() && a > b
+}
+
+/// A new version unpacked, tested and waiting to go in.
+struct Staged {
+    version: String,
+    /// (new file or folder, where it goes)
+    pairs: Vec<(PathBuf, PathBuf)>,
+    /// Where the replaced files wait until the swap has worked.
+    old: PathBuf,
+    /// Removed once the update is in.
+    cleanup: PathBuf,
+    root: PathBuf,
+    exe: PathBuf,
+}
+
+/// The update thread.
+pub fn run(st: Arc<State>) {
+    config::background_priority();
+    let Some(pkg) = package() else {
+        set(|i| i.state = "dev");
+        return;
+    };
+    if std::env::var_os("TAGS_NO_UPDATE").is_some() {
+        set(|i| i.state = "off");
+        return;
+    }
+    let stage = staging(&st.data, &pkg);
+    let log = st.data.join("update").join("install.log");
+    // The result of the last install, and anything a stopped one left behind.
+    if let Ok(s) = fs::read_to_string(&log) {
+        let s = s.trim();
+        if s == format!("ok {VERSION}") {
+            set(|i| i.updated = true);
+        } else if let Some(rest) = s.strip_prefix("failed ") {
+            set(|i| i.message = Some(format!("The last update couldn't be installed ({rest}). Tags will try again.")));
+        }
+        let _ = fs::remove_file(&log);
+    }
+    for d in ["new", "old"] {
+        let _ = fs::remove_dir_all(stage.join(d));
+    }
+    let blocked = blocked(&pkg);
+    let mut next = Instant::now() + wait(FIRST_CHECK);
+    let mut hidden_since: Option<Instant> = None;
+    while !st.stopping.load(Ordering::Relaxed) {
+        thread::sleep(Duration::from_secs(1));
+        let auto = st.config().auto_update;
+        let asked = CHECK_NOW.swap(false, Ordering::Relaxed);
+        if asked || (auto && Instant::now() >= next) {
+            match check(&st, &pkg, &stage, blocked.as_deref()) {
+                Ok(()) => next = Instant::now() + EVERY,
+                Err(e) => {
+                    let msg = e.to_string();
+                    set(|i| {
+                        i.state = if READY.lock().unwrap().is_some() { "ready" } else { "error" };
+                        i.message = (msg != "Stopped").then_some(msg);
+                    });
+                    next = Instant::now() + RETRY;
+                }
+            }
+        }
+        // A Mac keeps Tags running with no window: install a ready update by restarting quietly.
+        let ready = READY.lock().unwrap().is_some();
+        if ready && auto && cfg!(target_os = "macos") && !WINDOW_SHOWN.load(Ordering::Relaxed) {
+            let since = *hidden_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= wait(IDLE_BEFORE_RESTART) {
+                RELAUNCH.store(true, Ordering::Relaxed);
+                RELAUNCH_HIDDEN.store(true, Ordering::Relaxed);
+                st.stopping.store(true, Ordering::Relaxed);
+                if let Some(f) = st.on_quit.get() {
+                    f()
+                }
+                return;
+            }
+        } else {
+            hidden_since = None;
+        }
+    }
+}
+
+fn check(st: &State, pkg: &Package, stage: &Path, blocked: Option<&str>) -> Result<()> {
+    set(|i| {
+        i.state = "checking";
+        i.message = None;
+    });
+    let url = test_url().unwrap_or_else(|| LATEST.to_string());
+    let rel: Value = match net::agent().get(&url).set("Accept", "application/vnd.github+json").call() {
+        Ok(r) => r.into_json()?,
+        // No release yet.
+        Err(ureq::Error::Status(404, _)) => {
+            set(|i| {
+                i.state = "current";
+                i.checked = Some(chrono::Utc::now().timestamp());
+            });
+            return Ok(());
+        }
+        Err(ureq::Error::Status(code, _)) => return Err(anyhow!("GitHub answered {code}; Tags will try again later.")),
+        Err(_) => return Err(anyhow!("Couldn't reach GitHub; Tags will try again later.")),
+    };
+    let tag = rel["tag_name"].as_str().context("GitHub's answer had no version")?.to_string();
+    let page = rel["html_url"].as_str().map(str::to_string);
+    set(|i| {
+        i.checked = Some(chrono::Utc::now().timestamp());
+        i.latest = Some(tag.clone());
+        i.page = page.clone();
+    });
+    if !newer(&tag, VERSION) {
+        set(|i| i.state = "current");
+        return Ok(());
+    }
+    if READY.lock().unwrap().as_ref().is_some_and(|s| s.version == tag) {
+        set(|i| i.state = "ready");
+        return Ok(());
+    }
+    if let Some(why) = blocked {
+        set(|i| {
+            i.state = "available";
+            i.message = Some(why.to_string());
+        });
+        return Ok(());
+    }
+    let assets = rel["assets"].as_array().cloned().unwrap_or_default();
+    let find = |name: &str| assets.iter().find(|a| a["name"].as_str() == Some(name));
+    let Some(asset) = find(&pkg.asset) else {
+        set(|i| {
+            i.state = "current";
+            i.message = Some(format!("{tag} has no download for this system yet."));
+        });
+        return Ok(());
+    };
+    let url = asset["browser_download_url"].as_str().context("No download address")?;
+    let sums_url = find("SHA256SUMS.txt")
+        .and_then(|a| a["browser_download_url"].as_str())
+        .context("The release has no checksums, so it can't be checked")?;
+    let sums = net::agent().get(sums_url).call()?.into_string()?;
+    let want = sums
+        .lines()
+        .filter_map(|l| l.split_once(char::is_whitespace))
+        .find(|(_, name)| name.trim().trim_start_matches('*') == pkg.asset)
+        .map(|(h, _)| h.trim().to_string())
+        .context("The release's checksums don't list this system's download")?;
+
+    fs::create_dir_all(stage)?;
+    let file = stage.join(format!("{tag}-{}", pkg.asset));
+    set(|i| {
+        i.state = "downloading";
+        i.done = 0;
+        i.total = asset["size"].as_u64().unwrap_or(0);
+    });
+    net::download(url, &file, Some(&want), |done, total| {
+        set(|i| {
+            i.done = done;
+            if total > 0 {
+                i.total = total;
+            }
+        });
+        !st.stopping.load(Ordering::Relaxed)
+    })?;
+
+    set(|i| i.state = "preparing");
+    let staged = unpack(&file, &tag, pkg, stage)?;
+    let _ = fs::remove_file(&file);
+    *READY.lock().unwrap() = Some(staged);
+    set(|i| i.state = "ready");
+    Ok(())
+}
+
+/// Unpack the download, check it is a whole package of the same kind, and run its program once.
+fn unpack(file: &Path, tag: &str, pkg: &Package, stage: &Path) -> Result<Staged> {
+    let new = stage.join("new");
+    let _ = fs::remove_dir_all(&new);
+    fs::create_dir_all(&new)?;
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = config::command("ditto");
+        c.args(["-x", "-k"]).arg(file).arg(&new);
+        c
+    } else if cfg!(windows) {
+        // Windows' own tar (bsdtar) reads zip files; another tar earlier on PATH may not.
+        let sys = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let mut c = config::command(sys.join("System32").join("tar.exe"));
+        c.arg("-xf").arg(file).arg("-C").arg(&new);
+        c
+    } else {
+        let mut c = config::command("tar");
+        c.arg("-xzf").arg(file).arg("-C").arg(&new);
+        c
+    };
+    let out = cmd.output().context("Couldn't unpack the update")?;
+    if !out.status.success() {
+        return Err(anyhow!("Couldn't unpack the update: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let stem = pkg.asset.trim_end_matches(".zip").trim_end_matches(".tar.gz");
+    let (root, marker, exe) = if cfg!(target_os = "macos") {
+        let app = new.join("Tags.app");
+        (app.clone(), app.join("Contents/Resources/PACKAGE"), app.join("Contents/MacOS/tags"))
+    } else {
+        let dir = new.join(stem);
+        let exe = dir.join(if cfg!(windows) { "Tags.exe" } else { "tags" });
+        (dir.clone(), dir.join("PACKAGE"), exe)
+    };
+    if fs::read_to_string(&marker).map(|s| s.trim().to_string()).ok().as_deref() != Some(pkg.asset.as_str()) {
+        return Err(anyhow!("The download isn't a Tags package for this system"));
+    }
+    // The new program must start and report the version it claims.
+    let mut c = config::command(&exe);
+    c.arg("--version").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+    let mut child = c.spawn().context("The new version didn't start")?;
+    use wait_timeout::ChildExt;
+    let status = child.wait_timeout(Duration::from_secs(30))?;
+    if status.is_none() {
+        let _ = child.kill();
+        return Err(anyhow!("The new version didn't start"));
+    }
+    let mut said = String::new();
+    if let Some(mut o) = child.stdout.take() {
+        use std::io::Read;
+        let _ = o.read_to_string(&mut said);
+    }
+    let want = tag.trim_start_matches('v');
+    if !said.split_whitespace().any(|w| w == want) {
+        return Err(anyhow!("The new version reported {:?}, not {want}", said.trim()));
+    }
+    let pairs = if cfg!(target_os = "macos") {
+        vec![(root, pkg.root.clone())]
+    } else {
+        let mut v = vec![];
+        for e in fs::read_dir(&root)? {
+            let e = e?;
+            v.push((e.path(), pkg.root.join(e.file_name())));
+        }
+        v
+    };
+    let installed_exe = if cfg!(target_os = "macos") {
+        pkg.root.clone()
+    } else {
+        pkg.root.join(exe.file_name().unwrap())
+    };
+    Ok(Staged {
+        version: tag.to_string(),
+        pairs,
+        old: stage.join("old"),
+        cleanup: if cfg!(target_os = "macos") { new } else { stage.to_path_buf() },
+        root: pkg.root.clone(),
+        exe: installed_exe,
+    })
+}
+
+/// Called as Tags exits: start the script that installs a ready update.
+pub fn install_on_exit(data: &Path) {
+    let Some(s) = READY.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+        return;
+    };
+    let dir = data.join("update");
+    let relaunch = RELAUNCH.load(Ordering::Relaxed);
+    let hidden = RELAUNCH_HIDDEN.load(Ordering::Relaxed);
+    if let Err(e) = fs::create_dir_all(&dir).map_err(anyhow::Error::from).and_then(|_| installer(&s, &dir, relaunch, hidden)) {
+        eprintln!("Couldn't start the update: {e}");
+    }
+}
+
+#[cfg(unix)]
+fn installer(s: &Staged, dir: &Path, relaunch: bool, hidden: bool) -> Result<()> {
+    let q = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', "'\\''"));
+    let mut steps = String::new();
+    for (i, (new, dst)) in s.pairs.iter().enumerate() {
+        let name = dst.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| format!("item{i}"));
+        steps.push_str(&format!("  step {} {} {} &&\n", q(new), q(dst), q(Path::new(&name))));
+    }
+    let args = if hidden { " --hidden" } else { "" };
+    let open = if !relaunch {
+        String::new()
+    } else if cfg!(target_os = "macos") {
+        format!("open {}{}\n", q(&s.root), if hidden { " --args --hidden" } else { "" })
+    } else {
+        format!("nohup {}{args} >/dev/null 2>&1 &\n", q(&s.exe))
+    };
+    let script = format!(
+        r#"#!/bin/sh
+# Installs a Tags update once Tags has quit. Written by Tags (src/update.rs).
+PID={pid}
+OLD={old}
+LOG={log}
+TAB=$(printf '\t')
+i=0
+while kill -0 "$PID" 2>/dev/null; do
+  i=$((i+1)); [ $i -gt 600 ] && {{ echo "failed {ver}: Tags didn't quit" > "$LOG"; exit 1; }}
+  sleep 0.2
+done
+rm -rf "$OLD" && mkdir -p "$OLD" || exit 1
+: > "$OLD/.swapped"
+step() {{
+  if [ -e "$2" ] || [ -L "$2" ]; then mv "$2" "$OLD/$3" || return 1; fi
+  printf '%s\t%s\n' "$2" "$3" >> "$OLD/.swapped"
+  mv "$1" "$2"
+}}
+restore() {{
+  while IFS="$TAB" read -r dst name; do
+    rm -rf "$dst"
+    if [ -e "$OLD/$name" ] || [ -L "$OLD/$name" ]; then mv "$OLD/$name" "$dst"; fi
+  done < "$OLD/.swapped"
+}}
+if
+{steps}  true
+then
+  echo "ok {ver}" > "$LOG"
+  rm -rf "$OLD" {cleanup}
+else
+  restore
+  echo "failed {ver}: the files couldn't be replaced" > "$LOG"
+fi
+{open}"#,
+        pid = std::process::id(),
+        old = q(&s.old),
+        log = q(&dir.join("install.log")),
+        ver = s.version.trim_start_matches('v'),
+        cleanup = q(&s.cleanup),
+    );
+    let path = dir.join("install.sh");
+    fs::write(&path, script)?;
+    let mut c = std::process::Command::new("/bin/sh");
+    c.arg(&path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    {
+        use std::os::unix::process::CommandExt;
+        // Its own session, so it outlives Tags and the terminal Tags may have started from.
+        unsafe {
+            c.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+    }
+    c.spawn()?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn installer(s: &Staged, dir: &Path, relaunch: bool, hidden: bool) -> Result<()> {
+    let q = |p: &Path| format!("'{}'", p.to_string_lossy().replace('\'', "''"));
+    let mut steps = String::new();
+    for (i, (new, dst)) in s.pairs.iter().enumerate() {
+        let name = dst.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| format!("item{i}"));
+        steps.push_str(&format!("  Step {} {} {}\n", q(new), q(dst), q(Path::new(&name))));
+    }
+    let open = if relaunch {
+        format!(
+            "Start-Process -FilePath {}{}\n",
+            q(&s.exe),
+            if hidden { " -ArgumentList '--hidden'" } else { "" }
+        )
+    } else {
+        String::new()
+    };
+    let script = format!(
+        r#"# Installs a Tags update once Tags has quit. Written by Tags (src/update.rs).
+$ErrorActionPreference = 'Stop'
+$old = {old}
+$log = {log}
+Wait-Process -Id {pid} -Timeout 120 -ErrorAction SilentlyContinue
+if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ "failed {ver}: Tags didn't quit" | Set-Content -LiteralPath $log; exit 1 }}
+Start-Sleep -Milliseconds 500
+if (Test-Path -LiteralPath $old) {{ Remove-Item -LiteralPath $old -Recurse -Force }}
+New-Item -ItemType Directory -Force -Path $old | Out-Null
+$swapped = New-Object System.Collections.ArrayList
+function Retry([scriptblock]$f) {{
+  for ($i = 0; ; $i++) {{ try {{ & $f; return }} catch {{ if ($i -ge 20) {{ throw }}; Start-Sleep -Milliseconds 500 }} }}
+}}
+function Step($new, $dst, $name) {{
+  if (Test-Path -LiteralPath $dst) {{ Retry {{ Move-Item -LiteralPath $dst -Destination (Join-Path $old $name) }} }}
+  [void]$swapped.Add(@($dst, $name))
+  Retry {{ Move-Item -LiteralPath $new -Destination $dst }}
+}}
+try {{
+{steps}  "ok {ver}" | Set-Content -LiteralPath $log
+  Remove-Item -LiteralPath {cleanup} -Recurse -Force -ErrorAction SilentlyContinue
+}} catch {{
+  for ($i = $swapped.Count - 1; $i -ge 0; $i--) {{
+    $dst = $swapped[$i][0]; $name = $swapped[$i][1]
+    if (Test-Path -LiteralPath $dst) {{ Remove-Item -LiteralPath $dst -Recurse -Force -ErrorAction SilentlyContinue }}
+    $o = Join-Path $old $name
+    if (Test-Path -LiteralPath $o) {{ Move-Item -LiteralPath $o -Destination $dst -ErrorAction SilentlyContinue }}
+  }}
+  "failed {ver}: $($_.Exception.Message)" | Set-Content -LiteralPath $log
+}}
+{open}"#,
+        pid = std::process::id(),
+        old = q(&s.old),
+        log = q(&dir.join("install.log")),
+        ver = s.version.trim_start_matches('v'),
+        cleanup = q(&s.cleanup),
+    );
+    let path = dir.join("install.ps1");
+    fs::write(&path, script)?;
+    config::command("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+        .arg(&path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn versions() {
+        assert!(newer("v0.0.4", "0.0.3"));
+        assert!(newer("v0.1.0", "0.0.9"));
+        assert!(newer("v1.0", "0.9.9"));
+        assert!(!newer("v0.0.3", "0.0.3"));
+        assert!(!newer("v0.0.2", "0.0.3"));
+        assert!(!newer("latest", "0.0.3"));
+    }
+}

@@ -22,14 +22,18 @@ OUT="dist/$NAME"
 rm -rf "$OUT" "dist/$NAME.tar.gz"
 mkdir -p "$OUT"
 cp target/release/tags "$OUT/tags"
-rsync -a --exclude README.md --exclude '.downloads' --exclude '*.part' assets/ "$OUT/assets/"
+# Remove background's model is fetched on first use (src/tools.rs), so it isn't packaged.
+rsync -a --exclude README.md --exclude '.downloads' --exclude '*.part' --exclude birefnet_lite.onnx assets/ "$OUT/assets/"
 cp packaging/linux/tags.png "$OUT/tags.png"
 cp README.md THIRD_PARTY.md "$OUT/"
 cp -R packaging/licenses "$OUT/licenses"
+# Names the release file this copy updates itself from (src/update.rs).
+echo "$NAME.tar.gz" > "$OUT/PACKAGE"
 cat > "$OUT/install.sh" <<'SH'
 #!/usr/bin/env bash
 # Install Tags for this user: the app goes to ~/.local/share/tags, a launcher to the
-# applications menu, and `tags` to ~/.local/bin. Run ./install.sh --remove to undo.
+# applications menu, and `tags` to ~/.local/bin. Tags then updates itself in place.
+# Run ./install.sh --remove to undo.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DEST="${XDG_DATA_HOME:-$HOME/.local/share}/tags"
@@ -42,7 +46,7 @@ if [ "${1:-}" = "--remove" ]; then
   exit 0
 fi
 mkdir -p "$DEST" "$APPS" "$ICONS" "$BIN"
-cp -R "$HERE/tags" "$HERE/assets" "$HERE/licenses" "$DEST/"
+cp -R "$HERE/tags" "$HERE/assets" "$HERE/licenses" "$HERE/PACKAGE" "$DEST/"
 cp "$HERE/tags.png" "$ICONS/tags.png"
 ln -sf "$DEST/tags" "$BIN/tags"
 cat > "$APPS/tags.desktop" <<DESKTOP

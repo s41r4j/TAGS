@@ -1,6 +1,6 @@
 [package]
 name = "tags"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2021"
 rust-version = "1.85"
 build = "build.rs"
@@ -10,7 +10,6 @@ description = "Tags — a private, native images and videos indexer"
 [features]
 default = ["ai"]
 ai = ["dep:ort", "dep:tokenizers"]
-embed-assets = []
 
 [dependencies]
 anyhow = "1"
@@ -23,6 +22,7 @@ kamadak-exif = "0.6"
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 sysinfo = "0.33"
 walkdir = "2"
 notify = "8"

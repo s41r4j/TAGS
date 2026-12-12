@@ -37,7 +37,11 @@ iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
 if [ $LINK = 1 ]; then
   ln -s "$(pwd)/assets" "$APP/Contents/Resources/assets"
 else
-  rsync -a --exclude README.md --exclude '.downloads' --exclude '*.part' assets/ "$APP/Contents/Resources/assets/"
+  # Remove background's model is fetched on first use (src/tools.rs), so it isn't packaged.
+  rsync -a --exclude README.md --exclude '.downloads' --exclude '*.part' --exclude birefnet_lite.onnx assets/ "$APP/Contents/Resources/assets/"
+  # Names the release file this app updates itself from (src/update.rs). Not in --link-assets
+  # builds, which are for development.
+  echo "Tags-macos-arm64.zip" > "$APP/Contents/Resources/PACKAGE"
 fi
 # Licence texts and notices for everything inside the app.
 rm -rf "$APP/Contents/Resources/licenses"

@@ -42,6 +42,7 @@
             <button id="pause" class="engine-pause" aria-label="Pause indexing" title="Pause indexing"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button>
             <div class="engine-steps" id="engineSteps" aria-hidden="true"><i data-step="discover"></i><i data-step="index"></i><i data-step="ai"></i></div>
           </div>
+          <button class="upd-ready" id="updReady" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg><span><b>Update ready</b><small id="updReadyNote"></small></span><em>Restart</em></button>
           <nav class="nav nav-foot" aria-label="App">
             <button data-view="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M21.2 12h-2.4M5.2 12H2.8M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7M18.5 18.5l-1.7-1.7M7.2 7.2 5.5 5.5"/></svg>Settings</button>
             <button data-view="errors"><svg viewBox="0 0 24 24"><path d="M12 3.5 21 19.5H3z"/><path d="M12 10v4.5M12 17.2v.1"/></svg>Diagnostics<span class="count warn" id="countErrors"></span></button>
@@ -160,7 +161,7 @@
             </section>
 
             <section class="set-group" id="set-ai">
-              <header><h2>People &amp; AI</h2><p>Everything runs on this Mac. Nothing is uploaded.</p></header>
+              <header><h2>People &amp; AI</h2><p>Everything runs on this Mac. Your photos never leave it.</p></header>
               <div class="card">
                 <label class="card-row"><span class="rt"><b>Tags and faces with on-device AI</b><small>Names what's in each picture and groups faces into people.</small></span><span class="tgl"><input type="checkbox" name="auto_ai" /><i></i></span></label>
                 <label class="card-row"><span class="rt"><b>Read text in pictures</b><small>Finds the words in photos, screenshots and scans so search can find them. Kept with the item, not added as tags.</small></span><span class="tgl"><input type="checkbox" name="read_text" /><i></i></span></label>
@@ -192,6 +193,8 @@
             <section class="set-group" id="set-about">
               <header><h2>About</h2><p>Tags <span id="appVersion"></span>, an on-device photo and video indexer.</p></header>
               <div class="card">
+                <div class="card-row"><span class="rt"><b>Updates</b><small id="updNote">Checking…</small></span><span class="upd-act"><a id="updPage" class="quiet-link" href="#" hidden>What's new</a><button type="button" id="updBtn">Check now</button></span></div>
+                <label class="card-row"><span class="rt"><b>Update automatically</b><small>Twice a day Tags asks GitHub whether a new version is out, downloads it in the background and installs it when Tags restarts. Nothing about your library is sent.</small></span><span class="tgl"><input type="checkbox" name="auto_update" /><i></i></span></label>
                 <label class="card-row"><span class="rt"><b>Open at login</b><small>Keeps your library up to date in the background.</small></span><span class="tgl"><input id="autostart" type="checkbox" /><i></i></span></label>
                 <div class="card-row"><span class="rt"><b>Data folder</b><small>Index, thumbnails and names. Back it up to keep them; delete it to start over.</small></span><code id="dataDir">~/.tags</code></div>
                 <div class="card-row"><span class="rt"><b>Quit Tags</b><small>Indexing stops until you open Tags again.</small></span><button type="button" id="stop" class="danger">Quit</button></div>

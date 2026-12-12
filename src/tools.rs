@@ -13,11 +13,31 @@ use std::path::{Path, PathBuf};
 
 pub const ESRGAN: &str = "real_esrgan_general_x4v3.onnx";
 pub const BIREFNET: &str = "birefnet_lite.onnx";
+/// Remove background's model isn't in the packages (it would make every download 224 MB
+/// larger for a tool many never use): it is fetched the first time it's used, from the same
+/// pinned file `scripts/setup.sh` takes, and kept in the data folder.
+#[cfg_attr(not(feature = "ai"), allow(dead_code))]
+const BIREFNET_URL: &str = "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx";
+#[cfg_attr(not(feature = "ai"), allow(dead_code))]
+const BIREFNET_SHA256: &str = "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333";
+const BIREFNET_BYTES: u64 = 224_005_088;
 
-/// Which AI tools are installed.
+/// A model in the app's assets, or one downloaded into the data folder.
+#[cfg_attr(not(feature = "ai"), allow(dead_code))]
+fn model_path(assets: &Path, file: &str) -> PathBuf {
+    let p = assets.join("models").join(file);
+    if p.is_file() {
+        return p;
+    }
+    crate::config::data_dir().map(|d| d.join("models").join(file)).unwrap_or(p)
+}
+
+/// Which AI tools can run, and whether Remove background needs its download first.
 pub fn available(assets: &Path) -> Value {
-    let m = |f: &str| cfg!(feature = "ai") && assets.join("models").join(f).is_file() && crate::ai::runtime_present(assets);
-    json!({"enhance": m(ESRGAN), "cutout": m(BIREFNET)})
+    let ai = cfg!(feature = "ai") && crate::ai::runtime_present(assets);
+    let cut_here = model_path(assets, BIREFNET).is_file();
+    json!({"enhance": ai && model_path(assets, ESRGAN).is_file(), "cutout": ai,
+        "cutout_download": if ai && !cut_here { BIREFNET_BYTES } else { 0 }})
 }
 
 /// Decode an image the editor sent (PNG or JPEG from a canvas).
@@ -54,9 +74,11 @@ static JOB: std::sync::Mutex<Option<Job>> = std::sync::Mutex::new(None);
 fn job<T>(f: impl FnOnce(&mut Job) -> T) -> Option<T> {
     JOB.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map(f)
 }
+#[cfg_attr(not(feature = "ai"), allow(dead_code))]
 fn stopped() -> bool {
     job(|j| j.cancel).unwrap_or(false)
 }
+#[cfg_attr(not(feature = "ai"), allow(dead_code))]
 const STOPPED: &str = "Stopped";
 
 /// `{running, kind, done, total, seconds}` for the editor's progress bar.
@@ -95,11 +117,14 @@ mod ml {
     /// outlives ONNX Runtime at exit and aborts the process on quit. Registers the job so the
     /// editor can follow it and stop it.
     fn with<T>(assets: &Path, file: &str, kind: &'static str, total: u32, f: impl FnOnce(&mut Session, &RunOptions) -> Result<T>) -> Result<T> {
-        let p = assets.join("models").join(file);
+        let _g = BUSY.try_lock().map_err(|_| anyhow!("Another AI tool is still running"))?;
+        let mut p = model_path(assets, file);
+        if !p.is_file() && file == BIREFNET {
+            p = fetch_birefnet()?;
+        }
         if !p.is_file() {
             return Err(anyhow!("This tool's model isn't installed. Run scripts/setup.sh."));
         }
-        let _g = BUSY.try_lock().map_err(|_| anyhow!("Another AI tool is still running"))?;
         crate::ai::init_runtime(&crate::ai::runtime_lib(assets))?;
         let run = Arc::new(RunOptions::new()?);
         *JOB.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -119,6 +144,25 @@ mod ml {
         f(&mut s, &run).map_err(|e| if stopped() { anyhow!(STOPPED) } else { e })
     }
 
+    /// Download Remove background's model into the data folder, with progress in megabytes
+    /// and Stop. A stopped download resumes next time.
+    fn fetch_birefnet() -> Result<PathBuf> {
+        let dest = crate::config::data_dir()?.join("models").join(BIREFNET);
+        *JOB.lock().unwrap_or_else(|e| e.into_inner()) = Some(Job {
+            kind: "download",
+            total: (BIREFNET_BYTES >> 20) as u32,
+            started: Some(std::time::Instant::now()),
+            ..Default::default()
+        });
+        let r = crate::net::download(BIREFNET_URL, &dest, Some(BIREFNET_SHA256), |done, _| {
+            job(|j| j.done = (done >> 20) as u32);
+            !stopped()
+        });
+        *JOB.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        r.map_err(|e| if e.to_string() == "Stopped" { anyhow!(STOPPED) } else { anyhow!("Couldn't download the model: {e}") })?;
+        Ok(dest)
+    }
+
     /// Pixels the model works on at most: about 40 s on a laptop CPU (0.16 s per 128 px tile).
     pub const WORK_PIXELS: f64 = 3.0e6;
     /// Largest picture Enhance returns.
@@ -127,10 +171,11 @@ mod ml {
     const P: u32 = 8;
     const STEP: u32 = T - 2 * P;
 
+    pub type Plan = ((u32, u32), u32, (u32, u32));
     /// The plan for a request: the working size the model sees, its own output factor (1, 2
     /// or 4) and the final size. Big pictures are worked on smaller and scaled back up, so any
     /// photo can be enhanced in bounded time.
-    pub fn plan(w: u32, h: u32, scale: u32) -> Result<((u32, u32), u32, (u32, u32))> {
+    pub fn plan(w: u32, h: u32, scale: u32) -> Result<Plan> {
         let scale = scale.clamp(1, 4);
         let (fw, fh) = (w * scale, h * scale);
         if fw as f64 * fh as f64 > MAX_OUT {
@@ -251,7 +296,7 @@ mod ml {
             }
             let m: Vec<u8> = v.iter().map(|x| (255. / (1. + (-x).exp()) + 0.5) as u8).collect();
             job(|j| j.done = 1);
-            Ok(image::GrayImage::from_raw(S, S, m).context("mask")?)
+            image::GrayImage::from_raw(S, S, m).context("mask")
         })?;
         let mask = image::imageops::resize(&mask, w, h, FilterType::Triangle);
         let mut rgba = im.to_rgba8();

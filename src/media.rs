@@ -135,6 +135,26 @@ pub fn command_output(mut cmd: Command, timeout: u64, max: usize) -> Result<Vec<
     }
     Ok(v)
 }
+/// Like `command_output`, for tools that report on stderr.
+fn command_stderr(mut cmd: Command, timeout: u64, max: usize) -> Result<Vec<u8>> {
+    let tmp = tempfile::tempfile()?;
+    let mut rd = tmp.try_clone()?;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::from(tmp)).spawn()?;
+    match child.wait_timeout(Duration::from_secs(timeout))? {
+        Some(s) if s.success() => {}
+        Some(s) => return Err(anyhow!("Media tool failed: {s}")),
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(anyhow!("Media tool timeout"));
+        }
+    }
+    use std::io::{Seek, SeekFrom};
+    rd.seek(SeekFrom::Start(0))?;
+    let mut v = Vec::new();
+    rd.take(max as u64).read_to_end(&mut v)?;
+    Ok(v)
+}
 fn ff(assets: &Path, name: &str) -> Result<Command> {
     Ok(config::command(
         config::tool(assets, name).with_context(|| format!("Bundled {name} unavailable"))?,
@@ -177,6 +197,16 @@ pub fn frame(p: &Path, assets: &Path, at: f64) -> Result<DynamicImage> {
         8 * 1024 * 1024,
     )?)?)
 }
+/// A still picture through ffmpeg, whole and at full size: HEIC and AVIF on Windows and Linux.
+/// An HEIC from a phone is a grid of tiles; with no `-map` (and no filter, which a grid can't
+/// take) ffmpeg joins them into the one picture instead of returning the first tile.
+fn still(p: &Path, assets: &Path) -> Result<DynamicImage> {
+    let mut c = ff(assets, "ffmpeg")?;
+    c.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(p)
+        .args(["-frames:v", "1", "-an", "-sn", "-q:v", "2", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"]);
+    Ok(image::load_from_memory(&command_output(c, 60, 96 * 1024 * 1024)?)?)
+}
 pub fn read_image(p: &Path, assets: &Path) -> Result<DynamicImage> {
     let mut r = ImageReader::open(p)?.with_guessed_format()?;
     let mut l = image::Limits::default();
@@ -195,6 +225,7 @@ pub fn read_image(p: &Path, assets: &Path) -> Result<DynamicImage> {
             Ok(im)
         }
         Err(e) => system_decode(p)
+            .or_else(|_| still(p, assets))
             .or_else(|_| frame(p, assets, 0.))
             .map_err(|_| anyhow::anyhow!("{e}")),
     }
@@ -405,6 +436,28 @@ fn probe(p: &Path, assets: &Path, m: &mut Meta) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(test)]
+mod scene_tests {
+    use super::*;
+    #[test]
+    fn one_frame_per_shot_then_even() {
+        // Three shots in a 30 s video, five frames: each shot's middle, then two even ones.
+        let t = ai_times(30., &[10., 20.], 5);
+        assert_eq!(t.len(), 5);
+        for mid in [5., 15., 25.] {
+            assert!(t.contains(&mid), "{t:?}");
+        }
+        // Ten shots, three frames: the three longest shots.
+        let cuts: Vec<f64> = (1..10).map(|i| i as f64 * 10.).collect();
+        let mut long = cuts.clone();
+        long[4] = 65.; // the shot 40-65 is the longest
+        let t = ai_times(100., &long, 3);
+        assert_eq!(t.len(), 3);
+        assert!(t.contains(&52.5), "{t:?}");
+        // No cuts: even spacing, as before.
+        assert_eq!(ai_times(30., &[], 5), sample_times(30., 5));
+    }
+}
 pub fn sample_times(duration: f64, n: usize) -> Vec<f64> {
     if duration <= 0.1 {
         return vec![0.];
@@ -413,6 +466,53 @@ pub fn sample_times(duration: f64, n: usize) -> Vec<f64> {
     (0..n)
         .map(|i| duration * (0.02 + 0.96 * (i as f64 / (n - 1) as f64)))
         .collect()
+}
+/// Where the picture changes: times of shot changes, judged on keyframes only (cheap: the
+/// frames between them aren't decoded). Empty for very short or very long videos, or if
+/// ffmpeg can't tell.
+pub fn scene_cuts(p: &Path, assets: &Path, duration: f64) -> Vec<f64> {
+    if !(4.0..=3600.0).contains(&duration) {
+        return vec![];
+    }
+    let Ok(mut c) = ff(assets, "ffmpeg") else { return vec![] };
+    c.args(["-nostdin", "-hide_banner", "-loglevel", "info", "-skip_frame", "nokey", "-i"])
+        .arg(p)
+        .args(["-an", "-sn", "-dn", "-vf", "scale=160:-2,select='gt(scene,0.3)',showinfo", "-f", "null", "-"]);
+    let Ok(log) = command_stderr(c, 60, 4 * 1024 * 1024) else { return vec![] };
+    let mut cuts: Vec<f64> = String::from_utf8_lossy(&log)
+        .lines()
+        .filter(|l| l.contains("Parsed_showinfo"))
+        .filter_map(|l| l.split("pts_time:").nth(1)?.split_whitespace().next()?.parse().ok())
+        .filter(|t: &f64| *t > 0.5 && *t < duration - 0.5)
+        .collect();
+    cuts.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+    cuts
+}
+/// The moments the AI looks at: one in the middle of each shot, the longest shots first when
+/// there are more shots than frames, and even spacing to fill the rest.
+pub fn ai_times(duration: f64, cuts: &[f64], n: usize) -> Vec<f64> {
+    let even = sample_times(duration, n);
+    if cuts.is_empty() || duration <= 0.1 {
+        return even;
+    }
+    let n = even.len();
+    let mut bounds = vec![0.];
+    bounds.extend_from_slice(cuts);
+    bounds.push(duration);
+    let mut shots: Vec<(f64, f64)> = bounds.windows(2).map(|w| (w[1] - w[0], (w[0] + w[1]) / 2.)).collect();
+    shots.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut picks: Vec<f64> = shots.iter().take(n).map(|s| s.1).collect();
+    let gap = duration / (2 * n) as f64;
+    for t in even {
+        if picks.len() >= n {
+            break;
+        }
+        if picks.iter().all(|p| (p - t).abs() >= gap) {
+            picks.push(t);
+        }
+    }
+    picks.sort_by(f64::total_cmp);
+    picks
 }
 pub fn analyze(p: &Path, assets: &Path, k: &str, n: usize) -> Result<Meta> {
     let (size, mtime) = mtime(p)?;
@@ -441,6 +541,8 @@ pub fn analyze(p: &Path, assets: &Path, k: &str, n: usize) -> Result<Meta> {
         if let Err(e) = probe(p, assets, &mut m) {
             m.warning = e.to_string();
         } else {
+            // Evenly spaced frames make the fingerprint (so duplicates match whatever version
+            // indexed them); the AI looks at one frame per shot instead (ai.rs reads frame_times).
             for t in sample_times(m.duration, n) {
                 if let Ok(im) = frame(p, assets, t) {
                     m.frame_hashes.push(fingerprint::phash(&im));
@@ -455,6 +557,8 @@ pub fn analyze(p: &Path, assets: &Path, k: &str, n: usize) -> Result<Meta> {
             }
             if m.frame_hashes.is_empty() {
                 m.warning = "No decodable video frames".into();
+            } else {
+                m.frame_times = ai_times(m.duration, &scene_cuts(p, assets, m.duration), n);
             }
         }
     }

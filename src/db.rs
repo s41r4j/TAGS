@@ -869,6 +869,7 @@ pub fn suggest_events(c: &Connection, q: &str) -> Result<Vec<Value>> {
 /// (`previous`, when the picture is analysed again) gets a small edge so groups stay stable.
 /// With no match it returns to a previous person, else starts a new one, so re-analysis keeps
 /// names and "same as" merges.
+#[allow(clippy::too_many_arguments)] // one face's facts, passed as they come from the detector
 pub fn face_cluster(
     c: &Connection,
     h: &str,

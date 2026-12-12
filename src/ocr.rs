@@ -3,9 +3,11 @@
 //!
 //! Models: PP-OCRv6 small detection and recognition (PaddlePaddle, Apache-2.0), ONNX.
 //! Detection marks where text is; each found line is cut out, turned upright and read.
-//! Measured on this code (`probe_ocr`, scored by scripts/eval_ocr.py; CHANGELOG 0.0.2): words
+//! Measured on this code (`probe_ocr`, scored against each set's ground truth; CHANGELOG 0.0.2): words
 //! of three or more letters found 98.0% on 60 screenshot-like pages, 94.9% on 100 receipts
 //! (CORD) and 52.5% on Total-Text's 300 photos, which are mostly curved, stylised shop signs.
+// Without the `ai` feature only the stored-text side (table, search) is compiled in.
+#![cfg_attr(not(feature = "ai"), allow(dead_code, unused_imports))]
 use anyhow::{anyhow, Context, Result};
 use image::{imageops::FilterType, DynamicImage, GenericImageView, RgbImage};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -44,7 +46,9 @@ fn min_area_rect(pts: &mut [[f32; 2]]) -> Option<([f32; 2], [f32; 2], f32, f32)>
     if hull.len() < 3 {
         return None;
     }
-    let mut best: Option<(f32, [f32; 2], [f32; 2], f32, f32)> = None;
+    // (area, centre, long axis, length, width)
+    type Rect = (f32, [f32; 2], [f32; 2], f32, f32);
+    let mut best: Option<Rect> = None;
     for i in 0..hull.len() {
         let a = hull[i];
         let b = hull[(i + 1) % hull.len()];
