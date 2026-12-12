@@ -35,6 +35,8 @@ pub struct Config {
     pub ignored: Vec<PathBuf>,
     /// Check GitHub for new versions, download them and install them on restart (update.rs).
     pub auto_update: bool,
+    /// Use more cores while nobody is at the computer and it's on mains power (idle.rs).
+    pub faster_when_away: bool,
 }
 /// Closest-face SFace similarity for "same person". Measured on LFW (6,000 pairs): only 0.1% of
 /// different-people pairs score above 0.35. On a hand-labelled personal library, side profiles
@@ -65,6 +67,7 @@ impl Default for Config {
             ai_threads: 0,
             ignored: vec![],
             auto_update: true,
+            faster_when_away: true,
         }
     }
 }
@@ -104,6 +107,16 @@ impl Config {
         } else {
             (cores() / 2).clamp(2, 6)
         }
+    }
+    /// Threads for the models while nobody is at the computer: the fast cores, at most 8. On a
+    /// chip with performance and efficiency cores, a model split across both waits for the
+    /// slow ones: on a 4+4-core Mac, 7 threads took 25 s for 60 photos where 4 took 22.
+    pub fn away_ai_workers(&self) -> usize {
+        fast_cores().saturating_sub(1).min(8).max(self.ai_workers())
+    }
+    /// Parallel readers while nobody is at the computer.
+    pub fn away_index_workers(&self) -> usize {
+        cores().saturating_sub(1).min(12).max(self.index_workers())
     }
     /// Threads for model inference: half the cores, at most 4.
     pub fn ai_workers(&self) -> usize {
@@ -206,6 +219,20 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     c
 }
 /// Run the calling thread at background priority, so indexing never slows the computer down.
+/// Performance cores where the system says (Apple silicon), otherwise every core.
+pub fn fast_cores() -> usize {
+    #[cfg(target_os = "macos")]
+    {
+        let mut n: i32 = 0;
+        let mut size = std::mem::size_of::<i32>();
+        let name = c"hw.perflevel0.physicalcpu";
+        let ok = unsafe { libc::sysctlbyname(name.as_ptr(), &mut n as *mut i32 as *mut _, &mut size, std::ptr::null_mut(), 0) } == 0;
+        if ok && n > 0 {
+            return n as usize;
+        }
+    }
+    cores()
+}
 pub fn background_priority() {
     #[cfg(unix)]
     unsafe {

@@ -417,6 +417,8 @@ async function status() {
   }
   const s = v.stats;
   state.stats = v;
+  state.meaningOn = !!v.meaning;
+  document.body.classList.toggle("meaning-on", state.meaningOn);
   const set = (id, n) => ($(id).textContent = n ? n.toLocaleString() : "");
   set("countAll", s.assets);
   set("countImages", s.images);
@@ -480,6 +482,7 @@ async function status() {
     i.className = !stage ? (busy ? "" : "done") : k < order.indexOf(stage) ? "done" : k === order.indexOf(stage) ? "now" : "";
   });
   state.busy = busy;
+  if (busy && w.away && !w.paused) detail += ", faster while you're away";
   if (v.data_dir && $("dataDir")) $("dataDir").textContent = v.data_dir;
   if (v.version && $("appVersion")) $("appVersion").textContent = v.version;
   if (v.update) showUpdate(v.update);
@@ -553,7 +556,23 @@ async function loadMore(reset = false) {
   const id = ++state.seq;
   state.loading = true;
   try {
-    const rows = await api("search", filterBody());
+    let rows;
+    if (state.q && state.meaning) {
+      const b = filterBody();
+      const r = await api("meaning", { q: state.q, kind: b.kind, offset: b.offset, limit: PAGE });
+      rows = r.items;
+      state.meaningTotal = r.total;
+      state.meaningNear = r.near;
+    } else {
+      rows = await api("search", filterBody());
+      // Nothing has every word: offer what the words mean instead, when that's turned on.
+      if (reset && !rows.length && state.q && state.meaningOn && state.meaning === undefined && !state.special.label) {
+        state.meaning = true;
+        renderActiveFilters();
+        state.loading = false;
+        return loadMore(true);
+      }
+    }
     if (id !== state.seq) return;
     state.items = reset ? rows : state.items.concat(rows);
     state.offset += rows.length;
@@ -565,7 +584,7 @@ async function loadMore(reset = false) {
 }
 const fmtShortMonth = new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric", timeZone: "UTC" });
 function groups(items) {
-  const byDate = ["newest", "oldest"].includes($("sort").value);
+  const byDate = ["newest", "oldest"].includes($("sort").value) && !(state.q && state.meaning);
   if (!byDate) return [{ label: "", items }];
   const months = [];
   for (const it of items) {
@@ -665,7 +684,7 @@ function tile(it, w, h, index) {
   t.setAttribute("aria-label", filename(it.path));
   t.dataset.hash = it.hash;
   t.classList.toggle("selected", state.selected.has(it.hash));
-  t.append(image(it.hash, {}, filename(it.path)));
+  t.append(image(it.hash, {}, it.caption || filename(it.path)));
   // In a person's photos, ring them and dim everyone else when the picture has several faces.
   if (it.focus && it.faces > 1 && it.kind !== "video") t.append(spotlight(it.focus, w, h));
   t.onclick = open;
@@ -761,7 +780,7 @@ async function renderTagEditor() {
   $("tagEditorNote").textContent = n === 1 ? "Remove a wrong tag or add your own. Removed tags stay removed, even after analysing again." : "Changes apply to every selected item. Removed tags stay removed, even after analysing again.";
   const list = $("tagEditorList");
   list.replaceChildren();
-  const kinds = { ai: "Found by AI", user: "Yours", color: "Colour", format: "File type", "event-inferred": "From the event" };
+  const kinds = { ai: "Found by AI", user: "Yours", learned: "Learned from yours", color: "Colour", format: "File type", "event-inferred": "From the event" };
   for (const t of r.tags) {
     const row = el("div", "tag-edit");
     const name = el("span", "tag-edit-name", t.name);
@@ -836,9 +855,10 @@ function updateSubtitle() {
   if (!s) return;
   const v = state.view;
   const more = state.done ? "" : "+";
-  $("title").textContent = state.q ? `“${state.q}”` : state.special.label ? titleCase(state.special.label) : TITLES[v] || "Library";
+  $("title").textContent = state.album ? state.album.name : state.q ? `“${state.q}”` : state.special.label ? titleCase(state.special.label) : TITLES[v] || "Library";
   let meta = "";
-  if (state.q || state.special.label) meta = plural(state.items.length, "item") + more;
+  if (state.q && state.meaning) meta = state.meaningNear ? "No close matches. These are the nearest." : `${plural(state.meaningTotal || 0, "match", "matches")}, best first`;
+  else if (state.q || state.special.label) meta = plural(state.items.length, "item") + more;
   else if (v === "library") meta = `${s.assets.toLocaleString()} items, ${size(s.bytes)}`;
   else if (v === "images") meta = plural(s.images, "photo");
   else if (v === "videos") meta = plural(s.videos, "video");
@@ -890,12 +910,34 @@ function filtersActive() {
   if (state.q || Object.keys(state.special).length) return true;
   return [...$("filters").elements].some((e) => e.name && e.value && e.value !== "0");
 }
+/** Filters set in the Filters panel (anything but the defaults). */
+function formFilters() {
+  const out = {};
+  for (const input of $("filters").elements) {
+    if (input.name && input.value && input.value !== input.defaultValue && !(input.type === "number" && Number(input.value) === 0)) out[input.name] = input.value;
+  }
+  return out;
+}
 function renderActiveFilters() {
   const box = $("activeFilters");
   box.replaceChildren();
-  if (!state.special.label && !state.q) return;
+  const form = formFilters();
+  if (!state.special.label && !state.q && !Object.keys(form).length && !state.album) return;
+
   if (state.q) box.append(tagChip(state.q, "on"));
   if (state.special.label) box.append(tagChip(state.special.label, "on"));
+  if (state.q && state.meaningOn && !state.special.label) {
+    const modes = el("span", "seg mode-seg");
+    seg(modes, [["words", "Every word"], ["meaning", "By meaning"]], state.meaning ? "meaning" : "words", (m) => {
+      state.meaning = m === "meaning";
+      renderActiveFilters();
+      refresh().catch((e) => toast(e.message));
+    });
+    modes.title = "Every word: items whose tags, text or details contain all the words. By meaning: photos that look like what you describe, best first.";
+    box.append(modes);
+  }
+  if (state.album) box.append(albumActions());
+  else if (WALL_VIEWS.slice(0, 3).includes(state.view)) box.append(saveAlbumButton());
   const c = el("button", "link", "Clear");
   c.type = "button";
   c.onclick = guard(clearAll);
@@ -904,7 +946,13 @@ function renderActiveFilters() {
 async function clearAll() {
   $("filters").reset();
   state.q = "";
+  state.meaning = undefined;
   state.special = {};
+  if (state.album) {
+    state.album = null;
+    $("title").textContent = TITLES[state.view];
+    renderAlbums();
+  }
   renderActiveFilters();
   loadTagStrip();
   await refresh();
@@ -975,6 +1023,8 @@ async function show(view, keepSpecial = false) {
   if (!keepSpecial) {
     state.special = {};
     state.q = "";
+    state.meaning = undefined;
+    state.album = null;
   }
   document.querySelectorAll(".nav button[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   for (const id of ["library", "people", "events", "settings", "errors"]) $(id).hidden = true;
@@ -986,9 +1036,11 @@ async function show(view, keepSpecial = false) {
   window.scrollTo({ top: 0 });
   if (WALL_VIEWS.includes(view)) {
     $("library").hidden = false;
-    $("title").textContent = TITLES[view];
+    $("title").textContent = state.album?.name || TITLES[view];
     renderActiveFilters();
     loadTagStrip();
+    loadMemories();
+    renderAlbums();
     await refresh();
   } else if (view === "people") {
     $("people").hidden = false;
@@ -1008,6 +1060,7 @@ async function show(view, keepSpecial = false) {
 }
 async function filterBy(special) {
   state.q = "";
+  state.album = null;
   state.special = special;
   await show("library", true);
 }
@@ -1316,6 +1369,8 @@ async function openViewer(index) {
     video.preload = "metadata";
     video.poster = previewUrl(it.hash, { size: "large" });
     video.src = "/api/file?" + new URLSearchParams({ hash: it.hash });
+    // Found by meaning: start at the moment that matched.
+    if (it.moment > 0) video.addEventListener("loadedmetadata", () => { video.currentTime = it.moment; }, { once: true });
     stage.append(video);
     zoom.attach(null);
     $("stage").classList.remove("zoomed");
@@ -1323,7 +1378,7 @@ async function openViewer(index) {
     // Cached thumbnail at once, then the 1600 px preview, then the original at full
     // resolution (formats the web view draws), each swapped in only once decoded.
     const img = el("img");
-    img.alt = filename(it.path);
+    img.alt = it.caption || filename(it.path);
     img.draggable = false;
     img.src = previewUrl(it.hash);
     const swap = (url, full) => {
@@ -1697,12 +1752,12 @@ async function renderPanel(hash) {
   // File facts (size band, orientation, date) live under Details; colours have their own row.
   const tags = [...a.tags].filter((t) => t.name !== "no detected faces" && t.source !== "metadata" && t.source !== "color" && t.source !== "place").sort((x, y) => (order[x.source] ?? 5) - (order[y.source] ?? 5) || y.confidence - x.confidence);
   for (const t of tags) {
-    const kind = t.source === "user" ? "user" : t.source === "format" ? "format" : t.source === "event-inferred" ? "event" : t.source === "scene" ? "scene" : "";
+    const kind = t.source === "user" ? "user" : t.source === "learned" ? "learned" : t.source === "format" ? "format" : t.source === "event-inferred" ? "event" : t.source === "scene" ? "scene" : "";
     const chip = tagChip(t.name, kind, () => {
       $("viewer").close();
       return filterBy({ tag: t.name, label: t.name });
     });
-    chip.title = t.source === "ai" || t.source === "detail" ? `Found by on-device AI (${Math.round(t.confidence * 100)}% sure)` : t.source === "user" ? "Added by you" : t.source === "format" ? "File type" : t.source === "scene" ? SCENE_HELP[t.name] || "What kind of photo it is (94% right on a benchmark)" : "From the event";
+    chip.title = t.source === "ai" || t.source === "detail" ? `Found by on-device AI (${Math.round(t.confidence * 100)}% sure)` : t.source === "user" ? "Added by you" : t.source === "learned" ? "Learned from the photos you tagged. ✓ confirms it, × removes it, and Tags learns from either." : t.source === "format" ? "File type" : t.source === "scene" ? SCENE_HELP[t.name] || "What kind of photo it is (94% right on a benchmark)" : "From the event";
     const x = el("span", "x", "×");
     x.setAttribute("role", "button");
     x.title = `Remove “${t.name}”`;
@@ -1711,6 +1766,17 @@ async function renderPanel(hash) {
       e.stopPropagation();
       await editTags({ remove: [t.name] }, [hash]);
     });
+    if (t.source === "learned") {
+      const ok = el("span", "x ok", "✓");
+      ok.setAttribute("role", "button");
+      ok.title = `Yes, this is “${t.name}”`;
+      ok.setAttribute("aria-label", ok.title);
+      ok.onclick = guard(async (e) => {
+        e.stopPropagation();
+        await editTags({ add: [t.name] }, [hash]);
+      });
+      chip.append(ok);
+    }
     chip.append(x);
     (t.source === "scene" ? groups.scene : t.source === "format" ? groups.format : chips).append(chip);
   }
@@ -1817,6 +1883,22 @@ async function renderPanel(hash) {
     ps.append(faces);
     if (a.faces.length > 1) ps.append(el("p", "note face-hint", "Drag a face onto another to merge them into one person."));
     panel.append(ps);
+  }
+
+  // What's said in a video (the Speech in videos pack)
+  if ((a.speech || "").trim()) {
+    const words = a.speech.trim();
+    const sf = fold("speech", "What's said", words.length > 28 ? words.slice(0, 27) + "…" : words);
+    const box = el("div", "ocr-text");
+    const terms = (state.q || "").toLowerCase().split(/\s+/).filter((w) => w.length > 1);
+    const p = el("p");
+    for (const part of words.split(/([\p{L}\p{N}]+)/u)) {
+      const hit = part && terms.some((t) => part.toLowerCase().startsWith(t));
+      p.append(hit ? el("mark", "", part) : document.createTextNode(part));
+    }
+    box.append(p);
+    sf.append(box);
+    panel.append(sf);
   }
 
   // Text read in the picture (searchable, never tags)
@@ -1942,11 +2024,26 @@ async function renderPanel(hash) {
       const others = list.filter((s) => s.hash !== hash).slice(0, 9);
       if (!others.length) return sim.remove();
       sim.hint(String(others.length));
+      // The best of a burst: among this photo and its near-identical shots, the one that
+      // looks best (sharpest, best exposed), when it's clearly better.
+      const near = others.filter((s) => (s.hamming !== null && s.hamming <= 10) || s.semantic >= 0.92);
+      const mine = a.quality ?? null;
+      let best = null;
+      if (near.length && mine !== null) {
+        const top = near.reduce((x, y) => ((y.quality ?? -1) > (x.quality ?? -1) ? y : x));
+        best = (top.quality ?? -1) > mine + 0.05 ? top.hash : null;
+        if (!best && near.every((s) => (s.quality ?? 1) < mine - 0.05)) sim.append(el("p", "sim-note", `This is the best of ${near.length + 1} similar shots.`));
+      }
       for (const s of others) {
         const b = el("button");
         b.type = "button";
         b.title = s.hamming !== null && s.hamming <= 6 ? "Near-identical" : "Visually similar";
         b.append(image(s.hash, {}, ""));
+        if (s.hash === best) {
+          b.classList.add("best");
+          b.title = "A better shot of the same moment: sharper or better exposed";
+          b.append(el("span", "best-badge", "Best"));
+        }
         b.onclick = guard(async () => {
           const i = state.items.findIndex((x) => x.hash === s.hash);
           if (i >= 0) return openViewer(i);
@@ -2136,8 +2233,70 @@ async function renderSettings() {
     } else f.value = cfg[f.name] ?? "";
   }
   renderRoots();
+  renderModels();
   settingsDirty(false);
   requestAnimationFrame(settingsSpy);
+}
+/* ---------- More AI: models downloaded on request (src/models.rs) ---------- */
+const MODEL_INFO = {
+  meaning: ["Search by meaning", "Describe what you're looking for, like “dog on a beach at sunset”, and find the photos that show it, whatever their tags say. Uses about 1.6 GB of memory while you search."],
+  speech: ["Search what's said in videos", "Listens to the first ten minutes of each video and writes down what's said, so you can search for it. About 1 second per 30 seconds of sound."],
+  describe: ["Photo descriptions", "Writes a few sentences about each photo, like “a woman sitting on a boat holding a paddle”. Search finds its words, and screen readers read it aloud. About 3 seconds a photo, after tagging."],
+  readplus: ["Sharper text reading", "A larger text reader for signs, posters and stylised lettering. It finds more words but is five times slower; pictures where text was found are read again with it."],
+  cutout: ["Remove background", "The photo editor's Remove background tool. Also downloaded the first time you use it."],
+};
+let modelTimer = 0;
+async function renderModels() {
+  clearTimeout(modelTimer);
+  const box = $("modelList");
+  if (!box) return;
+  let list;
+  try {
+    list = await api("models");
+  } catch (e) {
+    box.replaceChildren(el("div", "card-row", e.message));
+    return;
+  }
+  box.replaceChildren();
+  for (const m of list) {
+    const [title, about] = MODEL_INFO[m.id] || [m.title, ""];
+    const row = el("div", "card-row model-row");
+    const text = el("span", "rt");
+    text.append(el("b", "", title), el("small", "", about));
+    const act = el("span", "model-act");
+    const btn = (label, cls, fn) => {
+      const b = el("button", cls, label);
+      b.type = "button";
+      b.onclick = guard(async () => {
+        await fn();
+        renderModels();
+      });
+      act.append(b);
+    };
+    if (m.downloading) {
+      const pct = m.bytes ? Math.min(100, Math.round((m.done / m.bytes) * 100)) : 0;
+      const bar = el("span", "model-prog");
+      const fill = el("i");
+      fill.style.width = pct + "%";
+      bar.append(fill);
+      act.append(el("small", "model-size", `${mbOf(m.done)} of ${mbOf(m.bytes)} MB`), bar);
+      btn("Stop", "quiet", () => api("models/stop", {}));
+    } else if (m.installed) {
+      act.append(el("small", "model-on", "On"));
+      if (m.removable) btn("Remove", "quiet", async () => {
+        if (await ask(`Remove ${title}?`, `Frees ${mbOf(m.bytes)} MB. You can download it again any time.`, "Remove", true)) await api("models/remove", { id: m.id });
+      });
+    } else {
+      if (m.queued) act.append(el("small", "model-size", "Waiting"));
+      else act.append(el("small", "model-size", `${mbOf(m.bytes)} MB`));
+      if (m.error) text.append(el("small", "model-err", m.error));
+      btn(m.error ? "Try again" : "Download", "primary", () => api("models/download", { id: m.id }));
+    }
+    row.append(text, act);
+    box.append(row);
+  }
+  if (list.some((m) => m.downloading || m.queued)) modelTimer = setTimeout(() => !$("settings").hidden && renderModels(), 700);
+  else status();
 }
 /** The floating save bar shows only while there are unsaved changes. */
 function settingsDirty(on) {
@@ -2497,6 +2656,14 @@ function renderPalette(d, q) {
     }
     g.append(grid);
   }
+  if (q && state.meaningOn && q.length >= 3) {
+    const g = group("By meaning");
+    g.classList.add("p-meaning");
+    const grid = el("div", "p-grid");
+    grid.append(el("div", "p-wait", "Looking…"));
+    g.append(grid);
+    meaningPeek(q, grid, (hash) => go(() => searchAll(q, hash, true)), add);
+  }
   if (q) {
     const b = el("button", "p-row");
     b.append(el("span", "", `All results for “${q}”`));
@@ -2504,6 +2671,33 @@ function renderPalette(d, q) {
   }
   if (!pal.items.length) body.append(el("div", "palette-empty", q ? "No matches" : "Start typing"));
   select(0);
+}
+/** The palette's "By meaning" row: a short pause after typing, then the closest photos. */
+let peekTimer = 0;
+function meaningPeek(q, grid, open, add) {
+  clearTimeout(peekTimer);
+  peekTimer = setTimeout(async () => {
+    let r;
+    try {
+      r = await api("meaning", { q, limit: 8 });
+    } catch (e) {
+      grid.replaceChildren(el("div", "p-wait", e.message));
+      return;
+    }
+    if (pal.q !== q) return;
+    grid.replaceChildren();
+    if (!r.items.length || r.near) {
+      grid.append(el("div", "p-wait", "Nothing looks like that"));
+      return;
+    }
+    // Added after the rows above, so the highlighted row stays where it was.
+    for (const it of r.items) {
+      const b = el("button");
+      b.title = filename(it.path);
+      b.append(image(it.hash, {}, ""));
+      grid.append(add(b, open(it.hash)));
+    }
+  }, 220);
 }
 function select(i) {
   if (i < 0 || !pal.items.length) return;
@@ -2513,8 +2707,10 @@ function select(i) {
   n.classList.add("sel");
   n.scrollIntoView({ block: "nearest" });
 }
-async function searchAll(q, openHash) {
+async function searchAll(q, openHash, meaning) {
   state.q = q;
+  // Undecided: Every word first, By meaning when nothing has every word (loadMore).
+  state.meaning = meaning;
   state.special = {};
   await show("library", true);
   if (openHash) {
@@ -2710,6 +2906,11 @@ $("navMore").onclick = () => {
   applyNav();
 };
 function renderPrefs() {
+  $("prefMemories").checked = prefs.get("memories", true);
+  $("prefMemories").onchange = () => {
+    prefs.set("memories", $("prefMemories").checked);
+    state.memoriesFor = null;
+  };
   const modes = prefs.get("nav", {});
   $("navPrefs").replaceChildren(
     ...NAV_ITEMS.map(([view, label]) => {
@@ -2778,7 +2979,11 @@ document.querySelectorAll("[data-view]").forEach((b) =>
 );
 document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => $(b.dataset.close).close()));
 $("sort").onchange = guard(refresh);
-$("filters").onchange = guard(refresh);
+$("filters").onchange = guard(async () => {
+  renderActiveFilters();
+  loadMemories();
+  await refresh();
+});
 $("filtersBtn").onclick = () => {
   const f = $("filters");
   f.hidden = !f.hidden;
@@ -3262,3 +3467,179 @@ window.tagsCommand = (what) => {
 };
 // Sidebar sections as chosen in Settings (after prefs above is defined).
 applyNav();
+
+/* ---------- smart albums ---------- */
+// A smart album is a saved search, run again whenever it's opened, so new photos that match
+// appear in it by themselves (src/albums.rs).
+function albumFilter() {
+  return { view: state.view, q: state.q, meaning: !!(state.q && state.meaning), special: state.special, form: formFilters(), sort: $("sort").value };
+}
+const ALBUM_ICON = '<path d="M4.5 7.5h15v11a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2z"/><path d="M6.5 4.5h11M9 11.5l2.2 2.2L15.5 9.5"/>';
+async function renderAlbums() {
+  const list = await api("albums").catch(() => []);
+  state.albums = list;
+  const box = $("albumList");
+  box.replaceChildren(
+    ...list.map((a) => {
+      const b = el("button", state.album?.id === a.id ? "active" : "");
+      b.type = "button";
+      b.title = `Open “${a.name}”. Photos that match its search join it by themselves.`;
+      b.append(svg(ALBUM_ICON), el("span", "album-name", a.name));
+      b.onclick = guard(() => openAlbum(a));
+      return b;
+    }),
+  );
+  $("albumNav").hidden = !list.length;
+}
+async function openAlbum(a) {
+  const f = a.filter || {};
+  $("filters").reset();
+  for (const [k, v] of Object.entries(f.form || {})) {
+    const input = $("filters").elements[k];
+    if (input) input.value = v;
+  }
+  if (f.sort) $("sort").value = f.sort;
+  state.q = f.q || "";
+  state.meaning = f.meaning ? true : undefined;
+  state.special = f.special || {};
+  state.album = { id: a.id, name: a.name };
+  await show(WALL_VIEWS.includes(f.view) ? f.view : "library", true);
+}
+function saveAlbumButton() {
+  const b = el("button", "quiet album-save", "Save as album");
+  b.type = "button";
+  b.title = "Keep this search in the sidebar. New photos that match join the album by themselves.";
+  b.onclick = () => {
+    const input = el("input", "inline-input");
+    input.placeholder = "Album name";
+    input.value = state.special.label || state.q || "";
+    input.setAttribute("aria-label", "Album name");
+    b.replaceWith(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = guard(async (commit) => {
+      if (done) return;
+      done = true;
+      const name = input.value.trim();
+      if (!commit || !name) return renderActiveFilters();
+      const r = await api("albums/save", { name, filter: albumFilter() });
+      state.album = { id: r.id, name };
+      $("title").textContent = name;
+      renderActiveFilters();
+      await renderAlbums();
+      toast(`Saved “${name}” to Albums`);
+    });
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") finish(true);
+      if (e.key === "Escape") finish(false);
+    };
+    input.onblur = () => finish(true);
+  };
+  return b;
+}
+function albumActions() {
+  const box = el("span", "album-actions");
+  const save = el("button", "quiet", "Update album");
+  save.type = "button";
+  save.title = "Save the current search and filters as this album";
+  save.onclick = guard(async () => {
+    await api("albums/save", { id: state.album.id, name: state.album.name, filter: albumFilter() });
+    toast(`Updated “${state.album.name}”`);
+  });
+  const rename = el("button", "quiet", "Rename");
+  rename.type = "button";
+  rename.onclick = () => {
+    const input = el("input", "inline-input");
+    input.value = state.album.name;
+    input.setAttribute("aria-label", "Album name");
+    rename.replaceWith(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = guard(async (commit) => {
+      if (done) return;
+      done = true;
+      const name = input.value.trim();
+      if (commit && name && name !== state.album.name) {
+        await api("albums/save", { id: state.album.id, name });
+        state.album.name = name;
+        $("title").textContent = name;
+        await renderAlbums();
+      }
+      renderActiveFilters();
+    });
+    input.onkeydown = (e) => {
+      if (e.key === "Enter") finish(true);
+      if (e.key === "Escape") finish(false);
+    };
+    input.onblur = () => finish(true);
+  };
+  const del = el("button", "quiet", "Delete album");
+  del.type = "button";
+  del.title = "Remove the album from the sidebar. Its photos stay in your library.";
+  del.onclick = guard(async () => {
+    const { name } = state.album;
+    const r = await api("albums/remove", { id: state.album.id });
+    await clearAll();
+    toast(`Deleted “${name}”. Its photos are still in your library.`, {
+      label: "Undo",
+      run: async () => {
+        const back = await api("albums/save", { name: r.removed.name, filter: JSON.parse(r.removed.filter) });
+        await renderAlbums();
+        await openAlbum({ id: back.id, name: r.removed.name, filter: JSON.parse(r.removed.filter) });
+      },
+    });
+  });
+  box.append(save, rename, del);
+  return box;
+}
+
+/* ---------- memories ---------- */
+// "On this day": photos taken around today's date in earlier years, on the Library page
+// when nothing is searched or filtered.
+async function loadMemories() {
+  const box = $("memories");
+  const quiet = state.view === "library" && !state.q && !state.special.label && !state.album && !Object.keys(formFilters()).length && prefs.get("memories", true);
+  if (!quiet) {
+    box.hidden = true;
+    return;
+  }
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  if (state.memoriesFor !== today) {
+    state.memories = await api("memories?today=" + today).catch(() => []);
+    state.memoriesFor = today;
+  }
+  const list = state.memories || [];
+  box.replaceChildren();
+  if (!list.length) {
+    box.hidden = true;
+    return;
+  }
+  const head = el("div", "mem-head");
+  head.append(el("h2", "", "On this day"));
+  const hide = el("button", "link", "Hide");
+  hide.type = "button";
+  hide.title = "Stop showing memories (turn them back on in Settings › Appearance)";
+  hide.onclick = () => {
+    prefs.set("memories", false);
+    box.hidden = true;
+  };
+  head.append(hide);
+  const row = el("div", "mem-row");
+  for (const m of list) {
+    const card = el("button", "mem");
+    card.type = "button";
+    const covers = el("span", "mem-covers n" + m.covers.length);
+    for (const h of m.covers) covers.append(image(h, {}, ""));
+    const ago = m.years_ago === 1 ? "A year ago" : `${m.years_ago} years ago`;
+    const when = fmtDay.format(Date.parse(m.from + "T00:00:00Z") + 3 * 86400000);
+    card.append(covers, el("span", "mem-text", ""));
+    card.lastChild.append(el("b", "", ago), el("small", "", `${when} · ${plural(m.count, "item")}`));
+    card.onclick = guard(() => filterBy({ from: m.from, to: m.to, label: `${ago}, around ${when}` }));
+    row.append(card);
+  }
+  box.append(head, row);
+  box.hidden = false;
+}

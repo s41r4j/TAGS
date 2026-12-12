@@ -28,6 +28,21 @@ const HEIGHT: u32 = 48;
 /// Most lines kept from one picture (a dense screenshot has a few hundred).
 const MAX_LINES: usize = 600;
 
+/// Text read with the larger models (models::READPLUS) is stored as this version plus PLUS.
+const PLUS: i64 = 1000;
+/// Whether the larger models are installed.
+pub fn plus(assets: &Path) -> bool {
+    crate::models::installed(assets, &crate::models::READPLUS)
+}
+/// What each picture's text should have been read by: pictures read by the small models
+/// before the larger ones were installed are read again only where they had text.
+fn wanted(plus: bool) -> String {
+    if plus {
+        format!("(o.v IS NULL OR o.v<{VERSION} OR (o.v<{} AND o.text!=''))", VERSION + PLUS)
+    } else {
+        format!("(o.v IS NULL OR o.v<{VERSION})")
+    }
+}
 pub fn available(assets: &Path) -> bool {
     ["ocr_det.onnx", "ocr_rec.onnx", "ocr_dict.json"]
         .iter()
@@ -281,6 +296,8 @@ mod native {
         det: Session,
         rec: Session,
         chars: Vec<String>,
+        /// Reading with the larger models.
+        pub plus: bool,
     }
     impl Reader {
         pub fn new(assets: &Path) -> Result<Self> {
@@ -288,11 +305,14 @@ mod native {
             let m = assets.join("models");
             let dict: serde_json::Value = serde_json::from_slice(&std::fs::read(m.join("ocr_dict.json"))?)?;
             let chars: Vec<String> = serde_json::from_value(dict["chars"].clone()).context("ocr_dict.json has no characters")?;
-            Ok(Self {
-                det: crate::ai::session(&m.join("ocr_det.onnx"))?,
-                rec: crate::ai::session(&m.join("ocr_rec.onnx"))?,
-                chars,
-            })
+            let plus = super::plus(assets);
+            let (det, rec) = if plus {
+                let f = crate::models::READPLUS.files;
+                (crate::models::path(assets, f[0].name), crate::models::path(assets, f[1].name))
+            } else {
+                (m.join("ocr_det.onnx"), m.join("ocr_rec.onnx"))
+            };
+            Ok(Self { det: crate::ai::session(&det)?, rec: crate::ai::session(&rec)?, chars, plus })
         }
         /// Text lines found in the picture, top to bottom.
         pub fn read(&mut self, im: &DynamicImage) -> Result<Vec<String>> {
@@ -374,7 +394,9 @@ mod native {
 #[cfg(feature = "ai")]
 pub use native::Reader;
 #[cfg(not(feature = "ai"))]
-pub struct Reader;
+pub struct Reader {
+    pub plus: bool,
+}
 #[cfg(not(feature = "ai"))]
 impl Reader {
     pub fn new(_: &Path) -> Result<Self> {
@@ -388,12 +410,16 @@ impl Reader {
 /// Read the text of the next picture that hasn't been read (or was read by an older version).
 /// Returns its hash, or None when every picture is done.
 pub fn next(c: &Connection, reader: &mut Reader, assets: &Path) -> Result<Option<String>> {
+    // Pictures never read come first; re-reads with the larger models after them.
     let h: Option<String> = c
         .query_row(
-            "SELECT a.hash FROM assets a LEFT JOIN ocr o ON o.hash=a.hash
-             WHERE a.kind='image' AND a.copies>0 AND a.ai_state IN ('done','error') AND (o.v IS NULL OR o.v<?1)
-             ORDER BY a.created, a.rowid LIMIT 1",
-            [VERSION],
+            &format!(
+                "SELECT a.hash FROM assets a LEFT JOIN ocr o ON o.hash=a.hash
+                 WHERE a.kind='image' AND a.copies>0 AND a.ai_state IN ('done','error') AND {}
+                 ORDER BY o.v IS NOT NULL, a.created, a.rowid LIMIT 1",
+                wanted(reader.plus)
+            ),
+            [],
             |r| r.get(0),
         )
         .optional()?;
@@ -403,25 +429,28 @@ pub fn next(c: &Connection, reader: &mut Reader, assets: &Path) -> Result<Option
         .and_then(|p| crate::media::read_image(Path::new(&p), assets))
         .and_then(|im| reader.read(&im))
         .unwrap_or_default();
-    save(c, &h, &lines.join("\n"))?;
+    save(c, &h, &lines.join("\n"), if reader.plus { VERSION + PLUS } else { VERSION })?;
     Ok(Some(h))
 }
 
 /// Whether any picture still needs its text read.
-pub fn pending(c: &Connection) -> Result<bool> {
+pub fn pending(c: &Connection, assets: &Path) -> Result<bool> {
     Ok(c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM assets a LEFT JOIN ocr o ON o.hash=a.hash
-         WHERE a.kind='image' AND a.copies>0 AND a.ai_state IN ('done','error') AND (o.v IS NULL OR o.v<?1))",
-        [VERSION],
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM assets a LEFT JOIN ocr o ON o.hash=a.hash
+             WHERE a.kind='image' AND a.copies>0 AND a.ai_state IN ('done','error') AND {})",
+            wanted(plus(assets))
+        ),
+        [],
         |r| r.get(0),
     )?)
 }
 
-pub fn save(c: &Connection, h: &str, text: &str) -> Result<()> {
+fn save(c: &Connection, h: &str, text: &str, v: i64) -> Result<()> {
     let tx = c.unchecked_transaction()?;
     tx.execute(
         "INSERT INTO ocr(hash,text,v) VALUES(?1,?2,?3) ON CONFLICT(hash) DO UPDATE SET text=excluded.text, v=excluded.v",
-        params![h, text, VERSION],
+        params![h, text, v],
     )?;
     crate::db::refresh(&tx, h)?;
     tx.commit()?;
@@ -488,6 +517,34 @@ mod tests {
             let t0 = std::time::Instant::now();
             let lines = r.read(&im).unwrap();
             println!("== {p} ({} ms, {} lines)\n{}", t0.elapsed().as_millis(), lines.len(), lines.join("\n"));
+        }
+    }
+}
+
+/// Read TAGS_PROBE's files with the small models, then the larger ones in TAGS_PROBE_PLUS
+/// (a data folder with them in models/). `cargo test --release probe_plus -- --ignored --nocapture`
+#[cfg(all(test, feature = "ai"))]
+mod probe {
+    #[test]
+    #[ignore]
+    fn probe_plus() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        crate::ai::THREADS.store(4, std::sync::atomic::Ordering::Relaxed);
+        let files: Vec<String> = std::env::var("TAGS_PROBE").unwrap().lines().map(String::from).collect();
+        let mut out = vec![];
+        for data in ["/nonexistent".to_string(), std::env::var("TAGS_PROBE_PLUS").unwrap()] {
+            std::env::set_var("TAGS_DATA", &data);
+            let mut r = super::Reader::new(&assets).unwrap();
+            let t = std::time::Instant::now();
+            let texts: Vec<String> = files.iter().map(|p| {
+                let im = crate::media::read_image(std::path::Path::new(p), &assets).unwrap();
+                r.read(&im).unwrap().join(" | ")
+            }).collect();
+            println!("plus={} {:.0} ms a picture", r.plus, t.elapsed().as_secs_f64() * 1000. / files.len() as f64);
+            out.push(texts);
+        }
+        for (i, p) in files.iter().enumerate() {
+            println!("{}\n  small: {}\n  plus:  {}", p.rsplit('/').next().unwrap(), out[0][i], out[1][i]);
         }
     }
 }

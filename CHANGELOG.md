@@ -3,6 +3,94 @@
 All notable changes to Tags. Versions follow [Semantic Versioning](https://semver.org); the
 version is set in `Cargo.toml` and shown in **Tags → About Tags**.
 
+## 0.0.4 (unreleased)
+
+### Search by meaning
+- Describe what you're looking for ("kids playing in the snow", "receipt from a restaurant")
+  and Tags finds the photos that show it, whatever their tags say, best first. It uses SigLIP
+  2's text half, the partner of the image model every photo already went through, so nothing
+  is analysed again. When no item has every word you typed, Tags switches to meaning by
+  itself; *Every word / By meaning* switches back. The search palette (⌘K) shows the top
+  matches by meaning as you type.
+- Videos are matched moment by moment: each analysed frame keeps its own vector, and a video
+  found by meaning opens at the matching moment.
+- The model (16-bit, 599 MB) is a one-time download in **Settings › More AI**: its vectors
+  match the full-precision model's (cosine 1.0000 on the 567 labels), where the 8-bit file
+  drifted (0.959). On Flickr30k's 1,000 test photos and 5,000 captions, the right photo is
+  first for 79% of captions and in the top 10 for 97%. A search takes 35 to 50 ms; the
+  model loads when you search and is unloaded after 90 seconds unused (it needs about
+  1.6 GB while loaded).
+
+### More AI, downloaded only if you want it
+- **Settings › More AI** lists the optional models with their size, a Download button,
+  progress, Stop (a stopped download resumes) and Remove. Each comes from a pinned revision
+  and is checked against its SHA-256 before Tags uses it; they live in the data folder, so
+  updates never download them again.
+- **Photo descriptions** (Florence-2 base, 367 MB): a few sentences about each photo, written
+  on your computer after tagging ("A woman sitting on the boat and holding a paddle. Behind:
+  water, trees, mountains and sky."). Search finds their words; the viewer shows them and
+  screen readers read them as the picture's description. About 2.6 s a photo on 4 cores,
+  newest photos first. The 16-bit vision encoder with 8-bit text parts wrote the same
+  descriptions in substance as the 1.08 GB full-precision model on 12 test photos.
+  It replaces the developer-only "Florence-2, local service" caption option.
+- **Speech in videos** (Whisper base, 146 MB): the first ten minutes of each video are
+  written down so you can search what was said ("chocolate cake" finds the birthday video);
+  the viewer shows it under *What's said*. Silent stretches, and stretches the model itself
+  judges to hold no speech, are skipped, and notes like "[Music]" are dropped. Word for word
+  right on test recordings, about 1 s per 30 s of sound; the 8-bit decoder misheard words,
+  so the pack is 16-bit.
+- **Sharper text reading** (PP-OCRv6 medium, 139 MB): a larger reader for signs, posters and
+  stylised lettering (83.2 against 81.3 on the publisher's recognition benchmark). Pictures
+  where text was found are read again with it; it is about five times slower (0.39 s a
+  picture).
+
+### Tags that learn from you
+- Give five or more photos your own tag ("our dogs", "grandma's house") and Tags finds the
+  others that look the same, marked as learned: pale and in italics, with ✓ to confirm and ×
+  to remove. Either answer is learned from. Each tag is a small model over the photo vectors,
+  trained in milliseconds whenever its examples change. Tags the built-in AI already knows
+  are left to it.
+- Measured by pretending to tag 5 or 10 photos of 7 AI tags in a 1,076-photo library: about
+  two thirds of what Tags finds agrees with the AI's own tag, and it finds about half of them.
+
+### Best shots
+- Every photo gets a quality score from how sharp and well exposed it is and how it looks,
+  fitted to human ratings (800 photos of the KonIQ-10k database): its ranking agrees with
+  people's at 0.83 (Spearman, cross-validated). **Best shots first** in the sort menu;
+  in *Looks similar*, a sharper or better exposed shot of the same moment is marked **Best**,
+  or the viewer says the photo is already the best of its burst. Photos analysed before this
+  version are scored from their thumbnails while the computer is idle (1,076 photos in 3 s).
+
+### Smart albums and memories
+- **Save as album** keeps the current search and filters in a new *Albums* section of the
+  sidebar. Albums are searches, so new photos that match join them by themselves. Update,
+  rename or delete an album (deleting can be undone; the photos stay).
+- **On this day**: at the top of the Library, photos taken within three days of today's date
+  in earlier years, with the best-looking ones as covers. Hide it from the strip or in
+  Settings › Appearance.
+
+### Faster
+- *Looks similar* uses an in-memory index of 8-bit vectors: 5 ms on 100,000 items, from about
+  200 ms.
+- Analysis works on one shrunk copy of each photo instead of shrinking the full picture once
+  per model: 197 ms a 12 MP photo instead of 316 ms. The next photo is decoded while the
+  current one is analysed, hiding the decode (about 60 ms).
+- **Work faster when you're away** (Settings › Indexing, on): when nobody has used the
+  keyboard or mouse for three minutes and the computer is on mains power, indexing uses more
+  file readers and, on machines with more fast cores than it normally uses, more model
+  threads; it slows down again the moment you're back. On a 4+4-core Mac the model already
+  uses the 4 fast cores (7 threads took 25 s for 60 photos where 4 took 22), so only the
+  readers grow there.
+- Measured and left out: Core ML on the Mac ran the image model slower than the CPU (235 ms
+  against 123 ms), batching gave nothing on the CPU, and WebP thumbnails were only 6% smaller
+  than JPEG at the same quality, not worth re-encoding every library.
+
+### Website
+- A **Changelog** page, built from this file on every deploy: released versions only, with a
+  version list that follows as you scroll.
+- **Sponsor** buttons link to GitHub Sponsors (s41r4j), in the header of every page, the
+  footer and About; the repository has a Sponsor button too.
+
 ## 0.0.3 (released 2026-12-12)
 
 ### Updates install themselves

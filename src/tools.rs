@@ -14,22 +14,11 @@ use std::path::{Path, PathBuf};
 pub const ESRGAN: &str = "real_esrgan_general_x4v3.onnx";
 pub const BIREFNET: &str = "birefnet_lite.onnx";
 /// Remove background's model isn't in the packages (it would make every download 224 MB
-/// larger for a tool many never use): it is fetched the first time it's used, from the same
-/// pinned file `scripts/setup.sh` takes, and kept in the data folder.
-#[cfg_attr(not(feature = "ai"), allow(dead_code))]
-const BIREFNET_URL: &str = "https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/de15b22ba131738a16dff04aab8bdf8dc32e3ac1/onnx/model.onnx";
-#[cfg_attr(not(feature = "ai"), allow(dead_code))]
-const BIREFNET_SHA256: &str = "5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333";
-const BIREFNET_BYTES: u64 = 224_005_088;
-
-/// A model in the app's assets, or one downloaded into the data folder.
+/// larger for a tool many never use): it is fetched the first time it's used (`models::CUTOUT`)
+/// and kept in the data folder.
 #[cfg_attr(not(feature = "ai"), allow(dead_code))]
 fn model_path(assets: &Path, file: &str) -> PathBuf {
-    let p = assets.join("models").join(file);
-    if p.is_file() {
-        return p;
-    }
-    crate::config::data_dir().map(|d| d.join("models").join(file)).unwrap_or(p)
+    crate::models::path(assets, file)
 }
 
 /// Which AI tools can run, and whether Remove background needs its download first.
@@ -37,7 +26,7 @@ pub fn available(assets: &Path) -> Value {
     let ai = cfg!(feature = "ai") && crate::ai::runtime_present(assets);
     let cut_here = model_path(assets, BIREFNET).is_file();
     json!({"enhance": ai && model_path(assets, ESRGAN).is_file(), "cutout": ai,
-        "cutout_download": if ai && !cut_here { BIREFNET_BYTES } else { 0 }})
+        "cutout_download": if ai && !cut_here { crate::models::CUTOUT.bytes() } else { 0 }})
 }
 
 /// Decode an image the editor sent (PNG or JPEG from a canvas).
@@ -147,14 +136,15 @@ mod ml {
     /// Download Remove background's model into the data folder, with progress in megabytes
     /// and Stop. A stopped download resumes next time.
     fn fetch_birefnet() -> Result<PathBuf> {
-        let dest = crate::config::data_dir()?.join("models").join(BIREFNET);
+        let f = &crate::models::CUTOUT.files[0];
+        let dest = crate::models::dir().join(f.name);
         *JOB.lock().unwrap_or_else(|e| e.into_inner()) = Some(Job {
             kind: "download",
-            total: (BIREFNET_BYTES >> 20) as u32,
+            total: (f.bytes >> 20) as u32,
             started: Some(std::time::Instant::now()),
             ..Default::default()
         });
-        let r = crate::net::download(BIREFNET_URL, &dest, Some(BIREFNET_SHA256), |done, _| {
+        let r = crate::net::download(f.url, &dest, Some(f.sha256), |done, _| {
             job(|j| j.done = (done >> 20) as u32);
             !stopped()
         });

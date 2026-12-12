@@ -117,6 +117,19 @@
     });
   }
 
+  /* Changelog: the version list follows the release being read. */
+  const side = $(".cl-side");
+  if (side && "IntersectionObserver" in window) {
+    const links = new Map($$("a", side).map((a) => [a.getAttribute("href").slice(1), a]));
+    const seen = new Map();
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((e) => seen.set(e.target.id, e.isIntersecting ? e.boundingClientRect.top : null));
+      const top = [...seen].filter(([, y]) => y !== null).sort((a, b) => a[1] - b[1])[0];
+      if (top) links.forEach((a, id) => a.classList.toggle("on", id === top[0]));
+    }, { rootMargin: "-90px 0px -55% 0px" });
+    $$(".cl-rel").forEach((r) => io.observe(r));
+  }
+
   /* ---------- The hero's live search, and the feature cards drawn from the same data ---------- */
   const grid = $("#heroGrid");
   const usesLib = grid || $("#marquee") || $("#paletteViz") || $("#facesViz") || $("#similarViz");
@@ -279,4 +292,5 @@
         <div class="pv-foot"><span><kbd>↵</kbd> open</span><span><kbd>⇧↵</kbd> all results</span><span><kbd>esc</kbd> close</span></div>`;
     }
   }
+
 })();

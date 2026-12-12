@@ -32,6 +32,7 @@
           <button data-view="missing"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>Moved or deleted</button>
           <button type="button" id="navMore" class="nav-more" hidden><svg viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg><span>More</span></button>
         </nav>
+        <nav class="nav nav-albums" id="albumNav" aria-label="Albums" hidden><h4 class="nav-head">Albums</h4><div id="albumList" class="nav"></div></nav>
 
         <div class="rail-foot">
           <div class="engine" id="engine" aria-live="polite">
@@ -72,6 +73,7 @@
                 <option value="oldest">Oldest first</option>
                 <option value="largest">Largest first</option>
                 <option value="smallest">Smallest first</option>
+                <option value="best">Best shots first</option>
               </select>
               <button id="filtersBtn" aria-expanded="false" aria-controls="filters">Filters</button>
             </div>
@@ -94,6 +96,7 @@
             <div class="filters-foot"><button type="button" id="clear">Reset</button></div>
           </form>
           <div id="activeFilters" class="active-filters"></div>
+          <div id="memories" class="memories" hidden></div>
           <div id="wall" class="wall"></div>
           <div id="sentinel" class="sentinel"></div>
           <div id="empty" class="empty" hidden></div>
@@ -120,6 +123,7 @@
             <a href="#set-appearance" data-set="appearance"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/></svg>Appearance</a>
             <a href="#set-indexing" data-set="indexing"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8.5"/><path d="M20 4v4.5h-4.5"/><path d="M20 12a8 8 0 0 1-13.7 5.6L4 15.5"/><path d="M4 20v-4.5h4.5"/></svg>Indexing</a>
             <a href="#set-ai" data-set="ai"><svg viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5l-1.8-5.8-5.7-1.9L10.2 9z"/></svg>People &amp; AI</a>
+            <a href="#set-models" data-set="models"><svg viewBox="0 0 24 24"><path d="M12 3.5v10m0 0-4-4m4 4 4-4"/><path d="M5 15.5v2a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3v-2"/><path d="M18.5 3v3M17 4.5h3"/></svg>More AI</a>
             <a href="#set-captions" data-set="captions"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M7.5 11h4M7.5 14.5h9M14 11h2.5"/></svg>Captions</a>
             <a href="#set-experimental" data-set="experimental"><svg viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.2 17.6A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.8-2.9l-5.3-8.9V3.5"/><path d="M7.5 14.5h9"/></svg>Experimental</a>
             <a href="#set-about" data-set="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.4"/></svg>About</a>
@@ -143,6 +147,8 @@
               <h3>Sidebar</h3>
               <div class="card" id="navPrefs"></div>
               <p class="card-note"><b>On hover</b> sections appear when the pointer is over the sidebar; <b>Hidden</b> ones live behind <b>More</b>. Everything still opens from the View menu.</p>
+              <h3>Library</h3>
+              <div class="card"><label class="card-row"><span class="rt"><b>Show “On this day”</b><small>At the top of the Library: photos taken around today's date in earlier years.</small></span><span class="tgl"><input type="checkbox" id="prefMemories" /><i></i></span></label></div>
               <h3>Colours</h3>
               <div class="card">
                 <div class="card-row"><span class="rt"><b>Clicking a colour copies</b><small>In the viewer's Details, click any colour to copy it.</small></span><span class="seg" id="colorCopy" role="radiogroup" aria-label="Colour format to copy"></span></div>
@@ -153,6 +159,7 @@
               <header><h2>Indexing</h2><p>One background worker that steps aside when your Mac is busy.</p></header>
               <div class="card">
                 <label class="card-row"><span class="rt"><b>Watch folders for changes</b><small>New, moved and deleted files are picked up as they happen.</small></span><span class="tgl"><input type="checkbox" name="auto_scan" /><i></i></span></label>
+                <label class="card-row"><span class="rt"><b>Work faster when you're away</b><small>When nobody has used the keyboard or mouse for three minutes and the computer is plugged in, indexing uses more cores. It slows down again as soon as you're back.</small></span><span class="tgl"><input type="checkbox" name="faster_when_away" /><i></i></span></label>
                 <label class="card-row"><span class="rt"><b>Pause above CPU</b><small>Indexing waits while other apps use more than this.</small></span><span class="num"><input name="max_cpu" type="number" min="15" max="90" /><em>%</em></span></label>
                 <label class="card-row"><span class="rt"><b>Keep memory free</b><small>Indexing waits when less memory than this is available.</small></span><span class="num"><input name="min_available_mb" type="number" min="512" max="4096" /><em>MB</em></span></label>
                 <label class="card-row"><span class="rt"><b>Full rescan every</b><small>A complete check of every folder, on top of live watching.</small></span><span class="num"><input name="scan_interval_secs" type="number" min="60" /><em>sec</em></span></label>
@@ -173,10 +180,16 @@
               </div>
             </section>
 
+            <section class="set-group" id="set-models">
+              <header><h2>More AI</h2><p>Extra models, downloaded once when you turn a feature on and kept beside your library. Like everything else, they run on this computer.</p></header>
+              <div class="card" id="modelList"></div>
+              <p class="card-note">Each model comes from a fixed, published version and is checked against its SHA-256 before Tags uses it. A download you stop picks up where it left off.</p>
+            </section>
+
             <section class="set-group" id="set-captions">
               <header><h2>Captions</h2><p>Optional sentences describing each photo.</p></header>
               <div class="card">
-                <label class="card-row"><span class="rt"><b>Engine</b><small>Off keeps indexing fastest.</small></span><select name="caption_mode"><option value="off">Off</option><option value="smolvlm">SmolVLM, on device</option><option value="florence">Florence-2, local service</option><option value="external">OpenAI-compatible endpoint</option></select></label>
+                <label class="card-row"><span class="rt"><b>Engine</b><small>Off keeps indexing fastest.</small></span><select name="caption_mode"><option value="off">Off</option><option value="smolvlm">SmolVLM, on device</option><option value="external">OpenAI-compatible endpoint</option></select></label>
                 <label class="card-row"><span class="rt"><b>Endpoint URL</b><small>For a local or remote OpenAI-compatible service.</small></span><input class="wide" name="external_url" placeholder="http://127.0.0.1:8001/v1/chat/completions" /></label>
                 <label class="card-row"><span class="rt"><b>Model</b></span><input class="wide" name="external_model" placeholder="model name" /></label>
                 <label class="card-row"><span class="rt"><b>Allow a remote endpoint</b><small>Sends reduced copies of your photos off this computer.</small></span><span class="tgl"><input type="checkbox" name="allow_remote" /><i></i></span></label>

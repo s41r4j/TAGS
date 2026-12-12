@@ -43,6 +43,8 @@ fn has_column(c: &Connection, table: &str, col: &str) -> Result<bool> {
 /// lookup per row. Event summaries are stored when events are regrouped.
 fn migrate(c: &Connection) -> Result<()> {
     let tx = c.unchecked_transaction()?;
+    // What's said in each video (speech.rs). Made first: the search text reads it.
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS speech(hash TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '', lang TEXT NOT NULL DEFAULT '', v INTEGER NOT NULL DEFAULT 0);")?;
     if !has_column(&tx, "assets", "copies")? {
         tx.execute_batch("ALTER TABLE assets ADD COLUMN copies INTEGER NOT NULL DEFAULT 0;
             UPDATE assets SET copies=(SELECT count(*) FROM locations l WHERE l.hash=assets.hash AND l.present=1);")?;
@@ -54,6 +56,15 @@ fn migrate(c: &Connection) -> Result<()> {
             ALTER TABLE events ADD COLUMN top_tags TEXT NOT NULL DEFAULT '';",
         )?;
         refresh_event_summaries(&tx)?;
+    }
+    if !has_column(&tx, "assets", "quality")? {
+        // How good each photo looks (quality.rs), filled in as photos are analysed and, for
+        // older ones, from their thumbnails while the computer is idle.
+        tx.execute_batch("ALTER TABLE assets ADD COLUMN quality REAL;")?;
+    }
+    if !has_column(&tx, "assets", "described")? {
+        // Which version of on-device photo descriptions has seen each photo (describe.rs).
+        tx.execute_batch("ALTER TABLE assets ADD COLUMN described INTEGER NOT NULL DEFAULT 0;")?;
     }
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < 2 {
@@ -100,6 +111,8 @@ fn migrate(c: &Connection) -> Result<()> {
 CREATE INDEX IF NOT EXISTS tags_src_name ON tags(source, name);
 CREATE INDEX IF NOT EXISTS a_date_hash ON assets(capture_ts, hash);
 CREATE INDEX IF NOT EXISTS a_size_hash ON assets(size, hash);
+CREATE INDEX IF NOT EXISTS a_quality_hash ON assets(quality, hash);
+CREATE TABLE IF NOT EXISTS albums(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, filter TEXT NOT NULL, created INTEGER DEFAULT (unixepoch()));
 CREATE INDEX IF NOT EXISTS a_copies ON assets(copies);
 CREATE INDEX IF NOT EXISTS tags_name_hash ON tags(name, hash);
 CREATE INDEX IF NOT EXISTS loc_missing ON locations(present, hash);
@@ -114,6 +127,7 @@ CREATE TABLE IF NOT EXISTS thumb_v(hash TEXT PRIMARY KEY, v INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS scene_v(hash TEXT PRIMARY KEY, v INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rejected_faces(id INTEGER PRIMARY KEY, hash TEXT NOT NULL, bbox TEXT NOT NULL, frame REAL DEFAULT 0, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS rejected_faces_hash ON rejected_faces(hash);
+CREATE TABLE IF NOT EXISTS frame_vecs(hash TEXT NOT NULL, t REAL NOT NULL, embedding BLOB NOT NULL, PRIMARY KEY(hash, t));
 CREATE TABLE IF NOT EXISTS undo_log(id INTEGER PRIMARY KEY, label TEXT NOT NULL, data TEXT NOT NULL, created INTEGER DEFAULT (unixepoch()));
 CREATE TRIGGER IF NOT EXISTS loc_copies_ins AFTER INSERT ON locations BEGIN
   UPDATE assets SET copies=(SELECT count(*) FROM locations l WHERE l.hash=NEW.hash AND l.present=1) WHERE hash=NEW.hash;
@@ -141,9 +155,9 @@ UPDATE events SET
     Ok(())
 }
 /// Text indexed for search: kind, caption, camera, colour, codec, date, file paths, tags,
-/// people's names, the event name and the words read in the picture. The FTS row id equals
+/// people's names, the event name, the words read in the picture and the words said in a video. The FTS row id equals
 /// the asset row id.
-const SEARCH_CONTENT: &str = "a.kind||' '||COALESCE(a.caption,'')||' '||COALESCE(a.device,'')||' '||COALESCE(a.color,'')||' '||COALESCE(a.codec,'')||' '||COALESCE(strftime('%Y-%m-%d',a.capture_ts,'unixepoch'),'')||' '||COALESCE((SELECT group_concat(path,' ') FROM locations WHERE hash=a.hash AND present=1),'')||' '||COALESCE((SELECT group_concat(name,' ') FROM tags WHERE hash=a.hash),'')||' '||COALESCE((SELECT group_concat(p.name,' ') FROM faces f JOIN people p ON p.id=f.person_id WHERE f.hash=a.hash),'')||' '||COALESCE((SELECT name FROM events WHERE id=a.event_id),'')||' '||COALESCE((SELECT text FROM ocr WHERE hash=a.hash),'')";
+const SEARCH_CONTENT: &str = "a.kind||' '||COALESCE(a.caption,'')||' '||COALESCE(a.device,'')||' '||COALESCE(a.color,'')||' '||COALESCE(a.codec,'')||' '||COALESCE(strftime('%Y-%m-%d',a.capture_ts,'unixepoch'),'')||' '||COALESCE((SELECT group_concat(path,' ') FROM locations WHERE hash=a.hash AND present=1),'')||' '||COALESCE((SELECT group_concat(name,' ') FROM tags WHERE hash=a.hash),'')||' '||COALESCE((SELECT group_concat(p.name,' ') FROM faces f JOIN people p ON p.id=f.person_id WHERE f.hash=a.hash),'')||' '||COALESCE((SELECT name FROM events WHERE id=a.event_id),'')||' '||COALESCE((SELECT text FROM ocr WHERE hash=a.hash),'')||' '||COALESCE((SELECT text FROM speech WHERE hash=a.hash),'')";
 pub fn refresh(c: &Connection, h: &str) -> Result<()> {
     // Delete by row id: the hash column is unindexed in FTS, and deleting by it scanned the
     // whole index on every update.
@@ -471,6 +485,8 @@ pub fn stats(c: &Connection) -> Result<Value> {
 }
 pub fn detail(c: &Connection, h: &str) -> Result<Value> {
     let mut a=c.query_row("SELECT hash,kind,size,width,height,duration,codec,capture_ts,date_source,device,lat,lon,colors,color,phash,frame_hashes,fingerprint,warning,caption,ai_state,ai_error,event_id FROM assets WHERE hash=?1",[h],|r|Ok(json!({"hash":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"size":r.get::<_,i64>(2)?,"width":r.get::<_,i64>(3)?,"height":r.get::<_,i64>(4)?,"duration":r.get::<_,f64>(5)?,"codec":r.get::<_,String>(6)?,"capture_ts":r.get::<_,i64>(7)?,"date_source":r.get::<_,String>(8)?,"device":r.get::<_,String>(9)?,"lat":r.get::<_,Option<f64>>(10)?,"lon":r.get::<_,Option<f64>>(11)?,"colors":r.get::<_,String>(12)?,"color":r.get::<_,String>(13)?,"phash":r.get::<_,String>(14)?,"frame_hashes":r.get::<_,String>(15)?,"fingerprint":r.get::<_,String>(16)?,"warning":r.get::<_,String>(17)?,"caption":r.get::<_,String>(18)?,"ai_state":r.get::<_,String>(19)?,"ai_error":r.get::<_,String>(20)?,"event_id":r.get::<_,Option<i64>>(21)?})))?;
+    a["quality"] = json!(c.query_row("SELECT quality FROM assets WHERE hash=?1", [h], |r| r.get::<_, Option<f64>>(0))?);
+    a["speech"] = json!(c.query_row("SELECT text FROM speech WHERE hash=?1", [h], |r| r.get::<_, String>(0)).optional()?.unwrap_or_default());
     let mut s = c.prepare("SELECT path,present FROM locations WHERE hash=?1")?;
     a["paths"] = json!(s
         .query_map([h], |r| Ok(
@@ -517,6 +533,26 @@ pub struct Filter {
     pub sort: String,
     pub duplicates: bool,
     pub missing: bool,
+}
+/// The columns of one library item as the wall shows it (`row_json` reads them).
+const ROW_COLS: &str = r#"a.hash,a.kind,a.size,a.width,a.height,a.duration,a.capture_ts,a.color,a.caption,a.ai_state,
+  COALESCE((SELECT path FROM locations WHERE hash=a.hash AND present=1 ORDER BY (lower(path) LIKE '%copy%' OR lower(path) LIKE '%backup%'), length(path), path LIMIT 1),
+           (SELECT path FROM locations WHERE hash=a.hash LIMIT 1),''),
+  a.copies, a.quality,
+  COALESCE((SELECT group_concat(name,', ') FROM tags WHERE hash=a.hash AND source IN ('ai','detail','user','learned') AND name NOT IN ('no detected faces','people')),'')"#;
+fn row_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(json!({"hash":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"size":r.get::<_,i64>(2)?,"width":r.get::<_,i64>(3)?,"height":r.get::<_,i64>(4)?,"duration":r.get::<_,f64>(5)?,"capture_ts":r.get::<_,i64>(6)?,"color":r.get::<_,String>(7)?,"caption":r.get::<_,String>(8)?,"ai_state":r.get::<_,String>(9)?,"path":r.get::<_,String>(10)?,"copies":r.get::<_,i64>(11)?,"quality":r.get::<_,Option<f64>>(12)?,"tags":r.get::<_,String>(13)?}))
+}
+/// Library items in the order given (items no longer in the library are left out).
+pub fn rows(c: &Connection, hashes: &[&str]) -> Result<Vec<Value>> {
+    let mut s = c.prepare_cached(&format!("SELECT {ROW_COLS} FROM assets a WHERE a.hash=?1 AND a.copies>0"))?;
+    let mut out = vec![];
+    for h in hashes {
+        if let Some(v) = s.query_row([h], row_json).optional()? {
+            out.push(v);
+        }
+    }
+    Ok(out)
 }
 /// Library search. The WHERE clause is assembled from only the active filters so SQLite can
 /// drive each query from the right index; per-row extras (path, tags) are computed only for
@@ -637,6 +673,8 @@ pub fn search(c: &Connection, f: &Filter) -> Result<Vec<Value>> {
         "oldest" => ("a.capture_ts ASC, a.hash ASC", "a_date_hash"),
         "largest" => ("a.size DESC, a.hash DESC", "a_size_hash"),
         "smallest" => ("a.size ASC, a.hash ASC", "a_size_hash"),
+        // Photos not scored yet (NULL) come last.
+        "best" => ("a.quality DESC, a.hash DESC", "a_quality_hash"),
         _ => ("a.capture_ts DESC, a.hash DESC", "a_date_hash"),
     };
     let walk = !selective && estimate != i64::MAX && estimate > 1500;
@@ -653,19 +691,13 @@ pub fn search(c: &Connection, f: &Filter) -> Result<Vec<Value>> {
     };
     let offset = f.offset.clamp(0, 10_000_000);
     let sql = format!(
-        r#"SELECT a.hash,a.kind,a.size,a.width,a.height,a.duration,a.capture_ts,a.color,a.caption,a.ai_state,
-  COALESCE((SELECT path FROM locations WHERE hash=a.hash AND present=1 ORDER BY (lower(path) LIKE '%copy%' OR lower(path) LIKE '%backup%'), length(path), path LIMIT 1),
-           (SELECT path FROM locations WHERE hash=a.hash LIMIT 1),''),
-  a.copies,
-  COALESCE((SELECT group_concat(name,', ') FROM tags WHERE hash=a.hash AND source IN ('ai','detail','user') AND name NOT IN ('no detected faces','people')),'')
+        r#"SELECT {ROW_COLS}
 FROM (SELECT a.hash FROM {from} WHERE {} ORDER BY {order} LIMIT {limit} OFFSET {offset}) page
 JOIN assets a ON a.hash=page.hash ORDER BY {order}"#,
         wh.join(" AND ")
     );
     let mut s = c.prepare_cached(&sql)?;
-    let rows = s.query_map(rusqlite::params_from_iter(ps), |r| {
-        Ok(json!({"hash":r.get::<_,String>(0)?,"kind":r.get::<_,String>(1)?,"size":r.get::<_,i64>(2)?,"width":r.get::<_,i64>(3)?,"height":r.get::<_,i64>(4)?,"duration":r.get::<_,f64>(5)?,"capture_ts":r.get::<_,i64>(6)?,"color":r.get::<_,String>(7)?,"caption":r.get::<_,String>(8)?,"ai_state":r.get::<_,String>(9)?,"path":r.get::<_,String>(10)?,"copies":r.get::<_,i64>(11)?,"tags":r.get::<_,String>(12)?}))
-    })?;
+    let rows = s.query_map(rusqlite::params_from_iter(ps), row_json)?;
     let mut out: Vec<Value> = rows.collect::<rusqlite::Result<_>>()?;
     if f.person > 0 {
         // Where this person is in each picture, so a group photo can highlight them.

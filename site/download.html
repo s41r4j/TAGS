@@ -33,8 +33,10 @@
         <a href="privacy.html">Privacy</a>
         <a href="demo.html">Live demo</a>
         <a href="about.html">About</a>
+        <a href="changelog.html">Changelog</a>
       </nav>
       <div class="nav-end">
+        <a class="sponsor" href="https://github.com/sponsors/s41r4j" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.7c0 5.6-7.5 10.2-7.5 10.2z"/></svg><span>Sponsor</span></a>
         <a class="gh" href="https://github.com/s41r4j/TAGS" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.19 1.76 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.7 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg><span>GitHub</span></a>
         <a class="btn small primary" href="download.html" aria-current="page">Download</a>
         <button class="menu-btn" id="menuBtn" aria-label="Menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
@@ -54,19 +56,19 @@
             <span class="os-name">macOS</span>
             <p>Unzip, drag <b>Tags</b> to Applications, then right-click it and choose <b>Open</b> the first time (the app isn't notarised yet).</p>
             <a class="btn primary" data-file="Tags-macos-arm64.zip" href="https://github.com/s41r4j/TAGS/releases/latest/download/Tags-macos-arm64.zip"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download for macOS</a>
-            <div class="req"><span><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M8 20h8M12 16v4"/></svg>macOS 11+, Apple Silicon</span><span><svg viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M8 7V5h8v2"/></svg><i data-size="Tags-macos-arm64.zip">About 760 MB</i></span></div>
+            <div class="req"><span><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M8 20h8M12 16v4"/></svg>macOS 11+, Apple Silicon</span><span><svg viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M8 7V5h8v2"/></svg><i data-size="Tags-macos-arm64.zip">About 430 MB</i></span></div>
           </article>
           <article class="dl-card os reveal" data-os="win" data-d="1">
             <span class="os-name">Windows</span>
             <p>Unzip anywhere and open <b>Tags.exe</b>. If SmartScreen stops it the first time, choose <b>More info</b>, then <b>Run anyway</b> (the app isn't signed yet).</p>
             <a class="btn primary" data-file="Tags-windows-x64.zip" href="https://github.com/s41r4j/TAGS/releases/latest/download/Tags-windows-x64.zip"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download for Windows</a>
-            <div class="req"><span><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Windows 10 or 11, 64-bit</span><span><svg viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M8 7V5h8v2"/></svg><i data-size="Tags-windows-x64.zip">About 760 MB</i></span></div>
+            <div class="req"><span><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M8 20h8M12 16v4"/></svg>Windows 10 or 11, 64-bit</span><span><svg viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M8 7V5h8v2"/></svg><i data-size="Tags-windows-x64.zip">About 430 MB</i></span></div>
           </article>
           <article class="dl-card os reveal" data-os="linux" data-d="2">
             <span class="os-name">Linux</span>
             <p>Extract it and run <b>./install.sh</b>: Tags joins your applications menu. Needs WebKitGTK 4.1, already on Ubuntu 22.04, Debian 12, Fedora 39 and later.</p>
             <div class="btns"><a class="btn primary" data-arch="x64" data-file="Tags-linux-x64.tar.gz" href="https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-x64.tar.gz"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Linux x64</a><a class="btn" data-arch="arm64" data-file="Tags-linux-arm64.tar.gz" href="https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-arm64.tar.gz"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Linux arm64</a></div>
-            <div class="req"><span><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M8 20h8M12 16v4"/></svg>x64 or arm64</span><span><svg viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M8 7V5h8v2"/></svg><i data-size="Tags-linux-x64.tar.gz">About 760 MB</i></span></div>
+            <div class="req"><span><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M8 20h8M12 16v4"/></svg>x64 or arm64</span><span><svg viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M8 7V5h8v2"/></svg><i data-size="Tags-linux-x64.tar.gz">About 430 MB</i></span></div>
           </article>
         </div>
       </div>
@@ -77,10 +79,10 @@
         <div class="section-head center reveal"><h2 class="h2">Before you download</h2></div>
         <div class="faq reveal">
           <details><summary>How big a library can it handle?</summary><p>It was measured on a synthetic 100,000-item library with a million tags: library pages in 3 ms and searches in 4 to 9 ms. Tagging takes about 0.6 s a photo and runs in the background, pausing when your computer is busy.</p></details>
-          <details><summary>Can I search by a description, like “dog on a beach at sunset”?</summary><p>Search uses tags, the text in pictures, names and metadata, and every word must match: <i>dog beach</i> finds dogs on beaches. Free-form search by meaning isn't exposed yet.</p></details>
+          <details><summary>Can I search by a description, like “dog on a beach at sunset”?</summary><p>Yes, from version 0.0.4. Turn on <b>Search by meaning</b> in Settings › More AI (a one-time 599 MB download) and describe what you're looking for; Tags finds the photos that show it, best first. Ordinary search still matches tags, the text in pictures, names and metadata, and switches to meaning by itself when nothing has every word.</p></details>
           <details><summary>Do I need to download new versions myself?</summary><p>No, from version 0.0.3 on. Twice a day Tags asks GitHub whether a new version is out, downloads it in the background, checks it against the release's checksums and installs it the next time Tags restarts, putting the old version back if anything goes wrong. A notice in the sidebar lets you restart right away. Nothing about your library is sent, and you can turn it off in Settings.</p></details>
           <details><summary>Why does my computer warn me the first time I open it?</summary><p>Tags isn't signed or notarised yet. On macOS, right-click Tags.app and choose Open once. On Windows, choose More info, then Run anyway.</p></details>
-          <details><summary>Does it work offline?</summary><p>Yes. Everything Tags does with your photos runs on your computer. It goes online only to check for updates, and once to download the model for the editor's Remove background, the first time you use it.</p></details>
+          <details><summary>Does it work offline?</summary><p>Yes. Everything Tags does with your photos runs on your computer. It goes online only to check for updates, and once for each optional model you turn on (search by meaning, photo descriptions, speech in videos, sharper text reading, the editor's Remove background).</p></details>
           <details><summary>Is it free?</summary><p>Yes. Tags is free and its source is on GitHub.</p></details>
         </div>
       </div>
@@ -95,7 +97,7 @@
           <p>A private, on-device library for the photos and videos already on your computer.</p>
         </div>
         <div><h4>Product</h4><a href="features.html">Features</a><a href="features.html#how">How it works</a><a href="privacy.html">Privacy</a><a href="demo.html">Live demo</a><a href="film.html">The film</a><a href="download.html">Download</a></div>
-        <div><h4>Project</h4><a href="about.html">About</a><a href="https://github.com/s41r4j/TAGS">Source code</a><a href="https://github.com/s41r4j/TAGS/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/s41r4j/TAGS/issues">Report an issue</a></div>
+        <div><h4>Project</h4><a href="about.html">About</a><a href="https://github.com/s41r4j/TAGS">Source code</a><a href="changelog.html">Changelog</a><a href="https://github.com/s41r4j/TAGS/issues">Report an issue</a><a href="https://github.com/sponsors/s41r4j">Sponsor Tags</a></div>
         <div><h4>Credits</h4><a href="about.html#credits">Photos &amp; music</a><a href="https://github.com/s41r4j/TAGS/blob/main/THIRD_PARTY.md">Models &amp; licences</a><a href="https://github.com/s41r4j">@s41r4j</a></div>
       </div>
       <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.2</span></span></div>

@@ -154,6 +154,20 @@ pub struct ResultFrame {
     faces: Vec<(String, Vec<f32>, f32)>,
     /// Every detected face, including ones too small to recognise reliably.
     face_count: usize,
+    /// Named colours and their share of the picture (fingerprint::color_names).
+    colors: Vec<(&'static str, f32)>,
+}
+/// Longest side of the working copy the models and colour measurement see. They shrink the
+/// picture to 224 or 640 pixels anyway; shrinking a 12 MP photo once, quickly, instead of once
+/// per model took analysis from 316 to about 200 ms a photo (faces are still re-checked in
+/// full-resolution crops).
+const WORK_SIDE: u32 = 1024;
+pub fn working_copy(im: &DynamicImage) -> std::borrow::Cow<'_, DynamicImage> {
+    if im.width().max(im.height()) > WORK_SIDE {
+        std::borrow::Cow::Owned(im.thumbnail(WORK_SIDE, WORK_SIDE))
+    } else {
+        std::borrow::Cow::Borrowed(im)
+    }
 }
 #[cfg(feature = "ai")]
 mod native {
@@ -331,8 +345,9 @@ mod native {
             if self.vision.is_none() {
                 self.vision = Some(session(&self.root.join("vision_model.onnx"))?);
             }
+            let work = working_copy(im);
             let s = self.vision.as_mut().unwrap();
-            let input = nchw(im, 224, 224, false, true);
+            let input = nchw(&work, 224, 224, false, true);
             let o = s.run(ort::inputs![Tensor::from_array((
                 [1usize, 3, 224, 224],
                 input
@@ -351,8 +366,9 @@ mod native {
                 .collect();
             drop(o);
             // Second opinions: the face detector and the measured colours.
-            let (faces, face_count) = self.faces(im)?;
-            let vivid = fingerprint::color_names(im)
+            let (faces, face_count) = self.faces_with(im, &work)?;
+            let colors = fingerprint::color_names(&work);
+            let vivid = colors
                 .iter()
                 .filter(|(n, c)| *c >= 0.05 && !matches!(*n, "black" | "white" | "gray" | "brown" | "beige"))
                 .count();
@@ -363,6 +379,7 @@ mod native {
                 labels: scores,
                 faces,
                 face_count,
+                colors,
             })
         }
         /// Run YuNet on a 640×640 canvas whose top-left `rw`×`rh` area holds the picture.
@@ -455,12 +472,29 @@ mod native {
         }
         /// Recognisable faces (box, identity embedding, score) and the count of all faces.
         #[allow(clippy::type_complexity)]
+        #[cfg(test)]
         pub(crate) fn faces(&mut self, im: &DynamicImage) -> Result<(Vec<(String, Vec<f32>, f32)>, usize)> {
+            let work = working_copy(im);
+            self.faces_with(im, &work)
+        }
+        /// `work` is `im` shrunk (working_copy): the whole-picture search runs on it, which
+        /// is the same as on the original once both are fitted into YuNet's 640 px canvas.
+        #[allow(clippy::type_complexity)]
+        fn faces_with(&mut self, im: &DynamicImage, work: &DynamicImage) -> Result<(Vec<(String, Vec<f32>, f32)>, usize)> {
             let (w, h) = im.dimensions();
-            if w == 0 || h == 0 {
+            if w == 0 || h == 0 || work.width() == 0 {
                 return Ok((vec![], 0));
             }
-            let mut boxes = self.detect_region(im, [0, 0, w, h])?;
+            let mut boxes = self.detect_region(work, [0, 0, work.width(), work.height()])?;
+            let k = w as f32 / work.width() as f32;
+            if k != 1. {
+                for (b, kp, _) in boxes.iter_mut() {
+                    *b = b.map(|x| x * k);
+                    for p in kp.iter_mut() {
+                        *p = p.map(|x| x * k);
+                    }
+                }
+            }
             boxes.sort_by(|a, b| b.2.total_cmp(&a.2));
             let mut kept: Vec<Face> = vec![];
             for b in boxes {
@@ -665,6 +699,41 @@ fn caption(im: &DynamicImage, assets: &Path, cfg: &Config) -> Result<String> {
     }
     Err(anyhow!("Unsupported caption mode"))
 }
+/// The next picture, decoded on another thread while the current one is analysed: decoding a
+/// 12 MP JPEG takes about 60 ms, a quarter of the time per photo.
+type Prefetched = (PathBuf, (u64, i64), std::thread::JoinHandle<Result<DynamicImage>>);
+static PREFETCH: std::sync::Mutex<Option<Prefetched>> = std::sync::Mutex::new(None);
+fn prefetch_next(c: &Connection, assets: &Path, current: &str) {
+    let next: Option<String> = c
+        .query_row(
+            "SELECT hash FROM assets WHERE ai_state='pending' AND copies>0 AND kind='image' AND hash!=?1 ORDER BY created, rowid LIMIT 1",
+            [current],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some(p) = next.and_then(|h| db::best_path(c, &h).ok()).map(PathBuf::from) else { return };
+    let Ok(stamp) = media::mtime(&p) else { return };
+    let (path, assets) = (p.clone(), assets.to_path_buf());
+    let handle = std::thread::spawn(move || {
+        config::background_priority();
+        media::read_image(&path, &assets)
+    });
+    *PREFETCH.lock().unwrap() = Some((p, stamp, handle));
+}
+/// The picture at `path`, from the prefetch when it's this one and the file hasn't changed.
+fn decode(path: &Path, stamp: (u64, i64), assets: &Path) -> Result<DynamicImage> {
+    let pre = PREFETCH.lock().unwrap().take();
+    if let Some((p, st, h)) = pre {
+        if p == path && st == stamp {
+            if let Ok(r) = h.join() {
+                return r;
+            }
+        }
+    }
+    media::read_image(path, assets)
+}
 /// Threads for each model session; set from the config before the engine loads a model.
 pub static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
 /// Analyse the next pending item, oldest first. `on_start` receives its hash and path.
@@ -697,12 +766,15 @@ pub fn next(
         }
         let mut results = vec![];
         let mut colors = vec![];
+        let mut pixels = None;
         let mut text = String::new();
         let mut caption_error = String::new();
         let mut last_error = None;
         for t in times {
             let im = if kind == "image" {
-                media::read_image(&path, assets)?
+                let im = decode(&path, initial, assets)?;
+                prefetch_next(c, assets, &h);
+                im
             } else {
                 // A moment that won't decode (past the last frame of a very short clip, a
                 // damaged stretch) is skipped; the video fails only if none decodes.
@@ -717,9 +789,12 @@ pub fn next(
             let r = engine.image(&im)?;
             let first = results.is_empty();
             if first {
-                colors = fingerprint::color_names(&im);
+                colors = r.colors.clone();
+                pixels = Some(crate::quality::measure(&working_copy(&im)));
             }
-            if first && cfg.caption_mode != "off" {
+            // "florence" was a developer-only local service; descriptions are now made on
+            // this computer by their own stage (describe.rs).
+            if first && cfg.caption_mode != "off" && cfg.caption_mode != "florence" {
                 match caption(&im, assets, cfg) {
                     Ok(s) => text = s,
                     Err(e) => caption_error = e.to_string(),
@@ -754,12 +829,16 @@ pub fn next(
             tx.execute("UPDATE assets SET color=?1 WHERE hash=?2", params![names.join(","), h])?;
         }
         let mut vectors = vec![];
+        let mut frames = vec![];
         let mut any_faces = false;
         for (t, r) in results {
             for (l, s) in r.labels {
                 db::tag(&tx, &h, &l, "ai", s)?;
             }
             if let Some(v) = r.embedding {
+                if kind == "video" {
+                    frames.push((t, v.clone()));
+                }
                 vectors.push(v)
             }
             any_faces |= r.face_count > 0;
@@ -794,10 +873,14 @@ pub fn next(
                 *a += x;
             }
         }
+        let packed = fingerprint::compact(&avg);
+        let quality = pixels.and_then(|px| crate::quality::score(&packed, &px));
         tx.execute(
-            "UPDATE assets SET embedding=?1,caption=?2,ai_state='done',ai_error=?3 WHERE hash=?4",
-            params![fingerprint::compact(&avg), text, caption_error, h],
+            "UPDATE assets SET embedding=?1,caption=?2,ai_state='done',ai_error=?3,quality=?4 WHERE hash=?5",
+            params![packed, text, caption_error, quality, h],
         )?;
+        // Each moment's own vector, so search by meaning can find (and open at) the moment.
+        crate::vindex::save_frames(&tx, &h, &frames)?;
         crate::edits::apply_rejections(&tx, &h)?;
         crate::scene::derive(&tx, assets, &h)?;
         db::refresh(&tx, &h)?;
@@ -842,6 +925,55 @@ mod tests {
                 println!("FACE\t{p}\t{bbox}\t{score}\t{}", serde_json::to_string(&v).unwrap());
             }
             println!("COUNT\t{p}\t{n}");
+        }
+    }
+    /// Where the time goes per picture: `TAGS_PROBE` lists files.
+    /// `cargo test --release probe_timing -- --ignored --nocapture`.
+    #[cfg(feature = "ai")]
+    #[test]
+    #[ignore]
+    fn probe_timing() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        THREADS.store(4, std::sync::atomic::Ordering::Relaxed);
+        let mut e = Engine::new(&root).unwrap();
+        let (mut td, mut tall, mut tf, mut tc) = (0., 0., 0., 0.);
+        let files: Vec<String> = std::env::var("TAGS_PROBE").unwrap().lines().map(String::from).collect();
+        let _ = e.image(&crate::media::read_image(Path::new(&files[0]), &root).unwrap());
+        for p in &files {
+            let t = std::time::Instant::now();
+            let im = crate::media::read_image(Path::new(p), &root).unwrap();
+            td += t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            let _ = e.image(&im).unwrap();
+            tall += t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            let _ = e.faces(&im).unwrap();
+            tf += t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            let _ = fingerprint::color_names(&im);
+            tc += t.elapsed().as_secs_f64();
+        }
+        let n = files.len() as f64 * 0.001;
+        println!("per picture: decode {:.0} ms, analysis {:.0} ms (faces {:.0} ms, colours {:.0} ms)", td / n, tall / n, tf / n, tc / n);
+    }
+    /// Writes "file,feature…,vector…" rows for TAGS_PROBE's files to TAGS_PROBE_OUT, to fit
+    /// the quality model (quality.rs).
+    #[cfg(feature = "ai")]
+    #[test]
+    #[ignore]
+    fn probe_quality_features() {
+        use std::io::Write;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        THREADS.store(4, std::sync::atomic::Ordering::Relaxed);
+        let mut e = Engine::new(&root).unwrap();
+        let mut out = std::fs::File::create(std::env::var("TAGS_PROBE_OUT").unwrap()).unwrap();
+        for p in std::env::var("TAGS_PROBE").unwrap().lines() {
+            let im = crate::media::read_image(Path::new(p), &root).unwrap();
+            let r = e.image(&im).unwrap();
+            let px = crate::quality::measure(&working_copy(&im));
+            let v = fingerprint::compact(&r.embedding.unwrap());
+            let row: Vec<String> = px.features().iter().map(|x| x.to_string()).chain(v.iter().map(|x| (*x as i8).to_string())).collect();
+            writeln!(out, "{},{}", Path::new(p).file_name().unwrap().to_string_lossy(), row.join(",")).unwrap();
         }
     }
     fn score(label: &str, cos: f32, mean: f32) -> Score<'_> {

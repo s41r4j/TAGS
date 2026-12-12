@@ -96,7 +96,7 @@ pub fn handle(st: &State, r: Req) -> Resp {
         };
         let response = match (get, path.as_str()) {
             (true, "/api/status") => {
-                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"data_dir":st.data,"version":env!("CARGO_PKG_VERSION"),"ai_assets":ai::available(&st.assets),"text":crate::ocr::counts(&c).map(|(read,total)|json!({"read":read,"total":total,"available":crate::ocr::available(&st.assets)})).unwrap_or_default(),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some(),"update":crate::update::info()})
+                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"data_dir":st.data,"version":env!("CARGO_PKG_VERSION"),"ai_assets":ai::available(&st.assets),"text":crate::ocr::counts(&c).map(|(read,total)|json!({"read":read,"total":total,"available":crate::ocr::available(&st.assets)})).unwrap_or_default(),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some(),"update":crate::update::info(),"meaning":crate::meaning::available(&st.assets)})
             }
             (true, "/api/config") => {
                 let mut v = serde_json::to_value(st.config())?;
@@ -165,7 +165,64 @@ pub fn handle(st: &State, r: Req) -> Resp {
                     "camera": camera,
                 })
             }
-            (true, "/api/similar") => json!(db::similar(&c, &query(&u, "hash"))?),
+            (true, "/api/albums") => crate::albums::list(&c)?,
+            (false, "/api/albums/save") => {
+                let id = crate::albums::save(&c, v["id"].as_i64(), v["name"].as_str().unwrap_or(""), v.get("filter").filter(|f| !f.is_null()))?;
+                json!({"id": id})
+            }
+            (false, "/api/albums/remove") => json!({"removed": crate::albums::remove(&c, v["id"].as_i64().unwrap_or(-1))?}),
+            (true, "/api/memories") => crate::albums::memories(&c, &query(&u, "today"))?,
+            (true, "/api/similar") => {
+                let h = query(&u, "hash");
+                let ix = crate::vindex::get(st, &c)?;
+                let mut list = match ix.position(&h) {
+                    Some(i) => json!(ix.similar(i, 100)),
+                    // Not analysed yet: only near-identical pictures can be found, the slow way.
+                    None => json!(db::similar(&c, &h)?),
+                };
+                // How good each looks, so the viewer can point out the best of a burst.
+                let mut q = c.prepare_cached("SELECT quality FROM assets WHERE hash=?1")?;
+                for it in list.as_array_mut().into_iter().flatten() {
+                    let hh = it["hash"].as_str().unwrap_or_default().to_string();
+                    it["quality"] = json!(q.query_row([hh], |r| r.get::<_, Option<f64>>(0)).ok().flatten());
+                }
+                list
+            }
+            (false, "/api/meaning") => {
+                let q = strv(&v, "q")?.trim().to_string();
+                if q.is_empty() {
+                    return Err(anyhow!("Type what you're looking for"));
+                }
+                if !crate::meaning::available(&st.assets) {
+                    return Err(anyhow!("Search by meaning isn't turned on (Settings › People & AI)"));
+                }
+                let (ranked, near) = crate::meaning::rank(st, &c, &q, v["kind"].as_str().unwrap_or(""))?;
+                let offset = v["offset"].as_u64().unwrap_or(0) as usize;
+                let limit = (v["limit"].as_u64().unwrap_or(60) as usize).clamp(1, 200);
+                let page: Vec<&Value> = ranked.iter().skip(offset).take(limit).collect();
+                let hashes: Vec<&str> = page.iter().filter_map(|x| x["hash"].as_str()).collect();
+                let mut items = db::rows(&c, &hashes)?;
+                for it in items.iter_mut() {
+                    if let Some(m) = page.iter().find(|x| x["hash"] == it["hash"]) {
+                        it["score"] = m["score"].clone();
+                        it["moment"] = m["moment"].clone();
+                    }
+                }
+                json!({"items": items, "total": ranked.len(), "near": near})
+            }
+            (true, "/api/models") => crate::models::list(&st.assets),
+            (false, "/api/models/download") => {
+                crate::models::start(&st.assets, strv(&v, "id")?, |_| {})?;
+                crate::models::list(&st.assets)
+            }
+            (false, "/api/models/stop") => {
+                crate::models::stop();
+                crate::models::list(&st.assets)
+            }
+            (false, "/api/models/remove") => {
+                crate::models::remove(strv(&v, "id")?)?;
+                crate::models::list(&st.assets)
+            }
             (true, "/api/preview") => {
                 let h = query(&u, "hash");
                 let plain = query(&u, "frame").is_empty()
@@ -949,5 +1006,66 @@ mod editor_tests {
         // The extract route also opens Finder, so the test calls the tool it uses directly.
         let p = crate::tools::extract(&path, f["offset"].as_u64().unwrap(), f["length"].as_u64().unwrap(), "zip", &out).unwrap();
         assert!(fs::read(p).unwrap().starts_with(b"PK\x03\x04"));
+    }
+}
+
+/// The app's pages and API over plain HTTP on 127.0.0.1, for checking the UI in a browser
+/// during development (the app itself serves them only inside its window). Runs the worker
+/// too. `TAGS_PROBE_DATA=<library copy> TAGS_PROBE_PORT=8768 cargo test --release
+/// serve_over_http -- --ignored --nocapture`.
+#[cfg(test)]
+mod http_probe {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    #[test]
+    #[ignore]
+    fn serve_over_http() {
+        let data = PathBuf::from(std::env::var("TAGS_PROBE_DATA").unwrap());
+        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let cfg = crate::config::Config::load(&data).unwrap();
+        crate::db::init(&crate::db::open(&data).unwrap()).unwrap();
+        let st = std::sync::Arc::new(State::new(data, assets, cfg));
+        let w = st.clone();
+        std::thread::spawn(move || crate::worker::run(w));
+        let port = std::env::var("TAGS_PROBE_PORT").unwrap_or_else(|_| "8768".into());
+        let l = std::net::TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+        println!("serving on http://127.0.0.1:{port}/");
+        for s in l.incoming().flatten() {
+            let st = st.clone();
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                if r.read_line(&mut line).is_err() {
+                    return;
+                }
+                let mut parts = line.split_whitespace();
+                let (method, target) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("/").to_string());
+                let (mut len, mut range) = (0usize, None);
+                loop {
+                    let mut h = String::new();
+                    if r.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
+                        break;
+                    }
+                    let (k, v) = h.split_once(':').unwrap_or(("", ""));
+                    match k.to_ascii_lowercase().as_str() {
+                        "content-length" => len = v.trim().parse().unwrap_or(0),
+                        "range" => range = Some(v.trim().to_string()),
+                        _ => {}
+                    }
+                }
+                let mut body = vec![0; len];
+                let _ = r.read_exact(&mut body);
+                let url = url::Url::parse(&format!("tags://localhost{target}")).unwrap();
+                let resp = handle(&st, Req { method, url, range, body });
+                let mut out = s;
+                let mut head = format!("HTTP/1.1 {} X\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n", resp.status, resp.kind, resp.body.len());
+                for (k, v) in &resp.headers {
+                    head += &format!("{k}: {v}\r\n");
+                }
+                let _ = out.write_all(head.as_bytes());
+                let _ = out.write_all(b"\r\n");
+                let _ = out.write_all(&resp.body);
+            });
+        }
     }
 }

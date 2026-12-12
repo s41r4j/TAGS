@@ -4,7 +4,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "CHANGELOG.md", "scripts/build_changelog.py", ".github/workflows/pages.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/configure-pages@v6
+      # The Changelog page shows only released versions of CHANGELOG.md.
+      - run: python3 scripts/build_changelog.py
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

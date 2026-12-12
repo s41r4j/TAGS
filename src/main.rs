@@ -2,21 +2,32 @@
 // there (see `attach_console`).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod ai;
+mod albums;
 mod api;
 mod app;
 mod config;
 mod db;
+mod describe;
 mod edits;
 mod events;
 mod fingerprint;
+mod idle;
+mod learn;
+mod meaning;
 mod media;
+mod models;
+mod quality;
 mod net;
 mod places;
 mod ocr;
 mod scene;
+#[cfg(feature = "ai")]
+mod seq2seq;
+mod speech;
 mod tools;
 mod organize;
 mod update;
+mod vindex;
 mod vocab;
 mod worker;
 use anyhow::{anyhow, Context, Result};

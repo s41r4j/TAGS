@@ -36,6 +36,8 @@ pub struct State {
     pub on_quit: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     /// The worker has stopped.
     pub finished: AtomicBool,
+    /// Nobody is at the computer and it's on mains power: indexing uses more cores (idle.rs).
+    pub away: AtomicBool,
 }
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -155,6 +157,7 @@ impl State {
             progress: Mutex::new(Progress::default()),
             on_quit: std::sync::OnceLock::new(),
             finished: AtomicBool::new(false),
+            away: AtomicBool::new(false),
         }
     }
     pub fn config(&self) -> Config {
@@ -212,7 +215,7 @@ impl State {
         self.changed();
     }
     pub fn status(&self, phase: &str, path: &str, cpu: f32, mem: u64) {
-        *self.status.lock().unwrap() = json!({"phase":phase,"path":path,"cpu":cpu,"available_mb":mem,"paused":self.paused.load(Ordering::Relaxed)})
+        *self.status.lock().unwrap() = json!({"phase":phase,"path":path,"cpu":cpu,"available_mb":mem,"paused":self.paused.load(Ordering::Relaxed),"away":self.away.load(Ordering::Relaxed)})
     }
     fn halt(&self) -> bool {
         self.stopping.load(Ordering::Relaxed) || self.paused.load(Ordering::Relaxed)
@@ -641,7 +644,7 @@ fn discover(c: &rusqlite::Connection, state: &State) -> Result<bool> {
 /// items changed the library; stops early when discovery or a pause is requested.
 fn index_queue(state: &State, g: &mut Governor) -> Result<usize> {
     let cfg = state.config();
-    let workers = cfg.index_workers();
+    let workers = if state.away.load(Ordering::Relaxed) { cfg.away_index_workers() } else { cfg.index_workers() };
     state.progress.lock().unwrap().index_workers = workers;
     let c = db::open(&state.data)?;
     let changed = std::sync::atomic::AtomicUsize::new(0);
@@ -719,6 +722,14 @@ fn inner(state: &Arc<State>) -> Result<()> {
     let mut last = Instant::now() - Duration::from_secs(3600);
     let mut engine: Option<ai::Engine> = None;
     let mut reader: Option<crate::ocr::Reader> = None;
+    // Photo descriptions (describe.rs): loaded while there are photos to describe.
+    let mut describer: Option<crate::describe::Describer> = None;
+    let mut describe_retry = Instant::now() - Duration::from_secs(600);
+    let mut last_describe = Instant::now();
+    // Speech in videos (speech.rs).
+    let mut listener: Option<crate::speech::Listener> = None;
+    let mut listen_retry = Instant::now() - Duration::from_secs(600);
+    let mut last_listen = Instant::now();
     let mut ocr_retry = Instant::now() - Duration::from_secs(300);
     let mut last_ocr = Instant::now();
     let mut ai_retry = Instant::now() - Duration::from_secs(300);
@@ -750,6 +761,11 @@ fn inner(state: &Arc<State>) -> Result<()> {
     .ok();
     let mut watched: Vec<PathBuf> = vec![];
     let mut dirty: Option<Instant> = None;
+    let mut away = crate::idle::Away::new();
+    // Learned tags: what they were last learned from, and when that was checked.
+    let mut learned_from = String::new();
+    let mut learn_checked = Instant::now() - Duration::from_secs(60);
+    let mut threads_now = 0;
     loop {
         if state.stopping.load(Ordering::Relaxed) {
             break;
@@ -806,15 +822,32 @@ fn inner(state: &Arc<State>) -> Result<()> {
             dirty = None;
             continue;
         }
+        // More cores while nobody is at the computer; models are reloaded with the new count.
+        let fast = cfg.faster_when_away && away.update(g.cpu);
+        state.away.store(fast, Ordering::Relaxed);
+        let threads = if fast { cfg.away_ai_workers() } else { cfg.ai_workers() };
+        if threads != threads_now {
+            if let Some(e) = engine.as_mut() {
+                e.release();
+            }
+            reader = None;
+            describer = None;
+            listener = None;
+            threads_now = threads;
+        }
         let queued = db::queue_len(&c)?;
         let work_left = queued > 0
             || (cfg.auto_ai && ai::available(&state.assets))
-            || (cfg.read_text && crate::ocr::available(&state.assets) && crate::ocr::pending(&c).unwrap_or(false));
+            || (cfg.read_text && crate::ocr::available(&state.assets) && crate::ocr::pending(&c, &state.assets).unwrap_or(false))
+            || (crate::describe::available(&state.assets) && crate::describe::pending(&c).unwrap_or(false))
+            || (crate::speech::available(&state.assets) && crate::speech::pending(&c).unwrap_or(false));
         if work_left && !g.allowed(state) {
             if let Some(e) = engine.as_mut() {
                 e.release();
             }
             reader = None;
+            describer = None;
+            listener = None;
             state.status("waiting for resources", "", g.cpu, g.mem);
             thread::sleep(Duration::from_millis(800));
             continue;
@@ -837,7 +870,7 @@ fn inner(state: &Arc<State>) -> Result<()> {
         }
         // 3. AI: tags, faces and captions, one item at a time.
         if cfg.auto_ai && ai::available(&state.assets) {
-            ai::THREADS.store(cfg.ai_workers(), Ordering::Relaxed);
+            ai::THREADS.store(threads, Ordering::Relaxed);
             if engine.is_none() && ai_retry.elapsed() > Duration::from_secs(120) {
                 ai_retry = Instant::now();
                 match ai::Engine::new(&state.assets) {
@@ -875,9 +908,14 @@ fn inner(state: &Arc<State>) -> Result<()> {
         // 4. Text in pictures, once every picture has its tags. One picture per pass, so a
         // new folder or a pause still takes effect right away.
         if cfg.read_text && crate::ocr::available(&state.assets) && ai::runtime_present(&state.assets) {
+            // The larger models were installed or removed: start again with the right ones.
+            if reader.as_ref().is_some_and(|r| r.plus != crate::ocr::plus(&state.assets)) {
+                reader = None;
+                ocr_retry = Instant::now() - Duration::from_secs(600);
+            }
             if reader.is_none() && ocr_retry.elapsed() > Duration::from_secs(120) {
                 ocr_retry = Instant::now();
-                ai::THREADS.store(cfg.ai_workers(), Ordering::Relaxed);
+                ai::THREADS.store(threads, Ordering::Relaxed);
                 match crate::ocr::Reader::new(&state.assets) {
                     Ok(r) => reader = Some(r),
                     Err(e) => db::error(&c, "<Text reading setup>", &e.to_string()),
@@ -897,6 +935,55 @@ fn inner(state: &Arc<State>) -> Result<()> {
         } else {
             reader = None;
         }
+        // 5. What's said in videos (the "Speech in videos" pack): before descriptions, since
+        // videos are few and quick to listen to.
+        if crate::speech::available(&state.assets) && ai::runtime_present(&state.assets) {
+            if listener.is_none() && listen_retry.elapsed() > Duration::from_secs(120) && crate::speech::pending(&c).unwrap_or(false) {
+                listen_retry = Instant::now();
+                ai::THREADS.store(threads, Ordering::Relaxed);
+                match crate::speech::Listener::new(&state.assets) {
+                    Ok(l) => listener = Some(l),
+                    Err(e) => db::error(&c, "<Speech setup>", &e.to_string()),
+                }
+            }
+            if let Some(l) = listener.as_mut() {
+                state.status("listening to videos", "", g.cpu, g.mem);
+                if crate::speech::next(&c, l, &state.assets)?.is_some() {
+                    last_listen = Instant::now();
+                    state.changed();
+                    continue;
+                }
+                if last_listen.elapsed() > Duration::from_secs(15) {
+                    listener = None;
+                }
+            }
+        } else {
+            listener = None;
+        }
+        // 6. Photo descriptions, once tags and text are done (the "Describe photos" pack).
+        if crate::describe::available(&state.assets) && ai::runtime_present(&state.assets) {
+            if describer.is_none() && describe_retry.elapsed() > Duration::from_secs(120) && crate::describe::pending(&c).unwrap_or(false) {
+                describe_retry = Instant::now();
+                ai::THREADS.store(threads, Ordering::Relaxed);
+                match crate::describe::Describer::new(&state.assets) {
+                    Ok(d) => describer = Some(d),
+                    Err(e) => db::error(&c, "<Photo descriptions setup>", &e.to_string()),
+                }
+            }
+            if let Some(d) = describer.as_mut() {
+                state.status("describing photos", "", g.cpu, g.mem);
+                if crate::describe::next(&c, d, &state.assets)?.is_some() {
+                    last_describe = Instant::now();
+                    state.changed();
+                    continue;
+                }
+                if last_describe.elapsed() > Duration::from_secs(15) {
+                    describer = None;
+                }
+            }
+        } else {
+            describer = None;
+        }
         if since_events > 0 {
             events::correlate(&c, cfg.event_gap_minutes)?;
             since_events = 0;
@@ -910,6 +997,32 @@ fn inner(state: &Arc<State>) -> Result<()> {
             consolidated = true;
             if db::consolidate_people(&c)? > 0 {
                 state.invalidate();
+            }
+        }
+        // Learn the user's own tags again when their examples or the library changed.
+        if learn_checked.elapsed() > Duration::from_secs(5) {
+            learn_checked = Instant::now();
+            let sig: String = c.query_row(
+                "SELECT (SELECT count(*)||':'||COALESCE(sum(rowid),0) FROM tags WHERE source='user')||'/'||(SELECT count(*) FROM rejected_tags)||'/'||(SELECT count(*) FROM assets WHERE ai_state='done')",
+                [],
+                |r| r.get(0),
+            )?;
+            if sig != learned_from {
+                state.status("learning your tags", "", g.cpu, g.mem);
+                match crate::vindex::get(state, &c).and_then(|ix| crate::learn::run(&c, &ix)) {
+                    Ok(n) if n > 0 => state.invalidate(),
+                    Ok(_) => {}
+                    Err(e) => db::error(&c, "<Learned tags>", &e.to_string()),
+                }
+                learned_from = sig;
+            }
+        }
+        // While idle, score photos analysed before quality scores existed.
+        {
+            match crate::quality::backfill(&c, &state.data, 40) {
+                Ok(n) if n > 0 => state.invalidate(),
+                Ok(_) => {}
+                Err(e) => db::error(&c, "<Photo quality>", &e.to_string()),
             }
         }
         // While idle, remake older, softer image thumbnails a few at a time.

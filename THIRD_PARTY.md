@@ -20,6 +20,19 @@ Before redistributing a package built another way, include the same notices and 
 - **Real-ESRGAN** General x4v3 (Xintao Wang et al., https://github.com/xinntao/Real-ESRGAN), BSD-3-Clause. ONNX export from Qualcomm AI Hub Models v0.68.0 (https://huggingface.co/qualcomm/Real-ESRGAN-General-x4v3, BSD-3-Clause). The editor's Enhance, only when clicked.
 - **BiRefNet-lite** (Peng Zheng et al., https://github.com/ZhengPeng7/BiRefNet), MIT. ONNX export: https://huggingface.co/onnx-community/BiRefNet_lite-ONNX (MIT), revision de15b22ba131738a16dff04aab8bdf8dc32e3ac1. The editor's Remove background, only when clicked. Not in the packages: Tags downloads this pinned file (SHA-256 checked) into the data folder the first time the tool is used.
 
+### Downloaded when you turn a feature on (Settings › More AI)
+
+Not in the packages. Each file comes from the pinned revision below, is checked against its SHA-256 (in `src/models.rs`) and is kept in the data folder's `models/`.
+
+- **Search by meaning**: the text half of **SigLIP 2** base/16-224 (Google, Apache-2.0), 16-bit ONNX export with its tokenizer from https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX (revision dedd1e35000301332db9d8d769b3c0f9d5af72ad).
+- **Photo descriptions**: **Florence-2** base, fine-tuned (Microsoft, MIT, https://huggingface.co/microsoft/Florence-2-base-ft). ONNX export from https://huggingface.co/onnx-community/Florence-2-base-ft (revision e88a44eaf3791a35eae0c5a47b3dbcd36e67eb6f): the 16-bit vision encoder and the 8-bit token embedding, encoder and decoder, with the tokenizer.
+- **Speech in videos**: **Whisper** base (OpenAI, MIT, https://github.com/openai/whisper). 16-bit ONNX export with its tokenizer from https://huggingface.co/onnx-community/whisper-base (revision 27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c).
+- **Sharper text reading**: **PP-OCRv6** medium detection and recognition (PaddlePaddle, Apache-2.0), from https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_det_onnx (revision 61323801669c338b7891481ec7bac61ce31b576a) and https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx (revision 50c7eacafc52fa7bcf4194e8cd08e46f8558504b).
+
+### Fitted to published data
+
+- **Photo quality** (`src/quality.bin`, 775 numbers): a linear model fitted to the human ratings of 800 photos from the **KonIQ-10k** database (V. Hosu, H. Lin, T. Szirányi and D. Saupe, "KonIQ-10k: An Ecologically Valid Database for Deep Learning of Blind Image Quality Assessment", IEEE Transactions on Image Processing 29, 2020; https://doi.org/10.18419/DARUS-2435), CC BY 4.0. No KonIQ photos are included; only the fitted weights.
+
 ## Libraries
 
 - **ONNX Runtime** 1.22.0 (Microsoft, https://github.com/microsoft/onnxruntime), MIT. `setup.sh` takes the official shared library from the `onnxruntime-node@1.22.0` npm package on macOS and Linux, and from Microsoft's release zip on Windows.
@@ -38,10 +51,9 @@ Tags runs `ffmpeg` and `ffprobe` as separate programs to read videos (https://ff
 - **Place names**: GeoNames (https://www.geonames.org), `cities15000` with country and region names, CC BY 4.0: "Contains data from GeoNames, geonames.org, CC BY 4.0". Built into `assets/places.tsv` by `scripts/build_places.py`; districts and historical places are left out.
 - **Geist** typeface (The Geist Project Authors), SIL Open Font License 1.1, via Fontsource. Licence text in `ui/fonts/OFL-Geist.txt`.
 
-## Optional captions (off by default, not shipped)
+## Optional captions from another engine (off by default, not shipped)
 
 - **llama.cpp** (https://github.com/ggml-org/llama.cpp, MIT) with SmolVLM (https://huggingface.co/HuggingFaceTB/SmolVLM-500M-Instruct, GGUF at https://huggingface.co/ggml-org/SmolVLM-500M-Instruct-GGUF), if you add them to `assets/`. Review the model and projector licences first.
-- **Florence-2** (https://huggingface.co/microsoft/Florence-2-base) through `scripts/florence_dev.py`, a local development service. It runs upstream model code, so pin a reviewed revision.
 
 ## The website and film
 

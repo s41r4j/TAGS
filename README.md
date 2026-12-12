@@ -14,6 +14,7 @@
   <a href="https://github.com/s41r4j/TAGS/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/s41r4j/TAGS?label=release&color=e8d2a0" /></a>
   <a href="https://github.com/s41r4j/TAGS/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/s41r4j/TAGS/actions/workflows/ci.yml/badge.svg" /></a>
   <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-2b2b2e" />
+  <a href="https://github.com/sponsors/s41r4j"><img alt="Sponsor" src="https://img.shields.io/badge/sponsor-%E2%99%A5-e5839f" /></a>
 </p>
 
 <p align="center">
@@ -61,6 +62,11 @@ Tags opens and asks for a folder. Choose one (your Pictures folder is a good sta
 | | |
 |---|---|
 | **Instant search** | Press **⌘K**, **⌘T** or **⌘F** (**Ctrl** on Windows and Linux) anywhere, or click the search bar. People, tags, events and photos appear as you type, each keystroke answered in under 10 ms even on a 100,000-item library. Enter opens the top hit; Shift-Enter shows every result. The last 4 searches are offered, each removable. |
+| **Search by meaning** | Describe what you're looking for ("kids playing in the snow") and Tags finds the photos that show it, whatever their tags say, best first; a video opens at the matching moment. When no item has every word you typed, Tags switches to meaning by itself. One-time 599 MB download in Settings › More AI. |
+| **More AI, if you want it** | Optional, downloaded once in Settings › More AI and run on your computer: **photo descriptions** (Florence-2) that search finds and screen readers read; **speech in videos** (Whisper), so "happy birthday" finds the video; **sharper text reading** (PP-OCRv6 medium) for signs and posters. |
+| **Learns your tags** | Tag five or more photos yourself ("our dogs") and Tags finds the others that look the same, marked as learned until you confirm (✓) or remove (×) them. Both answers teach it. |
+| **Best shots** | Each photo has a quality score (sharpness, exposure, how it looks), fitted to human ratings. Sort by **Best shots first**; in a burst, the better shot is marked **Best**. |
+| **Albums and memories** | **Save as album** keeps any search in the sidebar, and new matching photos join it by themselves. **On this day** shows photos from this date in earlier years. |
 | **Text in pictures** | Tags reads the words in screenshots, signs, receipts and documents in the background (PP-OCRv6, on this computer) and search finds them, without adding them as tags. The viewer shows the text read, with *Copy text*. |
 | **Library** | Justified photo wall grouped by month, infinite scroll, full-screen viewer with keyboard navigation. Videos play in place. Thumbnails are stored at index time, so a screenful appears in about 20 ms. |
 | **Tags** | On-device AI tags each photo from a 567-label vocabulary (beach, wedding, pizza, gift box, chat messages, receipt…) with broader tags implied (cat implies pet), cross-checked against the face detector and the measured colours. Colours, file types (JPEG, PNG, GIF…) and places (offline, from GPS) are tags too, and so is the scene: **indoors / outdoors**, **people / place / object / animal photo** (or **graphic**), orientation, how many people, and morning / afternoon / evening / night. People get detail too when the photo clearly shows it: what they're doing (*person riding a horse*, *performer on stage*, *audience*), who they are (*athlete*, *chef*, *musician*) and what they wear (*hard hat*, *graduation gown*). Search knows synonyms (*outside* finds outdoors). Edit tags on one picture or many: removed tags stay removed. |
@@ -78,17 +84,15 @@ Tags opens and asks for a folder. Choose one (your Pictures folder is a good sta
 | **Indexing queue** | Click the status card in the sidebar (or press **⌘J** / **Ctrl+J**) to see the pipeline live: files found, files waiting to be read and tagged, what is being worked on right now, what is next, what just finished, the pace and the time left. Pause and resume from there. |
 | **Gentle on your computer** | One background worker that pauses when other programs keep the CPU busy or memory is under pressure, and watches your folders for changes. |
 
-## How it works
-
 ## Private by design
 
 - Everything runs on your computer. Your photos, tags and names never leave it.
-- Tags connects to the internet for two things, neither carrying anything about your library: checking GitHub twice a day for a new version (turn it off in Settings › About), and downloading the editor's Remove background model the first time you use it (224 MB, checksum verified).
+- Tags connects to the internet for two things, neither carrying anything about your library: checking GitHub twice a day for a new version (turn it off in Settings › About), and downloading an optional model when you turn on a feature that needs it (Settings › More AI, or the editor's Remove background), each from a pinned source and checksum verified.
 - There is no server: the window talks to the app over a private in-process scheme, so nothing listens on a network port. Pages are served with a restrictive content security policy.
 - Your files stay where they are. Tags moves, renames or changes nothing unless you ask; the editor always saves a new copy.
 - The index, thumbnails and names live in `~/.tags` (override with `--data` or `TAGS_DATA`). Back it up to keep your tags and names; delete it to start over.
 - Face groups are for organizing your own photos. They are not identity verification.
-- Optional captions (off by default) can come from a bundled SmolVLM, a local Florence-2 service (`scripts/florence_dev.py`) or an OpenAI-compatible endpoint you choose; a remote endpoint needs your explicit consent and HTTPS.
+- Photo descriptions and speech are written on your computer. Captions from another engine (off by default) can come from a bundled SmolVLM or an OpenAI-compatible endpoint you choose; a remote endpoint needs your explicit consent and HTTPS.
 
 ## How it works
 
@@ -122,9 +126,14 @@ flowchart TD
 | SigLIP 2 scene vectors (`assets/models/scene.json`) | Indoors/outdoors, people/place/object/animal photo and photo-vs-graphic, from the same image embedding (no extra model) |
 | [PP-OCRv6 small](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx) detection and recognition | Reads the text in pictures for search (18,708-character dictionary in `assets/models/ocr_dict.json`) |
 | [Real-ESRGAN General x4v3](https://github.com/xinntao/Real-ESRGAN) | Editor: Enhance, only when clicked |
-| [BiRefNet-lite](https://github.com/ZhengPeng7/BiRefNet) | Editor: Remove background, only when clicked |
+| [BiRefNet-lite](https://github.com/ZhengPeng7/BiRefNet) | Editor: Remove background, only when clicked (downloaded the first time) |
+| SigLIP 2 text model (16-bit) | Search by meaning (optional download) |
+| [Florence-2 base](https://huggingface.co/microsoft/Florence-2-base-ft) | Photo descriptions (optional download) |
+| [Whisper base](https://github.com/openai/whisper) | Speech in videos (optional download) |
+| [PP-OCRv6 medium](https://huggingface.co/PaddlePaddle/PP-OCRv6_medium_rec_onnx) | Sharper text reading (optional download) |
+| Quality weights (`src/quality.bin`) | Best shots: 775 numbers fitted to KonIQ-10k's human ratings, on the SigLIP vector plus sharpness and exposure |
 
-Optional captions can come from a bundled SmolVLM (llama.cpp), a local Florence-2 service, or an OpenAI-compatible endpoint you choose. Captions are off by default, and remote endpoints need explicit consent and HTTPS.
+Captions from another engine can come from a bundled SmolVLM (llama.cpp) or an OpenAI-compatible endpoint you choose. They are off by default, and remote endpoints need explicit consent and HTTPS.
 
 ## Measured
 
@@ -142,38 +151,15 @@ Optional captions can come from a bundled SmolVLM (llama.cpp), a local Florence-
 
 **Faces** match OpenCV's reference YuNet + SFace pipeline: box overlap 0.98 and identity agreement 0.99 at the same resolution. Each face is re-detected in a close crop before recognition, which raised identity agreement with the full-resolution reference from 0.86 to 0.95 on large photos. On LFW's 6,000 standard pairs SFace reaches 99.43%; AuraFace (ArcFace ResNet-100) was tested and scored 99.35%, and lower on a hand-labelled personal library, so SFace stays. Faces under 40 px aren't used for identity.
 
-**Indexing**: about 0.6 s per photo for tags and faces together on a laptop-class CPU core.
+**Indexing**: about 0.2 s per 12 MP photo for tags, faces and colours on 4 cores of an Apple M-series laptop, with the next photo decoded meanwhile.
+
+**Search by meaning**: on Flickr30k's 1,000 test photos and 5,000 captions, the right photo is first for 79% of captions and in the top 10 for 97%; 35 to 50 ms a search. *Looks similar*: 5 ms on 100,000 items.
+
+**Best shots**: the quality score ranks 800 KonIQ-10k photos like their human ratings at 0.83 (Spearman, 5-fold cross-validation).
 
 **Scene tags**: indoors/outdoors 97.2% right on 285 SUN397 scene photos (the closest 1.8% are left untagged); people/place/object/animal photo 93.7% on 1,216 benchmark photos; 0.25% of photos mistaken for graphics.
 
 **Editor AI**: Enhance works at up to 3 MP and resizes to the chosen size: about 43 s for a 12 MP photo at same size or ×2. It sharpens edges and lettering clearly but smooths fine texture, hence the Strength slider (PSNR on 4× shrunk photos 22.70 dB vs 22.97 dB bicubic, which penalises invented detail). Remove background takes 7.5 to 10 s at 1024 px on the CPU. Both can be stopped mid-run. Core ML was measured slower than the CPU for Enhance (186–220 ms vs 159 ms per tile).
-
-## Privacy
-
-<details>
-<summary><b>Measured</b>: search speed, tag accuracy, faces, text reading, editor AI</summary>
-
-**Search speed** on a synthetic 100,000-item library (1 million tags, 39,000 faces), over HTTP on one CPU core:
-
-| Request | Time |
-|---|---|
-| Library page, any sort | 3 ms |
-| Text search ("beach", "wedding", "iphone 2019") | 4 to 9 ms |
-| Tag, person, event, colour and date filters | 1 to 23 ms |
-| Instant-search suggestions | 4 to 9 ms |
-| A page of 30 thumbnails | 23 ms (1.5 s when decoded from originals) |
-
-**Tag accuracy** on 522 labelled photos from public benchmarks (SUN397 scenes, Food-101, Oxford pets, WebSight screenshots, CORD receipts): the best tag is correct 90.4% of the time, a correct tag is shown for 95.4%, and no photo is left untagged (about 2 tags each).
-
-**Faces** match OpenCV's reference YuNet + SFace pipeline: box overlap 0.98 and identity agreement 0.99 at the same resolution. Each face is re-detected in a close crop before recognition, which raised identity agreement with the full-resolution reference from 0.86 to 0.95 on large photos. On LFW's 6,000 standard pairs SFace reaches 99.43%; AuraFace (ArcFace ResNet-100) was tested and scored 99.35%, and lower on a hand-labelled personal library, so SFace stays. Faces under 40 px aren't used for identity.
-
-**Indexing**: about 0.6 s per photo for tags and faces together on a laptop-class CPU core.
-
-**Scene tags**: indoors/outdoors 97.2% right on 285 SUN397 scene photos (the closest 1.8% are left untagged); people/place/object/animal photo 93.7% on 1,216 benchmark photos; 0.25% of photos mistaken for graphics.
-
-**Editor AI**: Enhance works at up to 3 MP and resizes to the chosen size: about 43 s for a 12 MP photo at same size or ×2. It sharpens edges and lettering clearly but smooths fine texture, hence the Strength slider (PSNR on 4× shrunk photos 22.70 dB vs 22.97 dB bicubic, which penalises invented detail). Remove background takes 7.5 to 10 s at 1024 px on the CPU. Both can be stopped mid-run. Core ML was measured slower than the CPU for Enhance (186–220 ms vs 159 ms per tile).
-
-</details>
 
 ## Build from source
 
@@ -230,6 +216,16 @@ src/ai.rs            ONNX models, calibrated tag selection, face detection and r
 src/scene.rs         Scene tags: indoors/outdoors, photo subject, people details, time of day
 src/vocab.rs         The tag vocabulary and broader tags
 src/ocr.rs           Reading the text in pictures (PP-OCRv6) for search
+src/meaning.rs       Search by meaning (SigLIP 2 text model)
+src/vindex.rs        In-memory 8-bit vector index: Looks similar, meaning, video moments
+src/learn.rs         Tags learned from your own examples
+src/quality.rs       Photo quality score (Best shots)
+src/albums.rs        Smart albums and On this day
+src/describe.rs      Photo descriptions (Florence-2)
+src/speech.rs        Speech in videos (Whisper): log-mel and decoding
+src/seq2seq.rs       Step-by-step decoding shared by Florence-2 and Whisper
+src/models.rs        Optional model packs: download, verify, remove
+src/idle.rs          Away detection for faster indexing
 src/db.rs            SQLite schema, full-text search, stats, people and events
 src/events.rs        Time, device and location event grouping
 src/fingerprint.rs   BLAKE3, perceptual hash, palette, colour names, compact vectors
@@ -268,9 +264,10 @@ Update the `labels.json` checksum in `scripts/setup.sh` afterwards. Scene vector
 
 ## Known limits
 
-- Video analysis samples 5 frames (3 to 9 in Settings), so brief moments can be missed. Full scene detection is a later step.
-- Natural-language search by meaning ("dog on a beach at sunset") isn't exposed yet; search uses tags, names and metadata.
-- *Looks similar* scans vectors (about 200 ms at 100,000 items). It loads beside the viewer, but very large libraries will want a vector index.
+- Video analysis looks at one frame per shot, up to 5 (3 to 9 in Settings), so brief moments can be missed.
+- Search by meaning works on the photo as a whole: it finds "a red car" reliably, small details less so, and it can't count ("three dogs").
+- Photo descriptions take about 2.6 s a photo and speech about 1 s per 30 s of sound, so a large library takes hours to finish in the background. Speech covers the first ten minutes of each video.
+- Learned tags need at least five of your own examples and work best for things that look alike (a pet, a car, a place); ideas that look different each time ("my favourites") are hard to learn.
 - Windows and Linux builds pass the same end-to-end check as the Mac on GitHub's machines (indexing, AI tags, faces, text, video), but have had less everyday use. Camera RAW files need macOS; on Windows and Linux, HEIC and AVIF photos and every common video format (AV1 included) are read with the bundled ffmpeg.
 - Builds aren't signed yet, so macOS and Windows warn the first time you open Tags.
 - Stored thumbnails take about 40 KB per item (4 GB per 100,000) in the data folder.
