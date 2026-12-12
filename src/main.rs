@@ -115,7 +115,11 @@ pub fn autostart(action: &str) -> Result<()> {
     if !matches!(action, "install" | "remove") {
         return Err(anyhow!("Use install or remove"));
     }
-    let exe = std::env::current_exe()?;
+    // An AppImage runs from a mount whose path changes every launch: start the AppImage itself.
+    let exe = match std::env::var_os("APPIMAGE").filter(|_| cfg!(target_os = "linux")) {
+        Some(p) => PathBuf::from(p),
+        None => std::env::current_exe()?,
+    };
     let home = directories::BaseDirs::new()
         .context("Home unavailable")?
         .home_dir()

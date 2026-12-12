@@ -135,6 +135,25 @@ version is set in `Cargo.toml` and shown in **Tags → About Tags**.
   text, descriptions or speech have work (0.3 s each time at 100,000 items).
 - The "Search by meaning isn't turned on" message pointed to the wrong Settings section.
 
+### Real installers
+- Tags now downloads as something you install, not an archive to unpack:
+  - **macOS**: `Tags-macos-arm64.dmg`, a disk image to drag Tags from into Applications.
+  - **Windows**: `Tags-Setup-windows-x64.exe`, an installer that needs no administrator rights.
+    It installs into your user folder (so Tags can still update itself), adds Tags to the Start
+    menu and, if you like, the desktop, and lists it in Settings › Apps to uninstall. Uninstalling
+    keeps your library and removes **Open at login**.
+  - **Linux**: `Tags-linux-<arch>.AppImage`, one file to make executable and run on any
+    distribution, and `Tags-linux-<arch>.deb` for Debian and Ubuntu, which installs to `/opt/tags`
+    with a menu entry and `tags` on the PATH.
+- The `.zip` and `.tar.gz` stay in each release: installed copies update themselves from them,
+  and they still work as portable copies.
+- The AppImage and the `.deb` don't replace themselves; Tags says when a new version is out.
+  **Open at login** from an AppImage starts the AppImage itself.
+- Every release checks each installer end to end before publishing it (the new Packages
+  workflow): it installs and uninstalls the Windows installer and the `.deb`, opens the disk
+  image, and runs the AppImage.
+- The download page offers the installers, and the archives for releases made before them.
+
 ### About
 - Settings › About links to the website, the changelog and the source code, and has a
   **Sponsor** button; its licence note lists the optional models and KonIQ-10k.

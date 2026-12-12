@@ -1,13 +1,13 @@
-# Builds Tags for every system with its AI models, checks each package end to end
-# (scripts/smoke_test.py) and publishes them on GitHub Releases as v<version in Cargo.toml>.
+# Builds Tags for every system (the Packages workflow: package.yml), checks each download end
+# to end, and publishes them on GitHub Releases as v<version in Cargo.toml>.
 #
 # Runs only by hand: Actions > Release > Run workflow, on main. If a release for the
 # version in Cargo.toml exists, its files are replaced; otherwise a new release is made.
-# The website's links always give the latest release:
-#   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-macos-arm64.zip
-#   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-windows-x64.zip
-#   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-x64.tar.gz
-#   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-arm64.tar.gz
+# The website's links always give the latest release, e.g.
+#   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-macos-arm64.dmg
+#   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-Setup-windows-x64.exe
+#   https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-x64.AppImage
+# The .zip and .tar.gz files are what installed copies update themselves from: keep their names.
 name: Release
 on:
   workflow_dispatch:
@@ -17,100 +17,16 @@ concurrency:
   group: release
   cancel-in-progress: false
 jobs:
-  # The packages ship FFmpeg built from the official source under the LGPL, with dav1d
-  # (scripts/build_ffmpeg.sh), not the developer downloads in setup.sh.
-  ffmpeg:
-    uses: ./.github/workflows/ffmpeg.yml
-
-  # Licence notices for every Rust crate inside, made fresh from Cargo.lock for each release.
-  licenses:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-about@0.9
-      - run: cargo about generate --locked -c packaging/about.toml -o packaging/licenses/Rust-crates.txt packaging/about.hbs
-      - uses: actions/upload-artifact@v6
-        with:
-          name: rust-crates
-          path: packaging/licenses/Rust-crates.txt
-          retention-days: 3
-
   # Every installed copy updates itself from a release: check that still works first.
   update-test:
     uses: ./.github/workflows/update-test.yml
 
-  build:
-    needs: [ffmpeg, licenses, update-test]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: macos-latest, name: Tags-macos-arm64, file: Tags-macos-arm64.zip, ff: macos-arm64 }
-          - { os: windows-latest, name: Tags-windows-x64, file: Tags-windows-x64.zip, ff: windows-x64 }
-          - { os: ubuntu-22.04, name: Tags-linux-x64, file: Tags-linux-x64.tar.gz, ff: linux-x64 }
-          - { os: ubuntu-22.04-arm, name: Tags-linux-arm64, file: Tags-linux-arm64.tar.gz, ff: linux-arm64 }
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v5
-      - name: Linux build dependencies
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev pkg-config xvfb rsync
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Models and runtime (pinned, SHA-256 checked)
-        uses: actions/cache@v5
-        with:
-          path: |
-            assets/models
-            assets/bin
-          key: assets-${{ matrix.name }}-${{ hashFiles('scripts/setup.sh') }}
-      - uses: actions/download-artifact@v7
-        with:
-          name: ffmpeg-${{ matrix.ff }}
-          path: ffmpeg-in
-      - uses: actions/download-artifact@v7
-        with:
-          name: rust-crates
-          path: packaging/licenses
-      - run: TAGS_FFMPEG_DIR=ffmpeg-in ./scripts/setup.sh
-      - name: Build and package
-        run: |
-          case "${{ runner.os }}" in
-            macOS) ./scripts/bundle_macos.sh
-                   ditto -c -k --keepParent dist/Tags.app "dist/${{ matrix.file }}"
-                   echo "EXE=dist/Tags.app/Contents/MacOS/tags" >> "$GITHUB_ENV"
-                   echo "ASSETS=dist/Tags.app/Contents/Resources/assets" >> "$GITHUB_ENV" ;;
-            Windows) ./scripts/bundle_windows.sh
-                   echo "EXE=dist/${{ matrix.name }}/Tags.exe" >> "$GITHUB_ENV"
-                   echo "ASSETS=dist/${{ matrix.name }}/assets" >> "$GITHUB_ENV" ;;
-            Linux) ./scripts/bundle_linux.sh
-                   echo "EXE=dist/${{ matrix.name }}/tags" >> "$GITHUB_ENV"
-                   echo "ASSETS=dist/${{ matrix.name }}/assets" >> "$GITHUB_ENV" ;;
-          esac
-          ls -la dist
-      - name: Smoke test the package
-        run: |
-          "$ASSETS/bin/ffmpeg" -hide_banner -version | head -3
-          if [ "${{ runner.os }}" = Linux ]; then
-            xvfb-run -a python3 scripts/smoke_test.py --exe "$EXE" --assets "$ASSETS"
-          else
-            python scripts/smoke_test.py --exe "$EXE" --assets "$ASSETS"
-          fi
-      - uses: actions/upload-artifact@v6
-        with:
-          name: ${{ matrix.name }}
-          path: dist/${{ matrix.file }}
-          compression-level: 0
-          retention-days: 3
+  package:
+    uses: ./.github/workflows/package.yml
 
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: build
+    needs: [package, update-test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -141,18 +57,20 @@ jobs:
           cat > notes.md <<EOF
           Tags for **macOS** (Apple Silicon), **Windows** (x64) and **Linux** (x64 and arm64), each with its AI models inside.
 
-          | System | Download |
-          | --- | --- |
-          | macOS 11 or later, Apple Silicon | Tags-macos-arm64.zip |
-          | Windows 10 or 11, 64-bit | Tags-windows-x64.zip |
-          | Linux x64 | Tags-linux-x64.tar.gz |
-          | Linux arm64 | Tags-linux-arm64.tar.gz |
+          | System | Download | How to install |
+          | --- | --- | --- |
+          | macOS 11 or later, Apple Silicon | **Tags-macos-arm64.dmg** | Open it and drag Tags to Applications. |
+          | Windows 10 or 11, 64-bit | **Tags-Setup-windows-x64.exe** | Run it: Tags installs for you, no administrator needed, and joins the Start menu. |
+          | Linux x64 / arm64 | **Tags-linux-x64.AppImage** / **Tags-linux-arm64.AppImage** | Make it executable (\`chmod +x\`) and run it. Needs WebKitGTK 4.1 (Ubuntu 22.04, Debian 12, Fedora 39 and later). |
+          | Ubuntu, Debian | **Tags-linux-x64.deb** / **Tags-linux-arm64.deb** | \`sudo apt install ./Tags-linux-x64.deb\` |
 
-          The apps aren't signed yet. On macOS, unzip, move Tags to Applications, then right-click it and choose **Open** the first time. On Windows, unzip and open Tags.exe; if SmartScreen stops it, choose **More info**, then **Run anyway**. On Linux, extract the archive and run \`./install.sh\`.
+          The apps aren't signed yet. On macOS, the first time, right-click Tags and choose **Open** (on macOS 15 and later: try to open it, then **System Settings › Privacy & Security › Open Anyway**). On Windows, if SmartScreen stops the installer, choose **More info**, then **Run anyway**.
+
+          Tags installed from the disk image, the Windows installer or the .tar.gz updates itself; the AppImage and the .deb tell you when a new version is out. The .zip and .tar.gz files are the update packages (and portable copies: unzip and run; on Linux extract and run \`./install.sh\`).
 
           Built from commit ${GITHUB_SHA::7}. What's new: [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md). Checksums: SHA256SUMS.txt.
 
-          Each package includes FFmpeg ${FFV} with dav1d ${DV}, built under the LGPL 2.1 by \`scripts/build_ffmpeg.sh\` from the unmodified sources attached here (ffmpeg-${FFV}.tar.xz, dav1d-${DV}.tar.xz). Licences for everything inside are in the package's \`licenses\` folder.
+          Each package includes FFmpeg ${FFV} with dav1d ${DV}, built under the LGPL 2.1 by \`scripts/build_ffmpeg.sh\` from the unmodified sources attached here (ffmpeg-${FFV}.tar.xz, dav1d-${DV}.tar.xz). Licences for everything inside are in each download's \`licenses\` folder.
 
           Tags 0.0.3 and later update themselves: they download a new release in the background, check it against SHA256SUMS.txt and install it when Tags restarts.
           EOF

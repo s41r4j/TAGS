@@ -107,9 +107,22 @@
       const files = new Map((rel.assets || []).map((a) => [a.name, a]));
       $$("[data-file]").forEach((b) => {
         const f = files.get(b.dataset.file);
+        const alt = !f && b.dataset.alt && files.get(b.dataset.alt);
+        const card = b.closest(".dl-card");
         if (f) b.href = f.url;
+        else if (alt) {
+          /* A release from before the installers (0.0.3): offer its archive, and say how to use it. */
+          b.href = alt.url;
+          if (card) card.dataset.older = "1";
+          const how = card && $(".how", card), size = card && $(`[data-size="${b.dataset.file}"]`, card);
+          if (how && how.dataset.altHtml) how.innerHTML = how.dataset.altHtml;
+          if (size) size.dataset.size = b.dataset.alt;
+        } else if (b.closest(".dl-also")) b.hidden = true;
         else if (rel.none) { b.href = "https://github.com/s41r4j/TAGS/releases"; b.classList.remove("primary"); b.lastChild.textContent = b.dataset.arch ? `${b.dataset.arch}: coming soon` : "Coming soon"; }
       });
+      /* The line of other downloads goes when the card offers an older release's archive, or
+         when none of them is in the release. */
+      $$(".dl-also").forEach((p) => { if (p.closest("[data-older]") || !$$("a:not([hidden])", p).length) p.hidden = true; });
       $$("[data-size]").forEach((e) => {
         const f = files.get(e.dataset.size);
         if (f) e.textContent = `${Math.round(f.size / 1048576)} MB`;

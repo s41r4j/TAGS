@@ -135,6 +135,14 @@ fn writable(dir: &Path) -> bool {
 }
 /// Why Tags can't replace itself where it is, if it can't.
 fn blocked(p: &Package) -> Option<String> {
+    // These are replaced as a whole, by the person: the AppImage is one read-only file and the
+    // .deb is installed by the system's package manager.
+    if p.asset.ends_with(".AppImage") {
+        return Some("Download the new AppImage to update.".into());
+    }
+    if p.asset.ends_with(".deb") {
+        return Some("Download the new .deb and install it to update.".into());
+    }
     let s = p.root.to_string_lossy();
     if s.contains("/AppTranslocation/") {
         return Some("Move Tags to your Applications folder, and it will update itself.".into());

@@ -44,14 +44,16 @@
 
 ## Download
 
-| System | Download | First launch |
+| System | Download | Install |
 | --- | --- | --- |
-| **macOS** 11 or later, Apple Silicon | [Tags-macos-arm64.zip](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-macos-arm64.zip) | Unzip, move Tags to Applications, then right-click it and choose **Open** |
-| **Windows** 10 or 11, 64-bit | [Tags-windows-x64.zip](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-windows-x64.zip) | Unzip and open Tags.exe; if SmartScreen stops it, **More info** → **Run anyway** |
-| **Linux** x64 | [Tags-linux-x64.tar.gz](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-x64.tar.gz) | Extract and run `./install.sh` (needs WebKitGTK 4.1: Ubuntu 22.04, Debian 12, Fedora 39 or later) |
-| **Linux** arm64 | [Tags-linux-arm64.tar.gz](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-arm64.tar.gz) | As above |
+| **macOS** 11 or later, Apple Silicon | [Tags-macos-arm64.dmg](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-macos-arm64.dmg) | Open it and drag Tags to Applications. The first time, right-click Tags and choose **Open** |
+| **Windows** 10 or 11, 64-bit | [Tags-Setup-windows-x64.exe](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-Setup-windows-x64.exe) | Run the installer (no administrator needed); if SmartScreen stops it, **More info** → **Run anyway** |
+| **Linux** x64 | [Tags-linux-x64.AppImage](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-x64.AppImage) or [.deb](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-x64.deb) | AppImage: `chmod +x` it and run it. Debian or Ubuntu: `sudo apt install ./Tags-linux-x64.deb`. Needs WebKitGTK 4.1 (Ubuntu 22.04, Debian 12, Fedora 39 or later) |
+| **Linux** arm64 | [Tags-linux-arm64.AppImage](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-arm64.AppImage) or [.deb](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-arm64.deb) | As above |
 
-Each download is about 590 MB, with the AI models inside. The apps aren't signed yet, hence the first-launch step. Checksums are in `SHA256SUMS.txt` on the [release page](https://github.com/s41r4j/TAGS/releases/latest).
+Tags installed from the disk image or the Windows installer updates itself. The AppImage and the `.deb` say when a new version is out, and you download it again. The release also has `Tags-macos-arm64.zip`, `Tags-windows-x64.zip` and `Tags-linux-<arch>.tar.gz`: the packages installed copies update from, which also work as portable copies (on Linux, extract and run `./install.sh` for a self-updating install). Versions up to 0.0.3 came only as these.
+
+Each download is about 430 MB, with the AI models inside. The apps aren't signed yet, hence the first-launch step. Checksums are in `SHA256SUMS.txt` on the [release page](https://github.com/s41r4j/TAGS/releases/latest).
 
 Tags opens and asks for a folder. Choose one (your Pictures folder is a good start) and it starts at once: files appear in the library as they are read, and tags, text and faces follow. On a Mac, closing the window keeps Tags indexing (click its Dock icon to bring it back, **⌘Q** quits); on Windows and Linux, closing the window quits. Turn on **Open Tags at login** in Settings to keep your library current.
 
@@ -178,7 +180,7 @@ cargo run --release       # opens Tags straight from the build
 
 `setup.sh` takes only pinned files and checks every SHA-256. On another system, supply ONNX Runtime 1.22, ffmpeg and ffprobe with `scripts/prepare_assets.py`.
 
-**Packages.** `./scripts/bundle_macos.sh` makes `dist/Tags.app` (`--link-assets` for a quick one that points at `./assets`), `./scripts/bundle_windows.sh` makes `dist/Tags-windows-x64/` and its `.zip`, and `./scripts/bundle_linux.sh` makes `dist/Tags-linux-<arch>/` with `install.sh`, and its `.tar.gz`. Each carries `packaging/licenses/` as `licenses/`.
+**Packages.** `./scripts/bundle_macos.sh` makes `dist/Tags.app` (`--link-assets` for a quick one that points at `./assets`), `./scripts/bundle_windows.sh` makes `dist/Tags-windows-x64/` and its `.zip`, and `./scripts/bundle_linux.sh` makes `dist/Tags-linux-<arch>/` with `install.sh`, and its `.tar.gz`. Each carries `packaging/licenses/` as `licenses/`. From those, `./scripts/dmg_macos.sh` makes the Mac disk image, `iscc /DAppVersion=<version> packaging\windows\tags.iss` (Inno Setup 6) the Windows installer, and `./scripts/linux_packages.sh` the AppImage and `.deb`. The Packages workflow (`.github/workflows/package.yml`) builds and checks all of them: it installs and uninstalls the Windows installer and the `.deb`, opens the disk image and runs the AppImage.
 
 **Checks.** `cargo test --release` covers search, tag selection and calibration, EXIF quirks, hashes and events. `python3 scripts/smoke_test.py --exe <app> --assets <assets>` checks a whole build: it indexes five demo photos and a short video, then checks the tags, a face, the text read and the video. CI (`.github/workflows/ci.yml`) builds, tests, runs Clippy and the smoke test on macOS, Windows and Linux on every push.
 

@@ -1,0 +1,157 @@
+# Builds every download, with its AI models inside, and checks each one end to end:
+#   macOS    Tags-macos-arm64.dmg (drag to Applications)  + Tags-macos-arm64.zip
+#   Windows  Tags-Setup-windows-x64.exe (installer)       + Tags-windows-x64.zip
+#   Linux    Tags-linux-<arch>.AppImage and .deb          + Tags-linux-<arch>.tar.gz
+# The .zip and .tar.gz are what installed copies update themselves from (src/update.rs); the
+# others are what people download. Called by the Release workflow, which publishes the files;
+# also runs on its own when packaging changes, or by hand, and then publishes nothing.
+name: Packages
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/bundle_*.sh"
+      - "scripts/dmg_macos.sh"
+      - "scripts/linux_packages.sh"
+      - "packaging/**"
+      - ".github/workflows/package.yml"
+permissions:
+  contents: read
+jobs:
+  # The packages ship FFmpeg built from the official source under the LGPL, with dav1d
+  # (scripts/build_ffmpeg.sh), not the developer downloads in setup.sh.
+  ffmpeg:
+    uses: ./.github/workflows/ffmpeg.yml
+
+  # Licence notices for every Rust crate inside, made fresh from Cargo.lock.
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9
+      - run: cargo about generate --locked -c packaging/about.toml -o packaging/licenses/Rust-crates.txt packaging/about.hbs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rust-crates
+          path: packaging/licenses/Rust-crates.txt
+          retention-days: 3
+
+  build:
+    needs: [ffmpeg, licenses]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: Tags-macos-arm64, ff: macos-arm64 }
+          - { os: windows-latest, name: Tags-windows-x64, ff: windows-x64 }
+          - { os: ubuntu-22.04, name: Tags-linux-x64, ff: linux-x64 }
+          - { os: ubuntu-22.04-arm, name: Tags-linux-arm64, ff: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libdbus-1-dev pkg-config xvfb rsync squashfs-tools dpkg-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Models and runtime (pinned, SHA-256 checked)
+        uses: actions/cache@v5
+        with:
+          path: |
+            assets/models
+            assets/bin
+          key: assets-${{ matrix.name }}-${{ hashFiles('scripts/setup.sh') }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: ffmpeg-${{ matrix.ff }}
+          path: ffmpeg-in
+      - uses: actions/download-artifact@v7
+        with:
+          name: rust-crates
+          path: packaging/licenses
+      - run: TAGS_FFMPEG_DIR=ffmpeg-in ./scripts/setup.sh
+      - name: Build the app
+        run: |
+          case "${{ runner.os }}" in
+            macOS) ./scripts/bundle_macos.sh
+                   ditto -c -k --keepParent dist/Tags.app "dist/${{ matrix.name }}.zip"
+                   echo "EXE=dist/Tags.app/Contents/MacOS/tags" >> "$GITHUB_ENV"
+                   echo "ASSETS=dist/Tags.app/Contents/Resources/assets" >> "$GITHUB_ENV" ;;
+            Windows) ./scripts/bundle_windows.sh
+                   echo "EXE=dist/${{ matrix.name }}/Tags.exe" >> "$GITHUB_ENV"
+                   echo "ASSETS=dist/${{ matrix.name }}/assets" >> "$GITHUB_ENV" ;;
+            Linux) ./scripts/bundle_linux.sh
+                   echo "EXE=dist/${{ matrix.name }}/tags" >> "$GITHUB_ENV"
+                   echo "ASSETS=dist/${{ matrix.name }}/assets" >> "$GITHUB_ENV" ;;
+          esac
+          echo "VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+      - name: Smoke test the app
+        run: |
+          "$ASSETS/bin/ffmpeg" -hide_banner -version | head -3
+          if [ "${{ runner.os }}" = Linux ]; then
+            xvfb-run -a python3 scripts/smoke_test.py --exe "$EXE" --assets "$ASSETS"
+          else
+            python scripts/smoke_test.py --exe "$EXE" --assets "$ASSETS"
+          fi
+
+      # macOS: the disk image opens to Tags.app and Applications, and the app inside starts.
+      - name: Disk image (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./scripts/dmg_macos.sh
+          M="$RUNNER_TEMP/tags-dmg"
+          mkdir -p "$M"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$M" dist/Tags-macos-arm64.dmg
+          ls -la "$M"
+          [ "$(readlink "$M/Applications")" = /Applications ]
+          "$M/Tags.app/Contents/MacOS/tags" --version | grep -qx "tags $VERSION"
+          [ "$(cat "$M/Tags.app/Contents/Resources/PACKAGE")" = Tags-macos-arm64.zip ]
+          hdiutil detach -quiet "$M"
+
+      # Windows: the installer installs for this user without administrator rights, the
+      # installed Tags starts and can update itself, and the uninstaller removes it.
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          [ -x "$ISCC" ] || choco install innosetup -y --no-progress
+          MSYS_NO_PATHCONV=1 "$ISCC" -Q "/DAppVersion=$VERSION" packaging/windows/tags.iss
+          ls -la dist
+          powershell -NoProfile -Command "Start-Process -Wait -FilePath 'dist\Tags-Setup-windows-x64.exe' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'"
+          D="$(cygpath "$LOCALAPPDATA")/Programs/Tags"
+          ls "$D"
+          "$D/Tags.exe" --version | cat | grep -qx "tags $VERSION"
+          [ "$(cat "$D/PACKAGE" | tr -d '\r\n')" = Tags-windows-x64.zip ]
+          [ -f "$(cygpath "$APPDATA")/Microsoft/Windows/Start Menu/Programs/Tags.lnk" ]
+          powershell -NoProfile -Command "Start-Process -Wait -FilePath '$(cygpath -w "$D/unins000.exe")' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'"
+          for i in $(seq 1 30); do [ -e "$D" ] || break; sleep 1; done
+          [ ! -e "$D" ] || { echo "Uninstall left $D"; ls -R "$D" | head; exit 1; }
+
+      # Linux: the AppImage runs (unpacked, as runners have no FUSE), and the .deb installs,
+      # starts from the menu's command and uninstalls.
+      - name: AppImage and .deb (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          ./scripts/linux_packages.sh
+          A="${{ matrix.name }}"
+          APPIMAGE_EXTRACT_AND_RUN=1 "./dist/$A.AppImage" --version | grep -qx "tags $VERSION"
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/$A.AppImage" --appimage-extract >/dev/null && [ "$(cat squashfs-root/PACKAGE)" = "$A.AppImage" ] && [ -f squashfs-root/assets/models/labels.json ])
+          dpkg-deb --info "dist/$A.deb"
+          sudo apt-get install -y "./dist/$A.deb"
+          tags --version | grep -qx "tags $VERSION"
+          [ -f /usr/share/applications/tags.desktop ] && [ -f /opt/tags/assets/models/labels.json ]
+          sudo apt-get remove -y tags-app
+          [ ! -e /opt/tags/tags ]
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.name }}
+          path: dist/Tags-*.*
+          compression-level: 0
+          retention-days: 3
