@@ -3,6 +3,22 @@
 All notable changes to Tags. Versions follow [Semantic Versioning](https://semver.org); the
 version is set in `Cargo.toml` and shown in **Tags → About Tags**.
 
+## 0.0.5 (unreleased)
+
+### Website
+- Every **Download** button starts the newest installer for your system (the disk image, the
+  Windows installer or the AppImage for your processor), on a page that says how to install
+  it. The download page no longer offers archives, and its release details are refreshed every
+  ten minutes instead of once per visit.
+- A redesigned **About** page: what Tags believes, the AI models that run on your computer
+  (built in and optional), the story so far, who makes it, and the credits.
+- **New in 0.0.4** on the home page, linking to each new feature.
+- Squarer corners throughout.
+- The live demo is rebuilt from Tags 0.0.4's own output for the same 76 photos (the text read
+  is unchanged; a few tags and the "looks similar" picks differ), and its broken "massey"
+  suggestion is now "adele". `scripts/build_site_demo.py` takes the version from `Cargo.toml`.
+- The version shown on every page is 0.0.4.
+
 ## 0.0.4 (released 2026-12-12)
 
 ### Search by meaning

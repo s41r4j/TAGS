@@ -321,7 +321,7 @@
       const pop = lib.tagCounts.slice(0, 14);
       pBody.innerHTML = (r.length ? `<div class="palette-group"><h4>Recent <button data-forget-all>Clear</button></h4>${r.map((x) => `<div class="p-recent" data-recent="${esc(x)}"><button class="p-row" data-act="query" data-q="${esc(x)}"><span class="ic">${ICON.clock}</span><span><b>${esc(x)}</b></span></button><button class="p-forget" data-forget="${esc(x)}" aria-label="Forget ${esc(x)}">×</button></div>`).join("")}</div>` : "")
         + `<div class="palette-group"><h4>Popular tags</h4><div class="p-chips">${pop.map(([t, n]) => `<button class="tag dim" data-act="tag" data-q="${esc(t)}">${esc(t)} <span class="n">${n}</span></button>`).join("")}</div></div>`
-        + `<div class="palette-group"><h4>Try the text Tags read</h4><div class="p-chips">${["kodak", "flat white", "prazeres", "timex", "willowmoon", "massey"].map((t) => `<button class="tag text" data-act="query" data-q="${t}">${t}</button>`).join("")}</div></div>`;
+        + `<div class="palette-group"><h4>Try the text Tags read</h4><div class="p-chips">${["kodak", "flat white", "prazeres", "timex", "willowmoon", "adele"].map((t) => `<button class="tag text" data-act="query" data-q="${t}">${t}</button>`).join("")}</div></div>`;
       paint(); return;
     }
     const s = lib.suggest(q);

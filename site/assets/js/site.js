@@ -77,29 +77,69 @@
     film.addEventListener("ended", () => { play.hidden = false; play.style.opacity = 1; film.controls = false; });
   }
 
-  /* ---------- Downloads: the visitor's system first, real files and sizes from GitHub ---------- */
+  /* ---------- Downloads: the newest installer for the visitor's system, one click away ---------- */
   const ua = navigator.userAgent, plat = navigator.platform || "";
-  const os = /Win/.test(plat) || /Windows/.test(ua) ? "win" : /Mac|iPhone|iPad/.test(plat) ? "mac" : /Linux|X11/.test(plat + ua) && !/Android/.test(ua) ? "linux" : "";
+  const os = /Win/.test(plat) || /Windows/.test(ua) ? "win" : /Mac/.test(plat) && !/iPhone|iPad/.test(ua) && !(navigator.maxTouchPoints > 1) ? "mac" : /Linux|X11/.test(plat + ua) && !/Android/.test(ua) ? "linux" : "";
   const osName = { mac: "macOS", win: "Windows", linux: "Linux" }[os];
+  const arm = /aarch64|arm64|armv8/i.test(plat + " " + ua);
+  /* releases/latest/download/<file> always gives the newest release's file. */
+  const LATEST = "https://github.com/s41r4j/TAGS/releases/latest/download/";
+  const INSTALLER = {
+    mac: "Tags-macos-arm64.dmg",
+    win: "Tags-Setup-windows-x64.exe",
+    linux: arm ? "Tags-linux-arm64.AppImage" : "Tags-linux-x64.AppImage",
+  };
   if (osName) {
     $$(".dl-label").forEach((e) => (e.textContent = `Download for ${osName}`));
     const card = $(`.dl-card.os[data-os="${os}"]`);
     if (card) { card.classList.add("here"); card.parentElement.prepend(card); }
+    if (os === "linux" && arm) {
+      const a = $('.dl-card.os[data-os="linux"] [data-arch="arm64"]'), x = $('.dl-card.os[data-os="linux"] [data-arch="x64"]');
+      if (a && x) { a.classList.add("primary"); x.classList.remove("primary"); a.parentElement.prepend(a); }
+    }
+    /* Every Download button on the site goes to the download page and starts the download there. */
+    $$('a.btn[href="download.html"]:not([aria-current])').forEach((a) => (a.href = `download.html?get=${os}`));
   }
-  /* The latest release, asked once per visit. null: GitHub didn't answer, so the default
-     links (releases/latest/download/...) stay; {none: true}: there is no release yet. */
+  /* The latest release, asked at most every ten minutes. null: GitHub didn't answer, so the
+     default links (releases/latest/download/...) stay; {none: true}: there is no release yet. */
   const latestRelease = () => {
-    try { const c = sessionStorage.getItem("tags-release"); if (c) return Promise.resolve(JSON.parse(c)); } catch {}
+    try {
+      const c = JSON.parse(sessionStorage.getItem("tags-release2") || "null");
+      if (c && Date.now() - c.at < 600000) return Promise.resolve(c.rel);
+    } catch {}
     return fetch("https://api.github.com/repos/s41r4j/TAGS/releases/latest")
       .then((r) => (r.status === 404 ? { none: true } : r.ok ? r.json() : null))
       .then((rel) => {
         if (!rel) return null;
         const keep = rel.none ? rel : { tag: rel.tag_name, assets: (rel.assets || []).map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url })) };
-        try { sessionStorage.setItem("tags-release", JSON.stringify(keep)); } catch {}
+        try { sessionStorage.setItem("tags-release2", JSON.stringify({ at: Date.now(), rel: keep })); } catch {}
         return keep;
       })
       .catch(() => null);
   };
+  const mb = (n) => `${Math.round(n / 1048576)} MB`;
+
+  /* Arriving from a Download button (download.html?get=mac): start the newest installer for
+     that system and say how to install it. The address loses ?get, so a reload doesn't
+     download again. */
+  const started = $("#dlStarted");
+  const want = new URLSearchParams(location.search).get("get");
+  if (started && INSTALLER[want]) {
+    const file = INSTALLER[want], card = $(`.dl-card.os[data-os="${want}"]`);
+    $("[data-started-os]", started).textContent = { mac: "macOS", win: "Windows", linux: `Linux ${arm ? "arm64" : "x64"}` }[want];
+    $("[data-started-file]", started).textContent = file;
+    $("[data-started-how]", started).innerHTML = card ? $(".how", card).innerHTML : "";
+    const again = $("[data-started-link]", started);
+    again.href = LATEST + file;
+    started.hidden = false;
+    history.replaceState(null, "", location.pathname + location.hash);
+    setTimeout(() => (location.href = LATEST + file), 500);
+    latestRelease().then((rel) => {
+      const f = rel && rel.assets && rel.assets.find((a) => a.name === file);
+      if (f) $("[data-started-size]", started).textContent = ` (${mb(f.size)})`;
+    });
+  }
+
   if ($(".dl-os") || $("[data-version]")) {
     latestRelease().then((rel) => {
       if (!rel) return;
@@ -107,25 +147,14 @@
       const files = new Map((rel.assets || []).map((a) => [a.name, a]));
       $$("[data-file]").forEach((b) => {
         const f = files.get(b.dataset.file);
-        const alt = !f && b.dataset.alt && files.get(b.dataset.alt);
-        const card = b.closest(".dl-card");
         if (f) b.href = f.url;
-        else if (alt) {
-          /* A release from before the installers (0.0.3): offer its archive, and say how to use it. */
-          b.href = alt.url;
-          if (card) card.dataset.older = "1";
-          const how = card && $(".how", card), size = card && $(`[data-size="${b.dataset.file}"]`, card);
-          if (how && how.dataset.altHtml) how.innerHTML = how.dataset.altHtml;
-          if (size) size.dataset.size = b.dataset.alt;
-        } else if (b.closest(".dl-also")) b.hidden = true;
+        else if (b.closest(".dl-also")) b.hidden = true;
         else if (rel.none) { b.href = "https://github.com/s41r4j/TAGS/releases"; b.classList.remove("primary"); b.lastChild.textContent = b.dataset.arch ? `${b.dataset.arch}: coming soon` : "Coming soon"; }
       });
-      /* The line of other downloads goes when the card offers an older release's archive, or
-         when none of them is in the release. */
-      $$(".dl-also").forEach((p) => { if (p.closest("[data-older]") || !$$("a:not([hidden])", p).length) p.hidden = true; });
+      $$(".dl-also").forEach((p) => { if (!$$("a:not([hidden])", p).length) p.hidden = true; });
       $$("[data-size]").forEach((e) => {
         const f = files.get(e.dataset.size);
-        if (f) e.textContent = `${Math.round(f.size / 1048576)} MB`;
+        if (f) e.textContent = mb(f.size);
       });
     });
   }

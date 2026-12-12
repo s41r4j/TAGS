@@ -5,7 +5,7 @@ The demo on the website shows what Tags itself found in a set of freely licensed
 nothing in it is written by hand. To rebuild it:
 
   1. Put the photos in a folder (the site uses Unsplash-licensed photos from picsum.photos,
-     saved as <picsum id>.jpg) and save picsum's list (https://picsum.photos/v2/list) as JSON.
+     1600 pixels wide, https://picsum.photos/id/<id>/1600/<height>, saved as <picsum id>.jpg) and save picsum's list (https://picsum.photos/v2/list) as JSON.
   2. Index them with Tags into a separate library:
        tags --data /tmp/demo-lib scan /path/to/photos
        tags --data /tmp/demo-lib --hidden     # quit once `tags --data /tmp/demo-lib status` shows ai_pending 0
@@ -22,13 +22,16 @@ import numpy as np
 from PIL import Image, ImageOps
 
 LIB, PHOTOS, META, OUT = sys.argv[1:5]
+# The version of Tags that made the library: the one in Cargo.toml, as the library is made with it.
+VERSION = next(l.split('"')[1] for l in open(os.path.join(os.path.dirname(__file__), "..", "Cargo.toml")) if l.startswith("version"))
 PHOTO_W, THUMB_W, FACE = 1400, 560, 160
 # Curation, written down so nothing is hidden: photos left out of the demo (a walrus tagged
 # "elephant", a husky tagged "bear", a pug and a ferris wheel taken for faces), faces a user would
 # remove with "Not a face" (a puppet, a hand), and one face moved out of a wrong group ("Unmerge").
 EXCLUDE = {"1084", "659", "1062", "639"}
-NOT_A_FACE = {3, 9}
-UNMERGE = {15}
+# Face ids are those of the library the demo was last built from (Tags 0.0.4).
+NOT_A_FACE = {2, 7}
+UNMERGE = {12}
 # Tags that describe the file rather than the picture are left out of the demo's tag lists.
 SKIP = {"image", "jpeg", "under 1 MB", "HD", "Full HD", "4K", "landscape", "portrait", "square",
         "horizontal", "vertical", "no detected faces"}
@@ -102,7 +105,7 @@ for i, it in enumerate(items):
 
 items.sort(key=lambda it: int(it["id"]))
 out = {
-    "generated_by": "Tags 0.0.2 (scripts/build_site_demo.py)",
+    "generated_by": f"Tags {VERSION} (scripts/build_site_demo.py)",
     "items": items,
     "people": [{"id": k, "faces": v} for k, v in sorted(people.items(), key=lambda kv: -len(kv[1]))],
 }
