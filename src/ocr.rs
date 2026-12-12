@@ -116,6 +116,28 @@ fn convex_hull(pts: &mut [[f32; 2]]) -> Vec<[f32; 2]> {
 }
 
 /// Text boxes from the detector's probability map (`w`×`h`), in map pixels.
+/// Top to bottom, then left to right. Boxes whose tops are within half a line of the first
+/// box of a line join that line. Lines are found in one pass first, because comparing two
+/// boxes at a time ("same line if close") isn't a consistent order, and Rust's sort may
+/// panic when given one.
+fn reading_order(quads: &mut Vec<Quad>) {
+    let top = |q: &Quad| q.0[0][1].min(q.0[1][1]);
+    let height = |q: &Quad| (q.0[3][1] - q.0[0][1]).abs();
+    quads.sort_by(|a, b| top(a).total_cmp(&top(b)));
+    let mut keyed = Vec::with_capacity(quads.len());
+    let (mut line, mut line_top, mut line_h) = (0usize, f32::NEG_INFINITY, 0f32);
+    for q in quads.drain(..) {
+        if top(&q) - line_top >= line_h.min(height(&q)) / 2. {
+            line += 1;
+            line_top = top(&q);
+            line_h = height(&q);
+        }
+        keyed.push((line, q.0[0][0], q));
+    }
+    keyed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    quads.extend(keyed.into_iter().map(|k| k.2));
+}
+
 pub fn boxes(prob: &[f32], w: usize, h: usize) -> Vec<Quad> {
     let mut label = vec![0u32; w * h];
     let mut out = vec![];
@@ -346,16 +368,7 @@ mod native {
                     *p = [p[0] * sx, p[1] * sy];
                 }
             }
-            // Reading order: top to bottom, then left to right.
-            quads.sort_by(|a, b| {
-                let (ay, by) = (a.0[0][1].min(a.0[1][1]), b.0[0][1].min(b.0[1][1]));
-                let line = (a.0[3][1] - a.0[0][1]).abs().min((b.0[3][1] - b.0[0][1]).abs()) / 2.;
-                if (ay - by).abs() < line {
-                    a.0[0][0].total_cmp(&b.0[0][0])
-                } else {
-                    ay.total_cmp(&by)
-                }
-            });
+            reading_order(&mut quads);
             quads.truncate(MAX_LINES);
             let full = im.to_rgb8();
             let crops: Vec<RgbImage> = quads.iter().filter_map(|q| cut(&full, q)).collect();
@@ -446,6 +459,19 @@ pub fn pending(c: &Connection, assets: &Path) -> Result<bool> {
     )?)
 }
 
+/// Pictures still to read (the same ones `pending` looks for).
+pub fn left(c: &Connection, assets: &Path) -> Result<i64> {
+    Ok(c.query_row(
+        &format!(
+            "SELECT count(*) FROM assets a LEFT JOIN ocr o ON o.hash=a.hash
+             WHERE a.kind='image' AND a.copies>0 AND a.ai_state IN ('done','error') AND {}",
+            wanted(plus(assets))
+        ),
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 fn save(c: &Connection, h: &str, text: &str, v: i64) -> Result<()> {
     let tx = c.unchecked_transaction()?;
     tx.execute(
@@ -470,6 +496,20 @@ pub fn counts(c: &Connection) -> Result<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reading_order_is_lines_then_left_to_right() {
+        let q = |x: f32, y: f32| Quad([[x, y], [x + 10., y], [x + 10., y + 10.], [x, y + 10.]]);
+        // A chain of boxes each 4 px lower than the last: neighbours look like one line, the
+        // ends don't. This used to make the sort inconsistent.
+        let mut v: Vec<Quad> = (0..40).map(|i| q(((i * 37) % 50) as f32, i as f32 * 4.)).collect();
+        v.push(q(1., 0.5));
+        reading_order(&mut v);
+        assert_eq!(v.len(), 41);
+        let mut w = vec![q(30., 0.), q(0., 2.), q(15., 40.), q(2., 41.)];
+        reading_order(&mut w);
+        let xs: Vec<f32> = w.iter().map(|q| q.0[0][0]).collect();
+        assert_eq!(xs, [0., 30., 2., 15.]);
+    }
     #[test]
     fn finds_a_tilted_box_and_reads_upright() {
         // A 40×10 bar tilted ~10°, probabilities 0.9.

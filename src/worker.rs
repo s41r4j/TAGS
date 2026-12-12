@@ -15,6 +15,20 @@ use sysinfo::{Disks, System};
 use walkdir::WalkDir;
 /// A cache entry: when it was made, the library generation it reflects, and the value.
 pub type Cached<T> = Mutex<Option<(Instant, u64, std::sync::Arc<T>)>>;
+/// Reuses a computed value for 20 times as long as it took to compute (1.2 to 10 s), so
+/// the status card's polling stays cheap on a large library and live on a small one.
+fn cached(slot: &Mutex<Option<(Instant, Duration, Value)>>, f: impl FnOnce() -> Result<Value>) -> Result<Value> {
+    if let Some((t, took, v)) = slot.lock().unwrap().as_ref() {
+        if t.elapsed() < (*took * 20).clamp(Duration::from_millis(1200), Duration::from_secs(10)) {
+            return Ok(v.clone());
+        }
+    }
+    let t = Instant::now();
+    let v = f()?;
+    *slot.lock().unwrap() = Some((Instant::now(), t.elapsed(), v.clone()));
+    Ok(v)
+}
+
 pub struct State {
     pub data: PathBuf,
     pub assets: PathBuf,
@@ -25,7 +39,9 @@ pub struct State {
     pub status: Mutex<Value>,
     pub preview_cache: Mutex<std::collections::VecDeque<(String, Vec<u8>)>>,
     /// Short-lived caches for the hot read paths: library counters and tag counts.
-    pub stats_cache: Mutex<Option<(Instant, Value)>>,
+    pub stats_cache: Mutex<Option<(Instant, Duration, Value)>>,
+    /// What the status card shows beside the counts: text read, and what's left of the stage running now.
+    progress_cache: Mutex<Option<(Instant, Duration, Value)>>,
     pub tag_cache: Cached<Vec<(String, i64, bool)>>,
     pub people_cache: Cached<Value>,
     /// Bumped whenever the worker commits library changes; caches compare against it.
@@ -151,6 +167,7 @@ impl State {
             status: Mutex::new(json!({"phase":"starting"})),
             preview_cache: Mutex::new(std::collections::VecDeque::new()),
             stats_cache: Mutex::new(None),
+            progress_cache: Mutex::new(None),
             tag_cache: Mutex::new(None),
             people_cache: Mutex::new(None),
             generation: std::sync::atomic::AtomicU64::new(0),
@@ -164,13 +181,26 @@ impl State {
         self.cfg.lock().unwrap().clone()
     }
     pub fn stats(&self, c: &rusqlite::Connection) -> Result<Value> {
-        if let Some((t, v)) = self.stats_cache.lock().unwrap().as_ref() {
-            if t.elapsed() < Duration::from_millis(1500) {
-                return Ok(v.clone());
-            }
+        cached(&self.stats_cache, || db::stats(c))
+    }
+    /// Text read, and how much is left of the stage running now, for the status card.
+    pub fn progress(&self, c: &rusqlite::Connection) -> Result<Value> {
+        let phase = self.status.lock().unwrap()["phase"].as_str().unwrap_or("").to_string();
+        let v = cached(&self.progress_cache, || {
+            let (read, total) = crate::ocr::counts(c)?;
+            let left = match phase.as_str() {
+                "reading text" => Some(crate::ocr::left(c, &self.assets)?),
+                "describing photos" => Some(crate::describe::left(c)?),
+                "listening to videos" => Some(crate::speech::left(c)?),
+                _ => None,
+            };
+            Ok(json!({"phase":phase,"text":{"read":read,"total":total},"left":left}))
+        })?;
+        // A new stage starts with a fresh count.
+        if v["phase"] != json!(phase) {
+            *self.progress_cache.lock().unwrap() = None;
+            return self.progress(c);
         }
-        let v = db::stats(c)?;
-        *self.stats_cache.lock().unwrap() = Some((Instant::now(), v.clone()));
         Ok(v)
     }
     fn gen(&self) -> u64 {
@@ -211,6 +241,7 @@ impl State {
     pub fn invalidate(&self) {
         *self.tag_cache.lock().unwrap() = None;
         *self.stats_cache.lock().unwrap() = None;
+        *self.progress_cache.lock().unwrap() = None;
         *self.people_cache.lock().unwrap() = None;
         self.changed();
     }
@@ -699,8 +730,36 @@ fn index_queue(state: &State, g: &mut Governor) -> Result<usize> {
 }
 
 pub fn run(state: Arc<State>) {
-    if let Err(e) = inner(&state) {
-        state.status(&format!("worker stopped: {e}"), "", 0., 0);
+    // A bug that panics shouldn't leave the sidebar frozen on its last stage with nothing
+    // running: the worker notes it in Diagnostics and starts again, up to 3 times in 10
+    // minutes, then says it stopped.
+    let mut crashes: Vec<Instant> = vec![];
+    loop {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner(&state))) {
+            Ok(Ok(())) => break,
+            Ok(Err(e)) => {
+                state.status(&format!("worker stopped: {e}"), "", 0., 0);
+                break;
+            }
+            Err(p) => {
+                let msg = p
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| p.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "unknown problem".into());
+                if let Ok(c) = db::open(&state.data) {
+                    db::error(&c, "<worker>", &format!("Stopped by a bug and restarted: {msg}"));
+                }
+                crashes.retain(|t| t.elapsed() < Duration::from_secs(600));
+                crashes.push(Instant::now());
+                if crashes.len() > 3 || state.stopping.load(Ordering::Relaxed) {
+                    state.status(&format!("worker stopped: {msg}"), "", 0., 0);
+                    break;
+                }
+                state.status("restarting", "", 0., 0);
+                thread::sleep(Duration::from_secs(3));
+            }
+        }
     }
     state.finished.store(true, Ordering::Relaxed);
 }
@@ -733,6 +792,10 @@ fn inner(state: &Arc<State>) -> Result<()> {
     let mut ocr_retry = Instant::now() - Duration::from_secs(300);
     let mut last_ocr = Instant::now();
     let mut ai_retry = Instant::now() - Duration::from_secs(300);
+    // Whether text, speech and descriptions have work waiting. Asking costs a scan of the
+    // library when nothing is left (0.3 s at 100,000 items), so the answers are kept until
+    // something changes, or for 30 s.
+    let mut waiting: (u64, [bool; 5], Instant, [bool; 3]) = (u64::MAX, [false; 5], Instant::now(), [false; 3]);
     let mut last_ai = Instant::now();
     let mut since_events = 0;
     let mut consolidated = false;
@@ -836,11 +899,28 @@ fn inner(state: &Arc<State>) -> Result<()> {
             threads_now = threads;
         }
         let queued = db::queue_len(&c)?;
-        let work_left = queued > 0
-            || (cfg.auto_ai && ai::available(&state.assets))
-            || (cfg.read_text && crate::ocr::available(&state.assets) && crate::ocr::pending(&c, &state.assets).unwrap_or(false))
-            || (crate::describe::available(&state.assets) && crate::describe::pending(&c).unwrap_or(false))
-            || (crate::speech::available(&state.assets) && crate::speech::pending(&c).unwrap_or(false));
+        // A model installed or removed, or text reading switched, asks again at once.
+        let setup = [
+            cfg.read_text,
+            crate::ocr::available(&state.assets),
+            crate::ocr::plus(&state.assets),
+            crate::speech::available(&state.assets),
+            crate::describe::available(&state.assets),
+        ];
+        if waiting.0 != state.gen() || waiting.1 != setup || waiting.2.elapsed() > Duration::from_secs(30) {
+            waiting = (
+                state.gen(),
+                setup,
+                Instant::now(),
+                [
+                    cfg.read_text && crate::ocr::available(&state.assets) && crate::ocr::pending(&c, &state.assets).unwrap_or(false),
+                    crate::speech::available(&state.assets) && crate::speech::pending(&c).unwrap_or(false),
+                    crate::describe::available(&state.assets) && crate::describe::pending(&c).unwrap_or(false),
+                ],
+            );
+        }
+        let [text_waiting, speech_waiting, describe_waiting] = waiting.3;
+        let work_left = queued > 0 || (cfg.auto_ai && ai::available(&state.assets)) || text_waiting || describe_waiting || speech_waiting;
         if work_left && !g.allowed(state) {
             if let Some(e) = engine.as_mut() {
                 e.release();
@@ -872,10 +952,12 @@ fn inner(state: &Arc<State>) -> Result<()> {
         if cfg.auto_ai && ai::available(&state.assets) {
             ai::THREADS.store(threads, Ordering::Relaxed);
             if engine.is_none() && ai_retry.elapsed() > Duration::from_secs(120) {
-                ai_retry = Instant::now();
                 match ai::Engine::new(&state.assets) {
                     Ok(e) => engine = Some(e),
-                    Err(e) => db::error(&c, "<AI setup>", &e.to_string()),
+                    Err(e) => {
+                        ai_retry = Instant::now();
+                        db::error(&c, "<AI setup>", &e.to_string())
+                    }
                 }
             }
             if let Some(e) = engine.as_mut() {
@@ -913,12 +995,14 @@ fn inner(state: &Arc<State>) -> Result<()> {
                 reader = None;
                 ocr_retry = Instant::now() - Duration::from_secs(600);
             }
-            if reader.is_none() && ocr_retry.elapsed() > Duration::from_secs(120) {
-                ocr_retry = Instant::now();
+            if reader.is_none() && text_waiting && ocr_retry.elapsed() > Duration::from_secs(120) {
                 ai::THREADS.store(threads, Ordering::Relaxed);
                 match crate::ocr::Reader::new(&state.assets) {
                     Ok(r) => reader = Some(r),
-                    Err(e) => db::error(&c, "<Text reading setup>", &e.to_string()),
+                    Err(e) => {
+                        ocr_retry = Instant::now();
+                        db::error(&c, "<Text reading setup>", &e.to_string())
+                    }
                 }
             }
             if let Some(r) = reader.as_mut() {
@@ -938,12 +1022,14 @@ fn inner(state: &Arc<State>) -> Result<()> {
         // 5. What's said in videos (the "Speech in videos" pack): before descriptions, since
         // videos are few and quick to listen to.
         if crate::speech::available(&state.assets) && ai::runtime_present(&state.assets) {
-            if listener.is_none() && listen_retry.elapsed() > Duration::from_secs(120) && crate::speech::pending(&c).unwrap_or(false) {
-                listen_retry = Instant::now();
+            if listener.is_none() && speech_waiting && listen_retry.elapsed() > Duration::from_secs(120) {
                 ai::THREADS.store(threads, Ordering::Relaxed);
                 match crate::speech::Listener::new(&state.assets) {
                     Ok(l) => listener = Some(l),
-                    Err(e) => db::error(&c, "<Speech setup>", &e.to_string()),
+                    Err(e) => {
+                        listen_retry = Instant::now();
+                        db::error(&c, "<Speech setup>", &e.to_string())
+                    }
                 }
             }
             if let Some(l) = listener.as_mut() {
@@ -962,12 +1048,14 @@ fn inner(state: &Arc<State>) -> Result<()> {
         }
         // 6. Photo descriptions, once tags and text are done (the "Describe photos" pack).
         if crate::describe::available(&state.assets) && ai::runtime_present(&state.assets) {
-            if describer.is_none() && describe_retry.elapsed() > Duration::from_secs(120) && crate::describe::pending(&c).unwrap_or(false) {
-                describe_retry = Instant::now();
+            if describer.is_none() && describe_waiting && describe_retry.elapsed() > Duration::from_secs(120) {
                 ai::THREADS.store(threads, Ordering::Relaxed);
                 match crate::describe::Describer::new(&state.assets) {
                     Ok(d) => describer = Some(d),
-                    Err(e) => db::error(&c, "<Photo descriptions setup>", &e.to_string()),
+                    Err(e) => {
+                        describe_retry = Instant::now();
+                        db::error(&c, "<Photo descriptions setup>", &e.to_string())
+                    }
                 }
             }
             if let Some(d) = describer.as_mut() {

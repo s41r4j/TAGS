@@ -96,7 +96,7 @@ pub fn handle(st: &State, r: Req) -> Resp {
         };
         let response = match (get, path.as_str()) {
             (true, "/api/status") => {
-                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"data_dir":st.data,"version":env!("CARGO_PKG_VERSION"),"ai_assets":ai::available(&st.assets),"text":crate::ocr::counts(&c).map(|(read,total)|json!({"read":read,"total":total,"available":crate::ocr::available(&st.assets)})).unwrap_or_default(),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some(),"update":crate::update::info(),"meaning":crate::meaning::available(&st.assets)})
+                json!({"stats":st.stats(&c)?,"worker":st.status.lock().unwrap().clone(),"data_dir":st.data,"version":env!("CARGO_PKG_VERSION"),"ai_assets":ai::available(&st.assets),"text":st.progress(&c).map(|p|json!({"read":p["text"]["read"],"total":p["text"]["total"],"available":crate::ocr::available(&st.assets)})).unwrap_or_default(),"left":st.progress(&c).map(|p|p["left"].clone()).unwrap_or_default(),"video_tools":config::tool(&st.assets,"ffmpeg").is_some()&&config::tool(&st.assets,"ffprobe").is_some(),"update":crate::update::info(),"meaning":crate::meaning::available(&st.assets)})
             }
             (true, "/api/config") => {
                 let mut v = serde_json::to_value(st.config())?;

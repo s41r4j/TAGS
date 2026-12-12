@@ -406,6 +406,47 @@ async function loadColorStrip() {
 }
 
 /* ---------- status & engine ---------- */
+// Stages after tagging: title, the thing counted (one, many), and a line when there's no count.
+const EXTRA_PHASES = {
+  "reading text": ["Reading text", "picture", "pictures", "Reading the words in pictures"],
+  "describing photos": ["Describing photos", "photo", "photos", "Writing descriptions"],
+  "listening to videos": ["Listening to videos", "video", "videos", "Writing down what's said"],
+  "learning your tags": ["Learning your tags", "", "", "From the photos you tagged"],
+};
+// The "N left" line glides to each new count instead of jumping once a poll.
+const engineCount = { key: "", shown: null, target: null, from: 0, start: 0, fmt: null, raf: 0 };
+function tweenCount(key, n, fmt) {
+  const e = engineCount;
+  e.fmt = fmt;
+  // A new stage starts from its own count.
+  if (e.key !== key || e.shown === null || e.target === null || Math.abs(n - e.shown) > 5000) {
+    cancelAnimationFrame(e.raf);
+    e.key = key;
+    e.shown = e.target = n;
+    $("phaseDetail").textContent = fmt(n);
+    return;
+  }
+  if (n === e.target) return;
+  e.from = e.shown;
+  e.target = n;
+  e.start = performance.now();
+  cancelAnimationFrame(e.raf);
+  const step = (t) => {
+    if (e.target === null) return;
+    const k = Math.min(1, (t - e.start) / 900);
+    const v = Math.round(e.from + (e.target - e.from) * (1 - (1 - k) ** 3));
+    if (v !== e.shown) {
+      e.shown = v;
+      $("phaseDetail").textContent = e.fmt(v);
+    }
+    if (k < 1) e.raf = requestAnimationFrame(step);
+  };
+  e.raf = requestAnimationFrame(step);
+}
+function setRing(p) {
+  const off = (94.25 * (1 - Math.max(0, Math.min(1, p)))).toFixed(2);
+  if ($("ringFill").style.strokeDashoffset !== off) $("ringFill").style.strokeDashoffset = off;
+}
 async function status() {
   let v;
   try {
@@ -432,43 +473,59 @@ async function status() {
   const total = s.assets || 0;
   const queued = s.queued || 0;
   const analysed = s.ai_done + s.ai_errors;
+  // One ring for the whole job: reading a file is a quarter of its work, tagging the rest,
+  // so the ring only moves forward as files are read and then tagged.
+  const known = total + queued;
+  const overall = !known ? 1 : v.ai_assets ? (0.25 * total + 0.75 * analysed) / known : total / known;
+  const left = typeof v.left === "number" ? v.left : null;
   let title = "Up to date",
     detail = total ? `${plural(total, "item")} indexed` : "No folders yet",
+    count = null,
     progress = 1,
     busy = false,
     stage = "";
+  const extra = EXTRA_PHASES[phase];
   if (w.paused) {
     title = "Paused";
     detail = queued ? `${queued.toLocaleString()} files waiting` : "Indexing is on hold";
-    progress = total ? analysed / total : 0;
+    progress = overall;
   } else if (phase === "discovering") {
     title = "Finding files";
     detail = w.path ? filename(w.path) : "Looking through your folders";
     busy = true;
     stage = "discover";
-    progress = 0.08;
+    progress = overall;
   } else if (phase === "indexing" || (queued > 0 && phase !== "waiting for resources")) {
     title = "Reading files";
-    detail = `${queued.toLocaleString()} left`;
+    count = [queued, "file", "files"];
     busy = true;
     stage = "index";
-    progress = total + queued ? total / (total + queued) : 0;
+    progress = overall;
   } else if (phase === "AI tagging" || (v.ai_assets && s.ai_pending > 0 && phase !== "idle" && phase !== "waiting for resources")) {
     title = "Tagging";
-    detail = `${s.ai_pending.toLocaleString()} left`;
+    count = [s.ai_pending, "item", "items"];
     busy = true;
     stage = "ai";
-    progress = total ? analysed / total : 0;
-  } else if (phase === "reading text" && v.text?.total) {
-    title = "Reading text";
-    detail = `${(v.text.total - v.text.read).toLocaleString()} pictures left`;
+    progress = overall;
+  } else if (extra) {
+    title = extra[0];
+    detail = extra[3];
     busy = true;
-    stage = "ai";
-    progress = v.text.read / v.text.total;
+    stage = "more";
+    if (left !== null && extra[1]) {
+      count = [left, extra[1], extra[2]];
+      const of = phase === "listening to videos" ? s.videos : s.images;
+      progress = of ? 1 - Math.min(left, of) / of : 1;
+    }
   } else if (phase === "waiting for resources") {
     title = "Waiting";
     detail = "Your computer is busy";
-    progress = total ? analysed / total : 0;
+    progress = state.ringAt ?? overall; // the ring stays where the work stopped
+    stage = state.stage || ""; // the step bars stay where the work stopped
+  } else if (phase === "restarting") {
+    title = "Restarting";
+    detail = "After a problem, see Diagnostics";
+    progress = overall;
   } else if (phase.startsWith("worker stopped")) {
     title = "Stopped";
     detail = phase.replace("worker stopped: ", "");
@@ -476,32 +533,61 @@ async function status() {
   } else if (!v.ai_assets && total) {
     detail = `${plural(total, "item")}, AI models not installed`;
   }
-  const order = ["discover", "index", "ai"];
+  // Brief gaps between stages don't flash "Up to date": it waits for a second quiet poll.
+  if (!busy && title === "Up to date" && state.busy && !state.quietOnce) {
+    state.quietOnce = true;
+    return;
+  }
+  state.quietOnce = false;
+  const order = ["discover", "index", "ai", "more"];
   document.querySelectorAll("#engineSteps i").forEach((i) => {
     const k = order.indexOf(i.dataset.step);
-    i.className = !stage ? (busy ? "" : "done") : k < order.indexOf(stage) ? "done" : k === order.indexOf(stage) ? "now" : "";
+    const cls = !stage ? (busy ? "" : "done") : k < order.indexOf(stage) ? "done" : k === order.indexOf(stage) ? "now" : "";
+    if (i.className !== cls) i.className = cls;
   });
   state.busy = busy;
-  if (busy && w.away && !w.paused) detail += ", faster while you're away";
+  if (busy) state.stage = stage;
+  else if (title === "Up to date") state.stage = "";
+  const away = busy && w.away && !w.paused ? ", faster while you're away" : "";
   if (v.data_dir && $("dataDir")) $("dataDir").textContent = v.data_dir;
   if (v.version && $("appVersion")) $("appVersion").textContent = v.version;
   if (v.update) showUpdate(v.update);
-  $("phase").textContent = title;
-  $("phaseDetail").textContent = detail;
+  if ($("phase").textContent !== title) $("phase").textContent = title;
+  if (count) tweenCount(title, count[0], (n) => `${n.toLocaleString()} ${n === 1 ? count[1] : count[2]} left${away}`);
+  else {
+    engineCount.target = null;
+    $("phaseDetail").textContent = detail + away;
+  }
   $("engine").classList.toggle("busy", busy);
-  $("ringFill").style.strokeDashoffset = String(94.25 * (1 - Math.max(0, Math.min(1, progress))));
-  $("pause").innerHTML = w.paused ? '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>';
-  $("pause").title = w.paused ? "Resume indexing" : "Pause indexing";
-  $("pause").setAttribute("aria-label", $("pause").title);
+  $("engine").classList.toggle("waiting", title === "Waiting");
+  $("engine").classList.toggle("spin", stage === "discover" || (stage === "more" && left === null));
+  setRing(progress);
+  state.ringAt = progress;
+  if (state.pausedShown !== !!w.paused) {
+    state.pausedShown = !!w.paused;
+    $("pause").innerHTML = w.paused ? '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg>';
+    $("pause").title = w.paused ? "Resume indexing" : "Pause indexing";
+    $("pause").setAttribute("aria-label", $("pause").title);
+  }
 
   const changedAssets = state.lastAssets !== -1 && state.lastAssets !== s.assets;
   const changedTags = state.lastDone !== -1 && state.lastDone !== s.ai_done;
   state.lastAssets = s.assets;
   state.lastDone = s.ai_done;
+  if (changedAssets) state.liveDirty = true;
   if (WALL_VIEWS.includes(state.view) && !$("viewer").open) {
-    // New items slot into the wall in place: tiles are reused, so nothing flickers.
-    if ((changedAssets || (state.items.length === 0 && total > 0)) && !state.selected.size) await refreshLive();
-    else if (changedTags) loadTagStrip();
+    // New items slot into the wall in place: tiles are reused, so nothing flickers. While
+    // files pour in, the wall catches up every few seconds, and never under a scrolling hand.
+    const now = Date.now();
+    const due = now - (state.liveAt || 0) > 4000 && now - (state.scrollAt || 0) > 1200;
+    if (((state.liveDirty && due) || (state.items.length === 0 && total > 0)) && !state.selected.size) {
+      state.liveDirty = false;
+      state.liveAt = now;
+      await refreshLive();
+    } else if (changedTags && now - (state.stripAt || 0) > 5000) {
+      state.stripAt = now;
+      loadTagStrip();
+    }
     updateSubtitle();
   } else if (changedAssets && state.view === "people") {
     state.people = null;
@@ -2968,7 +3054,14 @@ function renderThemes() {
     }),
   );
 }
-window.addEventListener("scroll", () => $("topbar").classList.toggle("scrolled", window.scrollY > 4), { passive: true });
+window.addEventListener(
+  "scroll",
+  () => {
+    state.scrollAt = Date.now();
+    $("topbar").classList.toggle("scrolled", window.scrollY > 4);
+  },
+  { passive: true },
+);
 
 /* ---------- wiring ---------- */
 document.querySelectorAll("[data-view]").forEach((b) =>
@@ -3093,6 +3186,16 @@ $("updBtn").onclick = guard(async () => {
   setTimeout(status, 600);
 });
 $("updReady").onclick = guard(restartForUpdate);
+// Links to the website, changelog, source and Sponsor page open in the browser.
+document.querySelectorAll("a.ext").forEach((a) => {
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.onclick = (e) => {
+    if (!hasNative) return;
+    e.preventDefault();
+    openLink(a.href);
+  };
+});
 $("updPage").onclick = (e) => {
   e.preventDefault();
   openLink(state.update?.page);
@@ -3268,7 +3371,8 @@ new ResizeObserver(() => {
   await show("library");
   const tick = async () => {
     await status().catch(() => {});
-    setTimeout(tick, state.busy ? 1500 : 3000);
+    // Every second while working, every 3 s when idle, every 10 s with the window hidden.
+    setTimeout(tick, document.hidden ? 10000 : state.busy ? 1000 : 3000);
   };
   setTimeout(tick, 1500);
 })();

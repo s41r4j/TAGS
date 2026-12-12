@@ -185,18 +185,21 @@ label { display: grid; gap: 6px; color: var(--muted); font-size: 12.5px; font-we
 .ring circle { stroke-width: 3; fill: none; }
 .ring-track { stroke: var(--line-strong); }
 .ring-fill { stroke: var(--manila); stroke-dasharray: 94.25; stroke-dashoffset: 94.25; transition: stroke-dashoffset 0.8s var(--ease); }
-.engine.busy .ring { animation: spin 2.8s linear infinite; }
+.engine.spin .ring { animation: spin 2.8s linear infinite; }
 @keyframes spin { to { transform: rotate(270deg); } }
 .engine-text { display: grid; min-width: 0; flex: 1; }
 .engine-text strong { font-weight: 600; font-size: 13px; }
 .engine-text span { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .engine-pause { border: 0; padding: 6px; border-radius: 8px; color: var(--muted); display: grid; place-items: center; }
 .engine-pause svg { width: 16px; height: 16px; }
-.engine-steps { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 6px 4px 0; }
-.engine-steps i { height: 3px; border-radius: 3px; background: var(--line-strong); transition: background 0.4s; }
+.engine-steps { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr 1fr 0.6fr; gap: 4px; padding: 6px 4px 0; }
+.engine-steps i { position: relative; overflow: hidden; height: 3px; border-radius: 3px; background: var(--line-strong); transition: background 0.4s; }
 .engine-steps i.done { background: color-mix(in srgb, var(--manila) 55%, transparent); }
-.engine-steps i.now { background: linear-gradient(90deg, var(--manila) 0%, var(--manila-hi) 50%, var(--manila) 100%); background-size: 200% 100%; animation: flow 1.4s linear infinite; }
-@keyframes flow { to { background-position: -200% 0; } }
+/* The moving shine is a transformed layer, so the compositor animates it without repainting. */
+.engine-steps i.now { background: var(--manila); }
+.engine-steps i.now::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--manila-hi), transparent); transform: translateX(-100%); animation: sweep 1.4s linear infinite; will-change: transform; }
+@keyframes sweep { to { transform: translateX(100%); } }
+.engine.waiting .engine-steps i.now::after { animation-play-state: paused; opacity: 0.4; }
 .nav-foot { padding-top: 6px; border-top: 1px solid var(--line); }
 
 /* ---------- Top bar ---------- */
@@ -821,6 +824,9 @@ button.tag.format:hover { --chip: var(--line-strong); --ink: var(--text); }
 .upd-act { display: flex; align-items: center; gap: 14px; flex: none; }
 .quiet-link { color: var(--muted); font-size: 13px; text-decoration: none; }
 .quiet-link:hover { color: var(--text); }
+.sponsor-btn { display: inline-flex; align-items: center; gap: 7px; flex: none; height: 32px; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line-strong); color: var(--text); font-size: 13px; font-weight: 500; text-decoration: none; }
+.sponsor-btn:hover { background: var(--hover); }
+.sponsor-btn svg { width: 15px; height: 15px; fill: #db61a2; stroke: none; }
 .upd-ready { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; width: 100%; margin-top: 8px; padding: 9px 10px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--manila) 45%, transparent); background: color-mix(in srgb, var(--manila) 12%, transparent); color: var(--text); text-align: left; cursor: pointer; }
 .upd-ready[hidden] { display: none; }
 .upd-ready svg { width: 18px; height: 18px; fill: none; stroke: var(--manila); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

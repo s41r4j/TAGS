@@ -261,6 +261,15 @@ pub fn next(c: &Connection, l: &mut Listener, assets: &Path) -> Result<Option<St
     Ok(Some(h))
 }
 
+/// Videos still to listen to.
+pub fn left(c: &Connection) -> Result<i64> {
+    Ok(c.query_row(
+        "SELECT count(*) FROM assets a LEFT JOIN speech s ON s.hash=a.hash
+         WHERE a.kind='video' AND a.copies>0 AND a.ai_state IN ('done','error') AND (s.v IS NULL OR s.v<?1)",
+        [VERSION],
+        |r| r.get(0),
+    )?)
+}
 pub fn pending(c: &Connection) -> Result<bool> {
     Ok(c.query_row(
         "SELECT EXISTS(SELECT 1 FROM assets a LEFT JOIN speech s ON s.hash=a.hash

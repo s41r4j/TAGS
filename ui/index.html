@@ -35,13 +35,13 @@
         <nav class="nav nav-albums" id="albumNav" aria-label="Albums" hidden><h4 class="nav-head">Albums</h4><div id="albumList" class="nav"></div></nav>
 
         <div class="rail-foot">
-          <div class="engine" id="engine" aria-live="polite">
+          <div class="engine" id="engine">
             <button class="engine-open" id="openQueue" aria-label="Show the indexing queue" title="Show the indexing queue (⌘J)">
               <svg class="ring" viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="15" class="ring-track"/><circle cx="18" cy="18" r="15" class="ring-fill" id="ringFill"/></svg>
-              <span class="engine-text"><strong id="phase">Starting</strong><span id="phaseDetail"></span></span>
+              <span class="engine-text"><strong id="phase" aria-live="polite">Starting</strong><span id="phaseDetail"></span></span>
             </button>
             <button id="pause" class="engine-pause" aria-label="Pause indexing" title="Pause indexing"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button>
-            <div class="engine-steps" id="engineSteps" aria-hidden="true"><i data-step="discover"></i><i data-step="index"></i><i data-step="ai"></i></div>
+            <div class="engine-steps" id="engineSteps" aria-hidden="true"><i data-step="discover"></i><i data-step="index"></i><i data-step="ai"></i><i data-step="more"></i></div>
           </div>
           <button class="upd-ready" id="updReady" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg><span><b>Update ready</b><small id="updReadyNote"></small></span><em>Restart</em></button>
           <nav class="nav nav-foot" aria-label="App">
@@ -209,10 +209,12 @@
                 <div class="card-row"><span class="rt"><b>Updates</b><small id="updNote">Checking…</small></span><span class="upd-act"><a id="updPage" class="quiet-link" href="#" hidden>What's new</a><button type="button" id="updBtn">Check now</button></span></div>
                 <label class="card-row"><span class="rt"><b>Update automatically</b><small>Twice a day Tags asks GitHub whether a new version is out, downloads it in the background and installs it when Tags restarts. Nothing about your library is sent.</small></span><span class="tgl"><input type="checkbox" name="auto_update" /><i></i></span></label>
                 <label class="card-row"><span class="rt"><b>Open at login</b><small>Keeps your library up to date in the background.</small></span><span class="tgl"><input id="autostart" type="checkbox" /><i></i></span></label>
+                <div class="card-row"><span class="rt"><b>Tags on the web</b><small>The website, what changed in each version, and the source code.</small></span><span class="upd-act"><a class="quiet-link ext" href="https://s41r4j.github.io/TAGS/">Website</a><a class="quiet-link ext" href="https://s41r4j.github.io/TAGS/changelog.html">Changelog</a><a class="quiet-link ext" href="https://github.com/s41r4j/TAGS">Source code</a></span></div>
+                <div class="card-row"><span class="rt"><b>Support Tags</b><small>Tags is free. Sponsoring it on GitHub helps it keep getting better.</small></span><a class="sponsor-btn ext" href="https://github.com/sponsors/s41r4j"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>Sponsor</a></div>
                 <div class="card-row"><span class="rt"><b>Data folder</b><small>Index, thumbnails and names. Back it up to keep them; delete it to start over.</small></span><code id="dataDir">~/.tags</code></div>
                 <div class="card-row"><span class="rt"><b>Quit Tags</b><small>Indexing stops until you open Tags again.</small></span><button type="button" id="stop" class="danger">Quit</button></div>
               </div>
-              <p class="card-note">On-device models: SigLIP 2 (Google, Apache-2.0), YuNet and SFace (OpenCV Zoo), PP-OCRv6 small (PaddlePaddle, Apache-2.0), Real-ESRGAN General x4v3 (BSD-3-Clause), BiRefNet-lite (MIT). Place names contain data from GeoNames, geonames.org, CC BY 4.0. Font: Geist (OFL).</p>
+              <p class="card-note">On-device models: SigLIP 2 (Google, Apache-2.0), YuNet and SFace (OpenCV Zoo), PP-OCRv6 small (PaddlePaddle, Apache-2.0), Real-ESRGAN General x4v3 (BSD-3-Clause), BiRefNet-lite (MIT). Optional downloads: the SigLIP 2 text model (Apache-2.0), Florence-2 base (Microsoft, MIT), Whisper base (OpenAI, MIT), PP-OCRv6 medium (Apache-2.0). Photo quality is fitted to ratings from the KonIQ-10k database (Hosu et al., CC BY 4.0). Place names contain data from GeoNames, geonames.org, CC BY 4.0. Font: Geist (OFL).</p>
             </section>
           </div>
           <div class="set-save" id="setSave" hidden>

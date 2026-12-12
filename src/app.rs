@@ -401,9 +401,14 @@ pub fn run(state: Arc<State>, hidden: bool, show_requests: mpsc::Receiver<()>) -
                     "quit" => {
                         let _ = proxy.send_event(UserEvent::Quit);
                     }
-                    // Release notes, in the browser. Only this project's GitHub pages.
+                    // Release notes, the website and the Sponsor page, in the browser. Only
+                    // this project's own pages.
                     "open-url" => {
-                        if let Some(u) = v["url"].as_str().filter(|u| u.starts_with("https://github.com/s41r4j/TAGS/") && !u.contains(['"', ' ', '\\'])) {
+                        let ours = |u: &str| {
+                            ["https://github.com/s41r4j/TAGS/", "https://s41r4j.github.io/TAGS/"].iter().any(|p| u.starts_with(p))
+                                || ["https://github.com/s41r4j/TAGS", "https://github.com/sponsors/s41r4j"].contains(&u)
+                        };
+                        if let Some(u) = v["url"].as_str().filter(|u| ours(u) && !u.contains(['"', ' ', '\\'])) {
                             let _ = if cfg!(target_os = "macos") {
                                 std::process::Command::new("open").arg(u).spawn()
                             } else if cfg!(windows) {

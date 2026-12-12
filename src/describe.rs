@@ -195,6 +195,14 @@ pub fn next(c: &Connection, d: &mut Describer, assets: &Path) -> Result<Option<S
 }
 
 /// Whether any photo is waiting for a description.
+/// Photos still to describe.
+pub fn left(c: &Connection) -> Result<i64> {
+    Ok(c.query_row(
+        "SELECT count(*) FROM assets WHERE kind='image' AND copies>0 AND ai_state='done' AND described<?1",
+        [VERSION],
+        |r| r.get(0),
+    )?)
+}
 pub fn pending(c: &Connection) -> Result<bool> {
     Ok(c.query_row(
         "SELECT EXISTS(SELECT 1 FROM assets WHERE kind='image' AND copies>0 AND ai_state='done' AND described<?1)",
