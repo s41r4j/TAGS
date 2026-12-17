@@ -562,7 +562,8 @@ mod tests {
     }
     #[test]
     fn android_knows_the_version() {
-        let kt = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../android/app/src/main/java/app/tags/hidden/Stego.kt")).unwrap();
+        // Line endings as checked out (CRLF on Windows) don't matter.
+        let kt = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../android/app/src/main/java/app/tags/hidden/Stego.kt")).unwrap().replace("\r\n", "\n");
         assert!(kt.contains(&format!("const val VERSION = {VERSION}\n")), "update VERSION in hidden/Stego.kt");
     }
 

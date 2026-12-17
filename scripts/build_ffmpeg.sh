@@ -66,7 +66,12 @@ export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
 case "$TARGET" in linux-*)
   get "$OPENH264_URL" "$OPENH264_SHA256" "${OPENH264_TARBALL:-$WORK/openh264-$OPENH264_VERSION.tar.gz}"
   (cd "$WORK/openh264-$OPENH264_VERSION" && meson setup build "${BASE[@]}" -Dtests=disabled >"$WORK/openh264.log" 2>&1 \
-    && ninja -C build install >>"$WORK/openh264.log" 2>&1) || { tail -40 "$WORK/openh264.log"; exit 1; } ;;
+    && ninja -C build install >>"$WORK/openh264.log" 2>&1) || { tail -40 "$WORK/openh264.log"; exit 1; }
+  # OpenH264 is C++: a static link needs the C++ runtime, which its pkg-config file leaves out
+  # (FFmpeg's configure then reports it "not found").
+  PC="$PREFIX/lib/pkgconfig/openh264.pc"
+  if grep -q '^Libs.private:' "$PC"; then sed -i 's/^Libs.private:.*/& -lstdc++ -lm -lpthread/' "$PC"
+  else echo 'Libs.private: -lstdc++ -lm -lpthread' >>"$PC"; fi ;;
 esac
 
 cd "$WORK/ffmpeg-$VERSION"
