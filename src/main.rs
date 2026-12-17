@@ -25,6 +25,8 @@ mod scene;
 #[cfg(feature = "ai")]
 mod seq2seq;
 mod speech;
+mod stego;
+mod video_edit;
 mod tools;
 mod organize;
 mod update;

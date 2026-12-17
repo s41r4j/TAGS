@@ -24,9 +24,14 @@ jobs:
   package:
     uses: ./.github/workflows/package.yml
 
+  # The Android APKs, signed when the repository has the signing secrets (android.yml).
+  android:
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: [package, update-test]
+    needs: [package, update-test, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -46,6 +51,7 @@ jobs:
           curl -fsSL --retry 3 -o "out/dav1d-$DV.tar.xz" "https://downloads.videolan.org/pub/videolan/dav1d/$DV/dav1d-$DV.tar.xz"
           echo "$DSUM  out/dav1d-$DV.tar.xz" | sha256sum -c
           cp scripts/build_ffmpeg.sh out/
+          rm -f out/SHA256SUMS-android.txt
           cd out && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Publish
         env:
@@ -54,8 +60,14 @@ jobs:
           V="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           FFV=$(sed -n 's/^VERSION=//p' scripts/build_ffmpeg.sh)
           DV=$(sed -n 's/^DAV1D_VERSION=//p' scripts/build_ffmpeg.sh)
+          ANDROID_ROW=""
+          SYSTEMS="**macOS** (Apple Silicon), **Windows** (x64) and **Linux** (x64 and arm64)"
+          if [ -f out/Tags-android-arm64.apk ]; then
+            SYSTEMS="**macOS** (Apple Silicon), **Windows** (x64), **Linux** (x64 and arm64) and **Android**"
+            ANDROID_ROW="| Android 10 or later, 64-bit ARM | **Tags-android-arm64.apk** (everything) / **Tags-android-arm64-lite.apk** (no search by meaning, smaller) | Open it on the phone and allow installing from your browser or files app. Either installs over the other, keeping the index. |"
+          fi
           cat > notes.md <<EOF
-          Tags for **macOS** (Apple Silicon), **Windows** (x64) and **Linux** (x64 and arm64), each with its AI models inside.
+          Tags for ${SYSTEMS}, each with its AI models inside.
 
           | System | Download | How to install |
           | --- | --- | --- |
@@ -63,6 +75,7 @@ jobs:
           | Windows 10 or 11, 64-bit | **Tags-Setup-windows-x64.exe** | Run it: Tags installs for you, no administrator needed, and joins the Start menu. |
           | Linux x64 / arm64 | **Tags-linux-x64.AppImage** / **Tags-linux-arm64.AppImage** | Make it executable (\`chmod +x\`) and run it. Needs WebKitGTK 4.1 (Ubuntu 22.04, Debian 12, Fedora 39 and later). |
           | Ubuntu, Debian | **Tags-linux-x64.deb** / **Tags-linux-arm64.deb** | \`sudo apt install ./Tags-linux-x64.deb\` |
+          ${ANDROID_ROW}
 
           The apps aren't signed yet. On macOS, the first time, right-click Tags and choose **Open** (on macOS 15 and later: try to open it, then **System Settings › Privacy & Security › Open Anyway**). On Windows, if SmartScreen stops the installer, choose **More info**, then **Run anyway**.
 

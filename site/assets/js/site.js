@@ -79,10 +79,12 @@
 
   /* ---------- Downloads: the newest installer for the visitor's system, one click away ---------- */
   const ua = navigator.userAgent, plat = navigator.platform || "";
-  const os = /Win/.test(plat) || /Windows/.test(ua) ? "win" : /Mac/.test(plat) && !/iPhone|iPad/.test(ua) && !(navigator.maxTouchPoints > 1) ? "mac" : /Linux|X11/.test(plat + ua) && !/Android/.test(ua) ? "linux" : "";
-  const osName = { mac: "macOS", win: "Windows", linux: "Linux" }[os];
+  const os = /Android/.test(ua) ? "android" : /Win/.test(plat) || /Windows/.test(ua) ? "win" : /Mac/.test(plat) && !/iPhone|iPad/.test(ua) && !(navigator.maxTouchPoints > 1) ? "mac" : /Linux|X11/.test(plat + ua) && !/Android/.test(ua) ? "linux" : "";
+  const osName = { mac: "macOS", win: "Windows", linux: "Linux", android: "Android" }[os];
   const arm = /aarch64|arm64|armv8/i.test(plat + " " + ua);
-  /* releases/latest/download/<file> always gives the newest release's file. */
+  /* releases/latest/download/<file> always gives the newest release's file. Android isn't here:
+     on a phone the download page shows the Android card first instead of starting a 640 MB
+     download by itself. */
   const LATEST = "https://github.com/s41r4j/TAGS/releases/latest/download/";
   const INSTALLER = {
     mac: "Tags-macos-arm64.dmg",
@@ -92,7 +94,8 @@
   if (osName) {
     $$(".dl-label").forEach((e) => (e.textContent = `Download for ${osName}`));
     const card = $(`.dl-card.os[data-os="${os}"]`);
-    if (card) { card.classList.add("here"); card.parentElement.prepend(card); }
+    /* First in the list, so it appears first too (no reveal delay). */
+    if (card) { card.classList.add("here"); card.removeAttribute("data-d"); card.parentElement.prepend(card); }
     if (os === "linux" && arm) {
       const a = $('.dl-card.os[data-os="linux"] [data-arch="arm64"]'), x = $('.dl-card.os[data-os="linux"] [data-arch="x64"]');
       if (a && x) { a.classList.add("primary"); x.classList.remove("primary"); a.parentElement.prepend(a); }
@@ -149,7 +152,7 @@
         const f = files.get(b.dataset.file);
         if (f) b.href = f.url;
         else if (b.closest(".dl-also")) b.hidden = true;
-        else if (rel.none) { b.href = "https://github.com/s41r4j/TAGS/releases"; b.classList.remove("primary"); b.lastChild.textContent = b.dataset.arch ? `${b.dataset.arch}: coming soon` : "Coming soon"; }
+        else { b.href = "https://github.com/s41r4j/TAGS/releases"; b.classList.remove("primary"); b.lastChild.textContent = b.dataset.arch ? `${b.dataset.arch}: coming soon` : "Coming soon"; }
       });
       $$(".dl-also").forEach((p) => { if (!$$("a:not([hidden])", p).length) p.hidden = true; });
       $$("[data-size]").forEach((e) => {

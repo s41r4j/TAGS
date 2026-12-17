@@ -391,7 +391,7 @@ pub fn run(state: Arc<State>, hidden: bool, show_requests: mpsc::Receiver<()>) -
                             d = d.set_directory(home.picture_dir().unwrap_or(home.home_dir()));
                         }
                         let ext = v["ext"].as_str().unwrap_or("jpg");
-                        d = d.add_filter(if ext == "png" { "PNG picture" } else { "JPEG picture" }, &[ext]);
+                        d = d.add_filter(match ext { "png" => "PNG picture", "mp4" => "MP4 video", _ => "JPEG picture" }, &[ext]);
                         let picked = d.set_parent(&window).save_file();
                         if let Ok(mut g) = crate::tools::SAVE_AS.lock() {
                             *g = picked.clone();

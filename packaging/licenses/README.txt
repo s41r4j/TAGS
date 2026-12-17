@@ -23,11 +23,20 @@ AV1 videos and pictures:
               --enable-libdav1d --pkg-config=pkg-config --pkg-config-flags=--static
               plus, per system: --enable-pthreads --enable-zlib (macOS, Linux) or
               --enable-w32threads (Windows); assets/bin/BUILD.txt has the exact line.
+              The video editor saves H.264 through the system's encoder:
+              --enable-videotoolbox --enable-audiotoolbox (macOS),
+              --enable-mediafoundation (Windows), and OpenH264 (Linux, below).
 
 dav1d 1.5.5 by VideoLAN and the dav1d authors, https://code.videolan.org/videolan/dav1d,
 BSD 2-Clause: dav1d-LICENSE.txt. Linked into ffmpeg and ffprobe as a static library, built
 from https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
 (SHA-256 ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e).
+
+Linux only: OpenH264 2.6.0 by Cisco Systems, https://github.com/cisco/openh264, BSD 2-Clause:
+OpenH264-LICENSE.txt. Linked into ffmpeg as a static library, built from
+https://github.com/cisco/openh264/archive/refs/tags/v2.6.0.tar.gz
+(SHA-256 558544ad358283a7ab2930d69a9ceddf913f4a51ee9bf1bfb9e377322af81a69). Cisco pays the
+H.264 patent royalties only for its own prebuilt library, not for one built from source.
 
 The same source tarballs and build script are attached to every Tags release at
 https://github.com/s41r4j/TAGS/releases. You may replace ffmpeg and ffprobe in

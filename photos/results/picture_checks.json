@@ -1,0 +1,608 @@
+[
+ {
+  "ok": true,
+  "picture": "text_receipt.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "text_receipt.jpg",
+  "check": "tag \"receipt\"",
+  "detail": "document, invoice, menu, receipt"
+ },
+ {
+  "ok": true,
+  "picture": "text_receipt.jpg",
+  "check": "tag \"document\"",
+  "detail": "document, invoice, menu, receipt"
+ },
+ {
+  "ok": true,
+  "picture": "text_receipt.jpg",
+  "check": "text \"GREEN LEAF BISTRO\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_receipt.jpg",
+  "check": "text \"MG Road, Bengaluru\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_receipt.jpg",
+  "check": "text \"Masala Dosa      120.00\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_receipt.jpg",
+  "check": "text \"Filter Coffee     60.00\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_receipt.jpg",
+  "check": "text \"Total            180.00\"",
+  "detail": "every word (line split)"
+ },
+ {
+  "ok": true,
+  "picture": "text_receipt.jpg",
+  "check": "text \"Thank you!\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_sign_tilted.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "text_sign_tilted.jpg",
+  "check": "tag \"sign\"",
+  "detail": "business card, document, sign, sticky note, street sign, text"
+ },
+ {
+  "ok": true,
+  "picture": "text_sign_tilted.jpg",
+  "check": "text \"EXIT ONLY\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_document_serif.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "text_document_serif.jpg",
+  "check": "tag \"text\"",
+  "detail": "handwritten note, text"
+ },
+ {
+  "ok": true,
+  "picture": "text_document_serif.jpg",
+  "check": "text \"Meeting notes for the quarterly review.\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_document_serif.jpg",
+  "check": "text \"The budget for the garden project\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_document_serif.jpg",
+  "check": "text \"was approved on Friday afternoon.\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_document_serif.jpg",
+  "check": "text \"Next meeting: Tuesday at nine.\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_dark_mode.png",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "text_dark_mode.png",
+  "check": "text \"Flight AI 504\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_dark_mode.png",
+  "check": "text \"Departs 09:45\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_dark_mode.png",
+  "check": "text \"Gate 22\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_contact.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "text_contact.jpg",
+  "check": "text \"Call +91 80 4567 1234\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_contact.jpg",
+  "check": "text \"hello@example.com\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_contact.jpg",
+  "check": "text \"www.example.org\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "Screenshot_settings.png",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "Screenshot_settings.png",
+  "check": "tag \"screenshot\"",
+  "detail": "app interface, phone screenshot, screenshot"
+ },
+ {
+  "ok": true,
+  "picture": "Screenshot_settings.png",
+  "check": "text \"Settings\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "Screenshot_settings.png",
+  "check": "text \"Wi-Fi\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "Screenshot_settings.png",
+  "check": "text \"Bluetooth\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "Screenshot_settings.png",
+  "check": "text \"Battery 82%\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "Screenshot_settings.png",
+  "check": "text \"Storage 64 GB used\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "Screenshot_settings.png",
+  "check": "text \"Display\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "text_on_photo.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "text_on_photo.jpg",
+  "check": "text \"SUMMER SALE\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": false,
+  "picture": "text_on_photo.jpg",
+  "check": "text \"50% OFF\"",
+  "detail": "missing ['50%', 'off']"
+ },
+ {
+  "ok": true,
+  "picture": "place_paris.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "place_paris.jpg",
+  "check": "place France",
+  "detail": "France, Paris, Île-de-France"
+ },
+ {
+  "ok": true,
+  "picture": "place_paris.jpg",
+  "check": "city Paris",
+  "detail": "France, Paris, Île-de-France"
+ },
+ {
+  "ok": true,
+  "picture": "place_paris.jpg",
+  "check": "date 2019",
+  "detail": "2019"
+ },
+ {
+  "ok": true,
+  "picture": "place_paris.jpg",
+  "check": "same AI tags as 43.jpg",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "place_tokyo.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "place_tokyo.jpg",
+  "check": "place Japan",
+  "detail": "Japan, Tokyo"
+ },
+ {
+  "ok": true,
+  "picture": "place_tokyo.jpg",
+  "check": "city Tokyo",
+  "detail": "Japan, Tokyo"
+ },
+ {
+  "ok": true,
+  "picture": "place_tokyo.jpg",
+  "check": "date 2021",
+  "detail": "2021"
+ },
+ {
+  "ok": true,
+  "picture": "place_tokyo.jpg",
+  "check": "same AI tags as 274.jpg",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "place_newyork.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "place_newyork.jpg",
+  "check": "place United States",
+  "detail": "New York, New York City, United States"
+ },
+ {
+  "ok": true,
+  "picture": "place_newyork.jpg",
+  "check": "city New York",
+  "detail": "New York, New York City, United States"
+ },
+ {
+  "ok": true,
+  "picture": "place_newyork.jpg",
+  "check": "date 2018",
+  "detail": "2018"
+ },
+ {
+  "ok": true,
+  "picture": "place_newyork.jpg",
+  "check": "same AI tags as 1029.jpg",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "place_bengaluru.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "place_bengaluru.jpg",
+  "check": "place India",
+  "detail": "Bengaluru, India, Karnataka"
+ },
+ {
+  "ok": true,
+  "picture": "place_bengaluru.jpg",
+  "check": "city Bengaluru",
+  "detail": "Bengaluru, India, Karnataka"
+ },
+ {
+  "ok": true,
+  "picture": "place_bengaluru.jpg",
+  "check": "date 2023",
+  "detail": "2023"
+ },
+ {
+  "ok": true,
+  "picture": "place_bengaluru.jpg",
+  "check": "same AI tags as 766.jpg",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "place_sydney.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "place_sydney.jpg",
+  "check": "place Australia",
+  "detail": "Australia, New South Wales, Sydney"
+ },
+ {
+  "ok": true,
+  "picture": "place_sydney.jpg",
+  "check": "city Sydney",
+  "detail": "Australia, New South Wales, Sydney"
+ },
+ {
+  "ok": true,
+  "picture": "place_sydney.jpg",
+  "check": "date 2020",
+  "detail": "2020"
+ },
+ {
+  "ok": true,
+  "picture": "place_sydney.jpg",
+  "check": "same AI tags as 845.jpg",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "rotated_exif_dog.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "rotated_exif_dog.jpg",
+  "check": "tag \"dog\"",
+  "detail": "animal, dog, pet, puppy"
+ },
+ {
+  "ok": true,
+  "picture": "rotated_exif_dog.jpg",
+  "check": "same AI tags as 237.jpg",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "format_dog.webp",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "format_dog.webp",
+  "check": "tag \"dog\"",
+  "detail": "animal, dog, pet, puppy"
+ },
+ {
+  "ok": true,
+  "picture": "format_dog.webp",
+  "check": "same AI tags as 837.jpg",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "format_castle.heic",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "format_castle.heic",
+  "check": "tag \"castle\"",
+  "detail": "building, castle"
+ },
+ {
+  "ok": true,
+  "picture": "format_castle.heic",
+  "check": "same AI tags as 1040.jpg",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "format_cow.gif",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "format_cow.gif",
+  "check": "tag \"cow\"",
+  "detail": "animal, cow"
+ },
+ {
+  "ok": true,
+  "picture": "format_cow.gif",
+  "check": "same AI tags as 200.jpg",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "format_logo_transparent.png",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "format_logo_transparent.png",
+  "check": "text \"ACME\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "faces_group_of_four.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "faces_group_of_four.jpg",
+  "check": "at least 4 faces found",
+  "detail": "5"
+ },
+ {
+  "ok": true,
+  "picture": "faces_group_of_four.jpg",
+  "check": "person in 1027.jpg recognised",
+  "detail": "{1} vs {1, 2, 3, 4, 5}"
+ },
+ {
+  "ok": true,
+  "picture": "faces_group_of_four.jpg",
+  "check": "person in 823.jpg recognised",
+  "detail": "{2, 5} vs {1, 2, 3, 4, 5}"
+ },
+ {
+  "ok": true,
+  "picture": "faces_group_of_four.jpg",
+  "check": "person in 832.jpg recognised",
+  "detail": "{4} vs {1, 2, 3, 4, 5}"
+ },
+ {
+  "ok": true,
+  "picture": "faces_group_of_four.jpg",
+  "check": "person in 64.jpg recognised",
+  "detail": "{3} vs {1, 2, 3, 4, 5}"
+ },
+ {
+  "ok": true,
+  "picture": "huge_8000px_mountains.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "huge_8000px_mountains.jpg",
+  "check": "tag \"mountains\"",
+  "detail": "mountains, nature, snowy mountains"
+ },
+ {
+  "ok": true,
+  "picture": "panorama_6000x1000.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "panorama_6000x1000.jpg",
+  "check": "no crash, analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "tiny_8px.png",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "tiny_8px.png",
+  "check": "no crash, analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "broken_truncated.jpg",
+  "check": "broken file fails cleanly",
+  "detail": "getPixels failed with error invalid input"
+ },
+ {
+  "ok": true,
+  "picture": "duplicate_dog.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "duplicate_dog.jpg",
+  "check": "tag \"dog\"",
+  "detail": "animal, dog, pet, puppy"
+ },
+ {
+  "ok": true,
+  "picture": "duplicate_dog.jpg",
+  "check": "same AI tags as 237.jpg",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "receipt_cafe.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "receipt_cafe.jpg",
+  "check": "text \"BLUE TOKAI COFFEE\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "receipt_cafe.jpg",
+  "check": "text \"Cappuccino\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "Screenshot_chat.png",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "Screenshot_chat.png",
+  "check": "text \"Perfect, see you there\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "sign_parking.jpg",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "sign_parking.jpg",
+  "check": "text \"NO PARKING\"",
+  "detail": "whole line"
+ },
+ {
+  "ok": true,
+  "picture": "clip_dog_sea.mp4",
+  "check": "analysed",
+  "detail": ""
+ },
+ {
+  "ok": true,
+  "picture": "clip_dog_sea.mp4",
+  "check": "tag \"dog\"",
+  "detail": "animal, clothing, dog, ocean, pet, scarf, sea waves, water"
+ }
+]

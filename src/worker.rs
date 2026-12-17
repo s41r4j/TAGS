@@ -203,6 +203,7 @@ impl State {
                 "reading text" => Some(crate::ocr::left(c, &self.assets)?),
                 "describing photos" => Some(crate::describe::left(c)?),
                 "listening to videos" => Some(crate::speech::left(c)?),
+                "checking for hidden content" => Some(crate::stego::unchecked(c)),
                 _ => None,
             };
             Ok(json!({"phase":phase,"text":{"read":read,"total":total},"left":left}))
@@ -1250,6 +1251,18 @@ fn inner(state: &Arc<State>) -> Result<()> {
                 Ok(0) => thumbs_done = true,
                 Ok(_) => state.invalidate(),
                 Err(_) => thumbs_done = true,
+            }
+        }
+        // While idle, check items for hidden content a few seconds at a time, newest first.
+        if cfg.check_hidden && crate::stego::pending(&c) {
+            state.status("checking for hidden content", "", g.cpu, g.mem);
+            match crate::stego::backfill(&c, &state.assets, Duration::from_secs(3)) {
+                Ok((n, _)) if n > 0 => {
+                    state.changed();
+                    continue;
+                }
+                Ok(_) => {}
+                Err(e) => db::error(&c, "<Hidden content>", &e.to_string()),
             }
         }
         state.status("idle", "", g.cpu, g.mem);

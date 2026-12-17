@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS rejected_faces(id INTEGER PRIMARY KEY, hash TEXT NOT 
 CREATE INDEX IF NOT EXISTS rejected_faces_hash ON rejected_faces(hash);
 CREATE TABLE IF NOT EXISTS frame_vecs(hash TEXT NOT NULL, t REAL NOT NULL, embedding BLOB NOT NULL, PRIMARY KEY(hash, t));
 CREATE TABLE IF NOT EXISTS undo_log(id INTEGER PRIMARY KEY, label TEXT NOT NULL, data TEXT NOT NULL, created INTEGER DEFAULT (unixepoch()));
+CREATE TABLE IF NOT EXISTS hidden(hash TEXT PRIMARY KEY, likelihood REAL NOT NULL, verdict TEXT NOT NULL, methods TEXT NOT NULL DEFAULT '', v INTEGER NOT NULL, checked INTEGER DEFAULT (unixepoch()));
 CREATE TRIGGER IF NOT EXISTS loc_copies_ins AFTER INSERT ON locations BEGIN
   UPDATE assets SET copies=(SELECT count(*) FROM locations l WHERE l.hash=NEW.hash AND l.present=1) WHERE hash=NEW.hash;
 END;
@@ -558,6 +559,9 @@ pub struct Filter {
     pub sort: String,
     pub duplicates: bool,
     pub missing: bool,
+    /// Hidden-content check results: "yes" (flagged), "no" (checked, nothing found),
+    /// "checked". Also written in the search box as `hidden:yes`.
+    pub hidden: String,
 }
 /// The columns of one library item as the wall shows it (`row_json` reads them).
 const ROW_COLS: &str = r#"a.hash,a.kind,a.size,a.width,a.height,a.duration,a.capture_ts,a.color,a.caption,a.ai_state,
@@ -601,7 +605,26 @@ pub fn search(c: &Connection, f: &Filter) -> Result<Vec<Value>> {
     // Rough match counts decide the plan: frequent terms are found fastest by walking the
     // sort index and probing a set; rare ones by collecting matches and sorting them.
     let mut estimate = i64::MAX;
-    let q = fts_query(&f.q);
+    // `hidden:yes|no|checked` in the search box is a filter, not a word to look for.
+    let mut hidden = f.hidden.clone();
+    let words: Vec<&str> = f
+        .q
+        .split_whitespace()
+        .filter(|w| match w.to_lowercase().strip_prefix("hidden:") {
+            Some(v) => {
+                hidden = v.to_string();
+                false
+            }
+            None => true,
+        })
+        .collect();
+    match hidden.as_str() {
+        "yes" | "true" | "found" => wh.push("a.hash IN (SELECT hash FROM hidden WHERE likelihood>=0.5)".into()),
+        "no" | "false" | "clean" => wh.push("a.hash IN (SELECT hash FROM hidden WHERE likelihood<0.5)".into()),
+        "checked" | "any" => wh.push("a.hash IN (SELECT hash FROM hidden)".into()),
+        _ => {}
+    }
+    let q = fts_query(&words.join(" "));
     if !q.is_empty() {
         estimate = estimate.min(
             c.prepare_cached("SELECT count(*) FROM search_index WHERE search_index MATCH ?1")?

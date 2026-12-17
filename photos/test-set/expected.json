@@ -1,0 +1,204 @@
+{
+ "text_receipt.jpg": {
+  "folder": "DCIM/Camera",
+  "text": [
+   "GREEN LEAF BISTRO",
+   "MG Road, Bengaluru",
+   "Masala Dosa      120.00",
+   "Filter Coffee     60.00",
+   "Total            180.00",
+   "Thank you!"
+  ],
+  "tags": [
+   "receipt",
+   "document"
+  ]
+ },
+ "text_sign_tilted.jpg": {
+  "folder": "DCIM/Camera",
+  "text": [
+   "EXIT ONLY"
+  ],
+  "tags": [
+   "sign"
+  ]
+ },
+ "text_document_serif.jpg": {
+  "folder": "DCIM/Camera",
+  "text": [
+   "Meeting notes for the quarterly review.",
+   "The budget for the garden project",
+   "was approved on Friday afternoon.",
+   "Next meeting: Tuesday at nine."
+  ],
+  "tags": [
+   "text"
+  ]
+ },
+ "text_dark_mode.png": {
+  "folder": "DCIM/Camera",
+  "text": [
+   "Flight AI 504",
+   "Departs 09:45",
+   "Gate 22"
+  ]
+ },
+ "text_contact.jpg": {
+  "folder": "DCIM/Camera",
+  "text": [
+   "Call +91 80 4567 1234",
+   "hello@example.com",
+   "www.example.org"
+  ]
+ },
+ "Screenshot_settings.png": {
+  "folder": "Pictures/Screenshots",
+  "text": [
+   "Settings",
+   "Wi-Fi",
+   "Bluetooth",
+   "Battery 82%",
+   "Storage 64 GB used",
+   "Display"
+  ],
+  "tags": [
+   "screenshot"
+  ]
+ },
+ "text_on_photo.jpg": {
+  "folder": "DCIM/Camera",
+  "text": [
+   "SUMMER SALE",
+   "50% OFF"
+  ]
+ },
+ "place_paris.jpg": {
+  "folder": "DCIM/Camera",
+  "country": "France",
+  "city": "Paris",
+  "year": "2019",
+  "same_as": "43.jpg"
+ },
+ "place_tokyo.jpg": {
+  "folder": "DCIM/Camera",
+  "country": "Japan",
+  "city": "Tokyo",
+  "year": "2021",
+  "same_as": "274.jpg"
+ },
+ "place_newyork.jpg": {
+  "folder": "DCIM/Camera",
+  "country": "United States",
+  "city": "New York",
+  "year": "2018",
+  "same_as": "1029.jpg"
+ },
+ "place_bengaluru.jpg": {
+  "folder": "DCIM/Camera",
+  "country": "India",
+  "city": "Bengaluru",
+  "year": "2023",
+  "same_as": "766.jpg"
+ },
+ "place_sydney.jpg": {
+  "folder": "DCIM/Camera",
+  "country": "Australia",
+  "city": "Sydney",
+  "year": "2020",
+  "same_as": "845.jpg"
+ },
+ "rotated_exif_dog.jpg": {
+  "folder": "DCIM/Camera",
+  "tags": [
+   "dog"
+  ],
+  "same_as": "237.jpg"
+ },
+ "format_dog.webp": {
+  "folder": "DCIM/Camera",
+  "tags": [
+   "dog"
+  ],
+  "same_as": "837.jpg"
+ },
+ "format_castle.heic": {
+  "folder": "DCIM/Camera",
+  "tags": [
+   "castle"
+  ],
+  "same_as": "1040.jpg"
+ },
+ "format_cow.gif": {
+  "folder": "DCIM/Camera",
+  "tags": [
+   "cow"
+  ],
+  "same_as": "200.jpg"
+ },
+ "format_logo_transparent.png": {
+  "folder": "DCIM/Camera",
+  "text": [
+   "ACME"
+  ]
+ },
+ "faces_group_of_four.jpg": {
+  "folder": "DCIM/Camera",
+  "min_faces": 4,
+  "same_people_as": [
+   "1027.jpg",
+   "823.jpg",
+   "832.jpg",
+   "64.jpg"
+  ]
+ },
+ "huge_8000px_mountains.jpg": {
+  "folder": "DCIM/Camera",
+  "tags": [
+   "mountains"
+  ]
+ },
+ "panorama_6000x1000.jpg": {
+  "folder": "DCIM/Camera",
+  "ok": true
+ },
+ "tiny_8px.png": {
+  "folder": "DCIM/Camera",
+  "ok": true
+ },
+ "broken_truncated.jpg": {
+  "folder": "DCIM/Camera",
+  "broken": true
+ },
+ "duplicate_dog.jpg": {
+  "folder": "Download",
+  "tags": [
+   "dog"
+  ],
+  "same_as": "237.jpg"
+ },
+ "receipt_cafe.jpg": {
+  "folder": "DCIM/Camera",
+  "text": [
+   "BLUE TOKAI COFFEE",
+   "Cappuccino"
+  ]
+ },
+ "Screenshot_chat.png": {
+  "folder": "Pictures/Screenshots",
+  "text": [
+   "Perfect, see you there"
+  ]
+ },
+ "sign_parking.jpg": {
+  "folder": "DCIM/Camera",
+  "text": [
+   "NO PARKING"
+  ]
+ },
+ "clip_dog_sea.mp4": {
+  "folder": "DCIM/Camera",
+  "tags": [
+   "dog"
+  ]
+ }
+}

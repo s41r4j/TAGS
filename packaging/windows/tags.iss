@@ -1,6 +1,6 @@
 ; The Windows download: Tags-Setup-windows-x64.exe, made with Inno Setup 6 from the folder
 ; scripts/bundle_windows.sh builds (dist\Tags-windows-x64). Run from the repository root:
-;   iscc /DAppVersion=0.0.4 packaging\windows\tags.iss
+;   iscc /DAppVersion=0.0.5 packaging\windows\tags.iss
 ; Installs for the current user, without administrator rights, into
 ; %LOCALAPPDATA%\Programs\Tags, where Tags can update itself from the release's
 ; Tags-windows-x64.zip (src/update.rs). Adds Tags to the Start menu and to Settings › Apps,

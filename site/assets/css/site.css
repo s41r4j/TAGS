@@ -370,7 +370,7 @@ section { position: relative; }
 
 /* ---------- Download ---------- */
 .download { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.dl-os { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 16px; }
+.dl-os { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-bottom: 16px; }
 .dl-card.os { position: relative; padding: 30px; }
 .dl-card.os p { flex: 1; }
 .os-name { font-size: 24px; font-weight: 720; letter-spacing: -0.03em; color: var(--text); }
@@ -452,6 +452,24 @@ footer { border-top: 1px solid var(--line); padding: 56px 0 48px; color: var(--f
 .shot img { width: 100%; height: auto; border-radius: 4px; border: 1px solid var(--line-strong); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8); }
 .shot figcaption { color: var(--faint); font-size: 14px; text-align: center; }
 @media (max-width: 760px) { .shots { grid-template-columns: 1fr; } }
+.shots.phones { grid-template-columns: repeat(5, 1fr); }
+.shots.phones .shot img { border-radius: 18px; }
+@media (max-width: 760px) {
+  .shots.phones { grid-template-columns: 1fr 1fr; }
+  /* An odd one out sits centred under the others, at the same size. */
+  .shots.phones .shot:last-child:nth-child(odd) { grid-column: 1 / -1; width: calc(50% - 8px); justify-self: center; }
+}
+.android-points { list-style: none; margin: 34px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px 32px; color: var(--muted); font-size: 15.5px; }
+.android-points b { color: var(--text); font-weight: 600; }
+.android-points a { color: var(--manila); }
+@media (max-width: 760px) { .android-points { grid-template-columns: 1fr; } }
+.android-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 48px; align-items: center; }
+.android-grid .lede { margin: 18px 0 28px; }
+.android-grid .cta-row { justify-content: flex-start; }
+.android-phones { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.android-phones img { width: 100%; height: auto; border-radius: 18px; border: 1px solid var(--line-strong); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, 0.8); }
+.android-phones img:last-child { transform: translateY(36px); }
+@media (max-width: 900px) { .android-grid { grid-template-columns: 1fr; } .android-phones { max-width: 520px; } }
 
 /* ---------- Inner pages ---------- */
 .section.page-top { padding-top: 170px; }

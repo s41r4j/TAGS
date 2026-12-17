@@ -5,15 +5,15 @@
 <h1 align="center">Tags</h1>
 
 <p align="center">
-  <b>A private photo and video library for your computer.</b><br />
+  <b>A private photo and video library for your computer, and now your Android phone.</b><br />
   It recognises what's in every picture, reads the words in them, groups faces and finds duplicates.<br />
-  All on your computer. Nothing is uploaded, ever.
+  All on your own device. Nothing is uploaded, ever.
 </p>
 
 <p align="center">
   <a href="https://github.com/s41r4j/TAGS/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/s41r4j/TAGS?label=release&color=e8d2a0" /></a>
   <a href="https://github.com/s41r4j/TAGS/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/s41r4j/TAGS/actions/workflows/ci.yml/badge.svg" /></a>
-  <img alt="macOS, Windows, Linux" src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-2b2b2e" />
+  <img alt="macOS, Windows, Linux, Android" src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux%20%C2%B7%20Android-2b2b2e" />
   <a href="https://github.com/sponsors/s41r4j"><img alt="Sponsor" src="https://img.shields.io/badge/sponsor-%E2%99%A5-e5839f" /></a>
 </p>
 
@@ -50,6 +50,7 @@
 | **Windows** 10 or 11, 64-bit | [Tags-Setup-windows-x64.exe](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-Setup-windows-x64.exe) | Run the installer (no administrator needed); if SmartScreen stops it, **More info** → **Run anyway** |
 | **Linux** x64 | [Tags-linux-x64.AppImage](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-x64.AppImage) or [.deb](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-x64.deb) | AppImage: `chmod +x` it and run it. Debian or Ubuntu: `sudo apt install ./Tags-linux-x64.deb`. Needs WebKitGTK 4.1 (Ubuntu 22.04, Debian 12, Fedora 39 or later) |
 | **Linux** arm64 | [Tags-linux-arm64.AppImage](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-arm64.AppImage) or [.deb](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-arm64.deb) | As above |
+| **Android** 10 or later, 64-bit (from 0.0.5) | [Tags-android-arm64.apk](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-android-arm64.apk) (about 680 MB) or [the lite APK](https://github.com/s41r4j/TAGS/releases/latest/download/Tags-android-arm64-lite.apk) (about 250 MB, without search by meaning) | Open the APK on the phone and allow your browser to install apps when Android asks. Install a newer APK over it to update; your tags and names stay |
 
 Tags installed from the disk image or the Windows installer updates itself. The AppImage and the `.deb` say when a new version is out, and you download it again. The release also has `Tags-macos-arm64.zip`, `Tags-windows-x64.zip` and `Tags-linux-<arch>.tar.gz`: the packages installed copies update from, which also work as portable copies (on Linux, extract and run `./install.sh` for a self-updating install). Versions up to 0.0.3 came only as these.
 
@@ -80,12 +81,37 @@ Tags opens and asks for a folder. Choose one (your Pictures folder is a good sta
 | **Organize** | Copy or move selected items into one folder, or People and Non-people folders, with a preview first. Nothing is overwritten; moves are verified byte for byte. |
 | **Viewer** | Smooth, map-like zoom: the mouse wheel zooms in eased steps and the trackpad pinch follows your fingers, around the pointer over the picture; the page scrolls everywhere else. Right-click to copy the picture, edit, show it in its folder, copy its path or move it to the Trash. The original loads in the background for full sharpness. Quality badges (8K / 4K / Full HD / HD / SD), camera and file details, place and photos taken nearby. Click a colour to copy it as Hex, RGB, HSL or a name. Faces can be merged (*Same as…* or drag one onto another), moved, or removed with **Not a face** (posters, statues). |
 | **Photo editor** | **E** or *Edit*: exposure, contrast, highlights, shadows, warmth, tint, sharpness, grain, vignette, blur; 11 filters; crop, rotate, flip and straighten; pen, boxes, arrows and pixelating *Hide area*; AI **Enhance** at same size, ×2 or ×4 for any picture (Real-ESRGAN, 4.8 MB) with a time estimate, progress, **Stop** and a Strength slider, and **Remove background** (BiRefNet-lite), on your computer. Smooth zoom with a sharp preview. Right-click for everything: **Copy picture** (⌘C), **Save copy** (⌘S), **Save as…** (⇧⌘S; Ctrl on Windows and Linux), undo, compare, zoom, rotate, flip, Auto, Enhance and Remove background. Saves a new full-resolution copy beside the original (or where you choose), keeping its EXIF. The original is never written to. |
-| **Hidden-content check** | Experimental, off by default (Settings). Checks one photo or video on request for data after the picture, embedded archives, documents or programs, unusual chunks and evened-out pixel bits, gives a likelihood and lets you extract what it finds. |
+| **Video editor** | *Edit* (**E**) on a video, *Edit a copy…*, or **Make a video** from a selection of photos and videos. Trim with handles on a filmstrip, split at the playhead, duplicate, reorder and remove clips, add more from the library (a photo becomes a still of 1 to 15 s). Per clip: speed (0.25× to 4×, the sound keeping its pitch) and volume (to 200%). The photo editor's filters and adjustments with the same colour arithmetic, a crossfade between any two clips, the frame (original, 9:16, 1:1, 4:5, 16:9; fill or fit), rotation, size (720p, 1080p, 4K), mute and a cover frame. Undo and redo. Saving shows progress and **Stop**, and writes "name (edited).mp4" beside the original (or **Save as…**) with its date and place; the originals are only read. Encoded with your system's H.264 encoder (VideoToolbox on a Mac, Media Foundation on Windows, OpenH264 on Linux). |
+| **Hidden content** | Every photo and video is checked once, automatically, while nothing else is waiting (Settings › Hidden content); *Check for hidden content* in the viewer checks one item and shows why, and **Scan for hidden content** rechecks a selection or the library; `hidden:yes` finds what was flagged. It looks for data after the picture or video, embedded files, oddities in the file's structure and metadata, files that are two formats at once, LSB hiding in lossless pictures, sound and lossless video frames (chi-square, RS, SPA and Weighted Stego, with a payload estimate), messages it can read straight out of the pixels, and JSteg in JPEGs (F5 as a hint). Each finding names its method, evidence and size, and **Extract** saves what it found as a new file. No false alarms on 337 test files, and 2 of 946 everyday images (wallpapers, app artwork, icons, screenshots) flagged; see [photos/README.md](photos/README.md#hidden-content). |
 | **Move to Trash** | ⌘⌫ (Delete on Windows and Linux) in the viewer or on a selection, or one copy under *Stored at*. Always asks first, then uses the system Trash (the Recycle Bin on Windows), so everything can be put back. Files inside a Photos library are never touched. |
 | **Undo** | ⌘Z (Ctrl+Z) takes back tag edits, merges and moved faces, newest first. |
 | **Appearance** | Graphite (default), Ink, Forest and Paper themes in Settings. Each sidebar section can be shown, shown on hover, or hidden behind *More*. |
 | **Indexing queue** | Click the status card in the sidebar (or press **⌘J** / **Ctrl+J**) to see the pipeline live: files found, files waiting to be read and tagged, what is being worked on right now, what is next, what just finished, the pace and the time left. Pause and resume from there. |
 | **Gentle on your computer** | One background worker that pauses when other programs keep the CPU busy or memory is under pressure, and watches your folders for changes. |
+
+## Tags for Android
+
+<table>
+  <tr>
+    <td width="20%"><img src="site/assets/img/app/android-library.jpg" alt="The library on Android" /></td>
+    <td width="20%"><img src="site/assets/img/app/android-search.jpg" alt="Search by meaning on Android" /></td>
+    <td width="20%"><img src="site/assets/img/app/android-info.jpg" alt="A photo's tags and the text in it, on Android" /></td>
+    <td width="20%"><img src="site/assets/img/app/android-people.jpg" alt="People on Android" /></td>
+    <td width="20%"><img src="site/assets/img/app/android-edit.jpg" alt="The photo editor on Android" /></td>
+  </tr>
+</table>
+
+A native Android app (Kotlin, Jetpack Compose) that runs the desktop's models on the phone, with the analysis ported from the Rust code, so a photo gets the same tags on both. It indexes every photo and video on the phone in the background and searches the things in them, the words in them (PP-OCRv6), people by name (faces grouped, then named), places (offline, from GPS) and dates (from the EXIF). The full APK also searches by meaning ("dog wrapped in a blanket"); the lite one leaves that out to be about 250 MB instead of 680. When no photo has every word you typed, it shows the ones with most of them.
+
+It has the desktop's **photo editor**: Auto and 12 adjustments, 11 filters, crop, rotate, flip and straighten, markup with a pixelating *Hide*, undo, and touch-and-hold for the original, with the same colour arithmetic as the desktop (checked against the desktop's own code). **Enhance** runs the desktop's Real-ESRGAN on the phone, with progress, Stop and Strength; the full APK can also **Remove background**, with Silueta, a smaller model than the desktop's that fits in a phone's memory. An edit is saved as a new copy beside the original, keeping its date and place, and is indexed like any other photo.
+
+The **video editor** is the desktop's, built on AndroidX Media3: trim, split, duplicate, reorder and remove clips, add photos and videos from the library, speed and volume per clip, the photo editor's filters and colour adjustments, the frame (9:16, 1:1, 4:5, 16:9; fill or fit), rotation, size and mute, with undo, a live preview and **Stop**. It uses the same edit recipe as the desktop and saves "name (edited).mp4" beside the original with its date and place, encoded by the phone's own H.264 encoder. Crossfades, a cover frame, and blur, sharpening, grain and vignette on video are desktop-only for now. **Make a video** in a photo's info starts one from a picture.
+
+**Hidden content** is checked as on the desktop, by the same Rust code built for the phone: every item once, after tagging (Settings › Hidden content shows the count and what was flagged, also found by searching `hidden:yes`), or one item with **Check for hidden content** in its info. **Save what's hidden** puts what it finds in Download/Tags.
+
+It has **no internet permission**: Android itself keeps it from connecting anywhere. It never changes, moves or deletes a photo (edits are new copies), works with "Select photos" access, and keeps its index in private storage, left out of backups. It needs Android 10 or later on a 64-bit ARM phone, and isn't on Google Play: install the APK.
+
+It was checked against known answers on Android 14 and Android 10 emulators: 100 of 101 picture checks and 55 of 55 searches on both, and the same tags as the desktop on 30 of 30 photos. The results, screenshots of every feature and the test pictures are in [`photos/`](photos/); building and checking it is in [`android/README.md`](android/README.md).
 
 ## Private by design
 
@@ -277,11 +303,13 @@ Update the `labels.json` checksum in `scripts/setup.sh` afterwards. Scene vector
 - Windows and Linux builds pass the same end-to-end check as the Mac on GitHub's machines (indexing, AI tags, faces, text, video), but have had less everyday use. Camera RAW files need macOS; on Windows and Linux, HEIC and AVIF photos and every common video format (AV1 included) are read with the bundled ffmpeg.
 - Builds aren't signed yet, so macOS and Windows warn the first time you open Tags.
 - Stored thumbnails take about 40 KB per item (4 GB per 100,000) in the data folder.
-- Face grouping can merge look-alikes or split one person across very different photos. Use *Move to…*, *Same as…* or *Not a face* in the viewer to correct it.
+- Face grouping can merge look-alikes or split one person across very different photos. Use *Move to…*, *Same as…* or *Not a face* in the viewer to correct it (on Android: a person's page, then tap the face that isn't them).
+- Tags for Android has been tested on emulators (Android 10, 11, 13 and 14), not yet on a wide range of phones or on libraries of tens of thousands of photos. It runs on 64-bit ARM phones only.
 - Scene tags judge the whole picture: a place that is mostly one thing (an aquarium, a cockpit) can be called a people, object or animal photo.
 - Remove background treats things in front of the subject (bars, fences) as background. The editor draws on a canvas, so pictures past about 60 MP may be slow; animated GIFs are saved as one frame.
 - Text reading is reliable on screenshots and documents (98% of words) and receipts (95%), weaker on curved or stylised street text (about half) and handwriting.
-- The hidden-content check can't see hiding inside JPEG compression (steghide, F5, OutGuess) or inside video frames.
+- The hidden-content check finds JSteg reliably (79% at 0.05 bits per coefficient, 100% from 0.2) but not F5, nsF5, J-UNIWARD or UERD at the payloads tested, nor LSB *matching* (±1) in lossless pictures; steghide and OutGuess weren't tested. Its pixel tests don't judge pictures under 100,000 pixels or with transparency (rendered art fools them), and dithered graphics can still be flagged now and then (2 in 946 everyday images). These need a learned detector, and no published one has a licence that allows shipping it. It can't see hiding in the frames of compressed (H.264, HEVC) video. On Android it doesn't decode lossless video frames or audio.
+- The video editor has no text, music or transitions other than a crossfade, and its "fit" adds black bars, not blurred ones. Every save re-encodes, even a plain trim, and HDR (HLG, PQ) comes out SDR. Android edits photos at up to 16 MP (it says so when saving a bigger one).
 - Moving files is verified but isn't a multi-file transaction. Prefer copying until you trust the result.
 
 ## Licences and credits

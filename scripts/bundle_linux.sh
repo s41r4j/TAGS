@@ -27,6 +27,8 @@ rsync -a --exclude README.md --exclude '.downloads' --exclude '*.part' --exclude
 cp packaging/linux/tags.png "$OUT/tags.png"
 cp README.md THIRD_PARTY.md "$OUT/"
 cp -R packaging/licenses "$OUT/licenses"
+# The packaged ffmpeg links OpenH264 (scripts/build_ffmpeg.sh copies its licence beside it).
+if [ -f assets/bin/OpenH264-LICENSE.txt ]; then cp assets/bin/OpenH264-LICENSE.txt "$OUT/licenses/"; fi
 # Names the release file this copy updates itself from (src/update.rs).
 echo "$NAME.tar.gz" > "$OUT/PACKAGE"
 cat > "$OUT/install.sh" <<'SH'

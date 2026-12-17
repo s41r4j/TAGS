@@ -1,0 +1,83 @@
+{
+ "cells": 20,
+ "clips": [
+  {
+   "name": "fps24.mp4",
+   "fps": 24,
+   "size": [
+    1280,
+    720
+   ],
+   "secs": 10
+  },
+  {
+   "name": "fps30.mp4",
+   "fps": 30,
+   "size": [
+    1280,
+    720
+   ],
+   "secs": 10
+  },
+  {
+   "name": "fps60.mp4",
+   "fps": 60,
+   "size": [
+    1280,
+    720
+   ],
+   "secs": 10
+  },
+  {
+   "name": "vfr.mp4",
+   "fps": 30,
+   "size": [
+    1280,
+    720
+   ],
+   "secs": 10,
+   "vfr": true
+  },
+  {
+   "name": "rotated90.mp4",
+   "fps": 30,
+   "size": [
+    1280,
+    720
+   ],
+   "secs": 10,
+   "rotate": 90
+  },
+  {
+   "name": "uhd60_hevc.mp4",
+   "fps": 60,
+   "size": [
+    3840,
+    2160
+   ],
+   "secs": 8,
+   "codec": "hevc"
+  },
+  {
+   "name": "hlg_hevc.mp4",
+   "fps": 30,
+   "size": [
+    1920,
+    1080
+   ],
+   "secs": 8,
+   "codec": "hevc",
+   "hlg": true
+  },
+  {
+   "name": "no_audio.mp4",
+   "fps": 30,
+   "size": [
+    1280,
+    720
+   ],
+   "secs": 10,
+   "audio": false
+  }
+ ]
+}

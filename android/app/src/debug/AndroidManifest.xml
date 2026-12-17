@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: lets the checks (adb) run the app's own searches and editors. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver android:name="app.tags.DebugSearch" android:exported="true">
+            <intent-filter>
+                <action android:name="app.tags.DEBUG_SEARCH" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name="app.tags.DebugEdit" android:exported="true">
+            <intent-filter>
+                <action android:name="app.tags.DEBUG_EDIT" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

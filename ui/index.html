@@ -10,6 +10,7 @@
     <script src="/theme.js"></script>
     <script defer src="/app.js"></script>
     <script defer src="/editor.js"></script>
+    <script defer src="/video.js"></script>
   </head>
   <body>
     <div class="app">
@@ -125,7 +126,7 @@
             <a href="#set-ai" data-set="ai"><svg viewBox="0 0 24 24"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.9L12 18.5l-1.8-5.8-5.7-1.9L10.2 9z"/></svg>People &amp; AI</a>
             <a href="#set-models" data-set="models"><svg viewBox="0 0 24 24"><path d="M12 3.5v10m0 0-4-4m4 4 4-4"/><path d="M5 15.5v2a3 3 0 0 0 3 3h8a3 3 0 0 0 3-3v-2"/><path d="M18.5 3v3M17 4.5h3"/></svg>More AI</a>
             <a href="#set-captions" data-set="captions"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M7.5 11h4M7.5 14.5h9M14 11h2.5"/></svg>Captions</a>
-            <a href="#set-experimental" data-set="experimental"><svg viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.2L5.2 17.6A2 2 0 0 0 7 20.5h10a2 2 0 0 0 1.8-2.9l-5.3-8.9V3.5"/><path d="M7.5 14.5h9"/></svg>Experimental</a>
+            <a href="#set-hidden" data-set="hidden"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/><path d="M8.5 11h5"/></svg>Hidden content</a>
             <a href="#set-about" data-set="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.6v.4"/></svg>About</a>
           </aside>
           <div class="set-main">
@@ -198,10 +199,12 @@
               </div>
             </section>
 
-            <section class="set-group" id="set-experimental">
-              <header><h2>Experimental</h2><p>Early features. Off until you turn them on.</p></header>
+            <section class="set-group" id="set-hidden">
+              <header><h2>Hidden content</h2><p>Looks for data hidden inside photos and videos: files tucked after the picture or inside it, attachments, encoded metadata, and hiding in pixel and JPEG bits. It only reads your files, on this computer.</p></header>
               <div class="card">
-                <label class="card-row"><span class="rt"><b>Hidden-content check</b><small>Adds <i>Inspect for hidden content</i> to the viewer. It checks one photo or video only when you click it, for data after the picture, embedded files, unusual metadata and pixel-level hiding, and lets you save what it finds. Nothing runs in the background.</small></span><span class="tgl"><input id="experimental" type="checkbox" /><i></i></span></label>
+                <label class="card-row"><span class="rt"><b>Check every item automatically</b><small>While nothing else is waiting, Tags reads each photo and video once, newest first, and keeps what it found. <i>hidden:yes</i> in the search box lists what was flagged; anything found can be saved from the viewer.</small></span><span class="tgl"><input type="checkbox" name="check_hidden" /><i></i></span></label>
+                <div class="card-row"><span class="rt"><b>Check the whole library now</b><small id="hiddenSummary">Runs in the background at low priority; results are kept, so <i>hidden:yes</i> in the search box lists what was flagged.</small></span><button type="button" id="hiddenLibrary">Check…</button></div>
+                <div class="card-row"><span class="rt"><b>One item or a few</b><small>In the viewer, <i>Check for hidden content</i> (I) checks one item and shows what it found. Select items to check them together.</small></span></div>
               </div>
             </section>
 
@@ -277,6 +280,8 @@
       <span id="selectedCount"></span>
       <button id="editTags" class="primary">Edit tags</button>
       <button id="organize">Organize</button>
+      <button id="makeVideo" title="Edit the selected videos and photos together into one video">Make a video</button>
+      <button id="checkHidden" title="Check the selected items for hidden content">Check for hidden content</button>
       <button id="trashSelected" class="danger" title="Move to Trash (⌘⌫)">Move to Trash</button>
       <button id="selectAll">Select all</button>
       <button id="clearSelection">Clear</button>
@@ -353,8 +358,74 @@
       </div>
     </dialog>
 
+    <dialog id="videoEditor" class="editor video-editor" aria-label="Video editor">
+      <header class="ed-bar">
+        <button type="button" id="veClose" class="ed-ibtn" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <div class="ed-name"><b id="veTitle"></b><span id="veSize"></span></div>
+        <div class="ed-center">
+          <button type="button" id="veUndo" class="ed-ibtn" title="Undo (⌘Z)" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+          <button type="button" id="veRedo" class="ed-ibtn" title="Redo (⇧⌘Z)" aria-label="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+        </div>
+        <button type="button" id="veSaveAs" class="ed-ibtn wide" title="Save the video where you choose (⇧⌘S)"><span>Save as…</span></button>
+        <button type="button" id="veSave" class="primary ed-save" title="Saves a new MP4 next to the first clip (⌘S)">Save video</button>
+      </header>
+      <div class="ed-main">
+        <nav class="ed-rail" id="veTabs" aria-label="Tools"></nav>
+        <div class="ve-center">
+          <div class="ed-stage ve-stage">
+            <canvas id="veCanvas" class="ve-canvas"></canvas>
+            <div class="ed-busy" id="veBusy" hidden>
+              <div class="ed-busy-card">
+                <div class="ed-busy-top"><span class="ed-spin"></span><b id="veBusyText"></b></div>
+                <div class="ed-prog"><i id="veProgBar"></i></div>
+                <span class="ed-busy-sub" id="veBusySub"></span>
+                <button type="button" id="veStop" class="quiet ed-stop" hidden>Stop</button>
+              </div>
+            </div>
+          </div>
+          <div class="ve-bar">
+            <button type="button" id="vePlay" class="ed-ibtn" title="Play (Space)" aria-label="Play"></button>
+            <span id="veTime" class="ve-time"></span>
+            <span class="spacer"></span>
+            <button type="button" id="veSplit" class="ed-ibtn wide" title="Split the clip at the playhead (S)"><span>Split</span></button>
+            <button type="button" id="veAdd" class="ed-ibtn wide" title="Add videos or photos after the selected clip"><span>Add clips</span></button>
+          </div>
+          <div class="ve-track-wrap"><div class="ve-track" id="veTrack"></div></div>
+        </div>
+        <aside class="ed-panel">
+          <header class="ed-panel-head"><h3 id="vePanelTitle">Clip</h3></header>
+          <div id="veBody" class="ed-body"></div>
+          <p class="ed-note" id="veNote"></p>
+          <p class="ed-safe"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 5 6.5v5c0 4.2 3 7.6 7 9 4-1.4 7-4.8 7-9v-5z"/><path d="m9 12 2 2 4-4"/></svg><span>The originals are never changed. Saving makes a new MP4 beside the first clip, with its date and place.</span></p>
+        </aside>
+      </div>
+    </dialog>
+
+    <dialog id="vePick" class="sheet wide ve-pick-sheet">
+      <h2>Add clips</h2>
+      <input id="vePickQ" class="wide" placeholder="Search videos and photos" autocomplete="off" spellcheck="false" />
+      <div id="vePickGrid" class="ve-pick-grid"></div>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" data-close="vePick">Cancel</button>
+        <button type="button" id="vePickAdd" class="primary" disabled>Add</button>
+      </div>
+    </dialog>
+
+    <dialog id="hiddenScanDialog" class="sheet">
+      <h2>Checking for hidden content</h2>
+      <p class="note" id="hiddenScanText"></p>
+      <div class="inspect-meter scan" id="hiddenScanBar"></div>
+      <div class="sheet-actions">
+        <button type="button" id="hiddenScanStop">Stop</button>
+        <span class="spacer"></span>
+        <button type="button" id="hiddenScanShow" hidden>Show flagged</button>
+        <button type="button" data-close="hiddenScanDialog" class="primary">Done</button>
+      </div>
+    </dialog>
+
     <dialog id="inspectDialog" class="sheet wide">
-      <h2>Hidden-content check <span class="badge exp">Experimental</span></h2>
+      <h2>Hidden-content check</h2>
       <div id="inspectBody"></div>
       <div class="sheet-actions">
         <span class="spacer"></span>

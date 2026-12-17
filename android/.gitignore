@@ -1,0 +1,18 @@
+.gradle/
+build/
+local.properties
+.kotlin/
+*.iml
+.idea/
+# Built from ../assets by ../scripts/android_assets.py
+app/src/main/assets/
+app/src/full/assets/
+app/src/test/resources/tokens.json
+# Built from ../crates/tags-stego by ../scripts/android_native.sh
+app/src/main/jniLibs/
+native/target/
+# Release signing (never commit)
+keystore.properties
+*.jks
+*.keystore
+dist/

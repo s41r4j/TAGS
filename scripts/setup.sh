@@ -173,6 +173,8 @@ if [ -n "${TAGS_FFMPEG_DIR:-}" ]; then
     cp "$TAGS_FFMPEG_DIR/$f" "$BIN/$f"; say "$f" "from $TAGS_FFMPEG_DIR"
   done
   cp "$TAGS_FFMPEG_DIR/BUILD.txt" "$BIN/BUILD.txt"
+  # Linux builds link OpenH264; its licence travels with the binaries.
+  if [ -f "$TAGS_FFMPEG_DIR/OpenH264-LICENSE.txt" ]; then cp "$TAGS_FFMPEG_DIR/OpenH264-LICENSE.txt" "$BIN/"; fi
 fi
 [ "$OS" = "Windows" ] || chmod 755 "$BIN"/ffmpeg "$BIN"/ffprobe
 if [ "$(uname -s)" = "Darwin" ]; then

@@ -39,6 +39,8 @@ pub struct Config {
     pub faster_when_away: bool,
     /// Ask whether to index a USB stick, card or external disk when one is plugged in.
     pub ask_drives: bool,
+    /// Check every item for hidden content while nothing else is waiting (stego.rs).
+    pub check_hidden: bool,
 }
 /// Closest-face SFace similarity for "same person". Measured on LFW (6,000 pairs): only 0.1% of
 /// different-people pairs score above 0.35. On a hand-labelled personal library, side profiles
@@ -71,6 +73,7 @@ impl Default for Config {
             auto_update: true,
             faster_when_away: true,
             ask_drives: true,
+            check_hidden: true,
         }
     }
 }

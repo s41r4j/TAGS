@@ -1,0 +1,26 @@
+# The hidden-content detector (crates/tags-stego) for the Android app, as libtags_stego.so,
+# called from app.tags.hidden.Stego. Built by scripts/android_native.sh into
+# app/src/main/jniLibs/arm64-v8a. Its own workspace: the desktop build doesn't include it.
+[package]
+name = "tags-stego-android"
+version = "0.0.5"
+edition = "2021"
+publish = false
+
+[lib]
+name = "tags_stego"
+crate-type = ["cdylib"]
+
+[dependencies]
+tags-stego = { path = "../../crates/tags-stego" }
+jni = { version = "0.21", default-features = false }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true
+
+[workspace]

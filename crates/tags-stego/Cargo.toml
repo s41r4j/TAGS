@@ -1,0 +1,15 @@
+[package]
+name = "tags-stego"
+version = "0.0.5"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+description = "Tags' hidden-content (steganography) detector: file structure, metadata, pixel and JPEG-coefficient tests. No I/O beyond what the caller hands it, so the desktop app and the Android app share it."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+miniz_oxide = "0.8"
+
+[dev-dependencies]
+image = { version = "0.25.6", default-features = false, features = ["png", "bmp", "tiff", "webp", "gif", "jpeg"] }

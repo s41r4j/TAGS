@@ -485,6 +485,7 @@ const EXTRA_PHASES = {
   "describing photos": ["Describing photos", "photo", "photos", "Writing descriptions"],
   "listening to videos": ["Listening to videos", "video", "videos", "Writing down what's said"],
   "learning your tags": ["Learning your tags", "", "", "From the photos you tagged"],
+  "checking for hidden content": ["Checking for hidden content", "item", "items", "Reads each file once, newest first"],
 };
 // The "N left" line glides to each new count instead of jumping once a poll.
 const engineCount = { key: "", shown: null, target: null, from: 0, start: 0, fmt: null, raf: 0 };
@@ -726,7 +727,7 @@ async function loadMore(reset = false) {
     } else {
       rows = await api("search", filterBody());
       // Nothing has every word: offer what the words mean instead, when that's turned on.
-      if (reset && !rows.length && state.q && state.meaningOn && state.meaning === undefined && !state.special.label) {
+      if (reset && !rows.length && state.q && state.meaningOn && state.meaning === undefined && !state.special.label && !/\bhidden:/i.test(state.q)) {
         state.meaning = true;
         renderActiveFilters();
         state.loading = false;
@@ -885,6 +886,7 @@ function tileMenu(e, it, index, t) {
     return contextMenu(e, [
       { label: `Edit tags of ${plural(n, "item")}…`, icon: MI.edit, run: () => $("editTags").click() },
       { label: `Organize ${plural(n, "item")}…`, icon: MI.finder, run: () => $("organize").click() },
+      { label: "Make a video from these…", icon: MI.edit, run: () => $("makeVideo").click() },
       "-",
       { label: "Clear selection", icon: MI.reset, key: "Esc", run: () => $("clearSelection").click() },
       "-",
@@ -894,7 +896,7 @@ function tileMenu(e, it, index, t) {
   const pic = it.kind !== "video";
   contextMenu(e, [
     { label: "Open", icon: MI.fit, key: "↩", run: () => openViewer(index) },
-    { label: "Edit a copy…", icon: MI.edit, hidden: !pic || !it.path, run: () => openEditor({ hash: it.hash, path: it.path, width: it.width, height: it.height }) },
+    { label: "Edit a copy…", icon: MI.edit, hidden: !it.path, run: () => (pic ? openEditor({ hash: it.hash, path: it.path, width: it.width, height: it.height }) : openVideoEditor([it])) },
     { label: "Copy picture", icon: MI.copy, hidden: !pic || !it.path, run: () => copyPicture({ hash: it.hash }) },
     "-",
     { label: state.selected.has(it.hash) ? "Deselect" : "Select", icon: MI.compare, key: "⌘-click", run: () => toggleSelect(it.hash, t) },
@@ -979,6 +981,14 @@ $("tagEditorAdd").onsubmit = guard(async (e) => {
   await editTags({ add: names });
 });
 $("editTags").onclick = guard(() => openTagEditor(state.selected));
+$("makeVideo").onclick = guard(() => {
+  // In the order they're shown (newest first by default): oldest first reads as a story.
+  const picked = state.items.filter((x) => state.selected.has(x.hash) && x.path && (x.kind === "video" || x.kind === "image"));
+  if (!picked.length) return toast("Select videos or photos first.");
+  if (picked.length > 60) return toast("Pick at most 60 clips for one video.");
+  picked.sort((a, b) => (a.capture_ts || 0) - (b.capture_ts || 0));
+  return openVideoEditor(picked);
+});
 $("selectAll").onclick = () => {
   for (const it of state.items) state.selected.add(it.hash);
   document.querySelectorAll(".tile").forEach((t) => t.classList.toggle("selected", state.selected.has(t.dataset.hash)));
@@ -2278,17 +2288,19 @@ async function renderPanel(hash) {
   const onDisk = a.paths.find((x) => x.present);
   state.viewerKeys = {};
   state.viewerItem = { hash, kind: a.kind, path: onDisk?.path || "", width: a.width, height: a.height };
-  if (a.kind !== "video" && onDisk) {
-    state.viewerKeys.e = () => openEditor({ hash, path: onDisk.path, width: a.width, height: a.height });
+  if (onDisk) {
+    state.viewerKeys.e = a.kind === "video"
+      ? () => (document.querySelectorAll("#stageMedia video").forEach((v) => v.pause()), openVideoEditor([{ hash, kind: "video", path: onDisk.path, width: a.width, height: a.height, duration: a.duration }]))
+      : () => openEditor({ hash, path: onDisk.path, width: a.width, height: a.height });
     const b = mk("Edit", state.viewerKeys.e, "primary edit-btn", "edit");
     b.append(el("kbd", "", "E"));
     b.title = "Edit a copy (E)";
     actions.append(b);
   }
-  if (prefs.get("experimental", false) && onDisk) {
+  if (onDisk) {
     state.viewerKeys.i = () => inspectItem(hash, onDisk.path);
-    const b = mk("Inspect for hidden content", state.viewerKeys.i, "quiet exp-btn", "inspect");
-    b.title = "Experimental (I)";
+    const b = mk("Check for hidden content", state.viewerKeys.i, "quiet hidden-btn", "inspect");
+    b.title = "Check for hidden content (I)";
     actions.append(b);
   }
   actions.append(
@@ -2917,7 +2929,17 @@ const THEMES = [
   ["paper", "Paper", "Light and calm"],
 ];
 /** Each card is a miniature window drawn with the theme's own colours (data-theme on the preview). */
-/* ---------- experimental: hidden-content check ---------- */
+/* ---------- hidden-content check ---------- */
+const METHOD_NAMES = {
+  structure: "File structure", metadata: "Metadata", polyglot: "Two formats in one", "chi-square": "Chi-square test",
+  "rs-spa-ws": "RS · SPA · WS", palette: "Palette", message: "Read out", jsteg: "JSteg test", f5: "F5 calibration",
+  jpeg: "JPEG", audio: "Sound", frames: "Video frames",
+};
+function payloadText(f) {
+  if (f.payload == null) return "";
+  if (f.unit === "bytes") return size(f.payload);
+  return `${(f.payload * 100).toFixed(f.payload < 0.1 ? 1 : 0)}% of the ${f.unit.replace(/^share of (the )?/, "")}`;
+}
 async function inspectItem(hash, path) {
   const body = $("inspectBody");
   body.replaceChildren(el("p", "note", `Reading ${filename(path)}…`));
@@ -2939,16 +2961,22 @@ async function inspectItem(hash, path) {
   for (const f of r.findings) {
     const li = el("li", "inspect-" + f.level);
     const text = el("div");
-    text.append(el("b", "", f.title), el("span", "", f.detail));
+    const title = el("b", "", f.title);
+    text.append(title);
+    const facts = [METHOD_NAMES[f.method] || f.method];
+    const p = payloadText(f);
+    if (p && f.level !== "info") facts.push(`about ${p}`);
+    if (f.false_alarms != null && f.level !== "info") facts.push(f.false_alarms === 0 ? "no false alarms on the test set" : `${(f.false_alarms * 100).toFixed(1)}% false alarms on the test set`);
+    text.append(el("small", "inspect-facts", facts.join(" · ")), el("span", "", f.detail));
     li.append(text);
-    if (f.offset !== null && f.length) {
+    if ((f.offset != null && f.length) || f.recipe) {
       const x = el("button", "mini", "Extract…");
       x.type = "button";
-      x.title = `Copy ${size(f.length)} starting at byte ${f.offset} into a new .${f.ext} file`;
+      x.title = f.recipe ? "Read the hidden data out and save it as a new file" : `Copy ${size(f.length)} starting at byte ${f.offset} into a new file`;
       x.onclick = guard(async () => {
         const dir = await pickFolder("Save the extracted data in…");
         if (!dir) return;
-        const out = await api("inspect/extract", { hash, offset: f.offset, length: f.length, ext: f.ext, dir });
+        const out = await api("inspect/extract", { hash, finding: f, dir });
         toast(`Extracted to ${filename(out.path)}`);
       });
       li.append(x);
@@ -2957,6 +2985,41 @@ async function inspectItem(hash, path) {
   }
   body.replaceChildren(head, list, el("p", "note", `Checked ${r.scanned}. The file was only read, never changed. ${r.limits}`));
 }
+/** Checks many items in the background and follows the progress. */
+async function scanHidden(body, what) {
+  const r = await api("hidden/scan", body);
+  const d = $("hiddenScanDialog");
+  $("hiddenScanShow").hidden = true;
+  $("hiddenScanStop").hidden = false;
+  d.showModal();
+  const bar = $("hiddenScanBar");
+  const tick = async () => {
+    const p = await api("hidden/progress");
+    const pct = p.total ? Math.round((100 * p.done) / p.total) : 100;
+    bar.style.setProperty("--p", pct + "%");
+    $("hiddenScanText").textContent = p.running
+      ? `${p.done} of ${plural(p.total, "item")} in ${what}${p.flagged ? `, ${p.flagged} flagged` : ""}${p.current ? ` · ${p.current}` : ""}`
+      : `Checked ${p.done} of ${plural(p.total, "item")}: ${p.flagged ? plural(p.flagged, "item") + " flagged" : "nothing hidden found"}.${p.stopping ? " Stopped." : ""}`;
+    if (p.running && d.open) setTimeout(tick, 700);
+    else {
+      $("hiddenScanStop").hidden = true;
+      $("hiddenScanShow").hidden = !p.flagged;
+    }
+  };
+  if (r.total) tick();
+  else $("hiddenScanText").textContent = "Nothing to check.";
+}
+$("hiddenScanStop").onclick = guard(() => api("hidden/stop", {}));
+$("hiddenScanShow").onclick = guard(async () => {
+  $("hiddenScanDialog").close();
+  await searchAll("hidden:yes", null, false);
+});
+$("checkHidden").onclick = guard(() => {
+  const all = state.selected.size >= state.items.length && !state.done;
+  // Everything selected in a longer list: check the whole list, not just what's loaded.
+  if (all) return scanHidden({ filter: { ...filterBody(), offset: 0, limit: 1000000 } }, "these results");
+  return scanHidden({ hashes: [...state.selected] }, "the selection");
+});
 
 /* ---------- colours ---------- */
 const NAMED = {
@@ -3093,13 +3156,14 @@ function renderPrefs() {
     }),
   );
   seg($("colorCopy"), [["hex", "Hex"], ["rgb", "RGB"], ["hsl", "HSL"], ["name", "Name"]], prefs.get("colorCopy", "hex"), (f) => prefs.set("colorCopy", f));
-  $("experimental").checked = !!prefs.get("experimental", false);
+  api("hidden/summary")
+    .then((r) => {
+      if (r.checked || r.left) $("hiddenSummary").textContent = `${plural(r.checked, "item")} checked${r.left ? ` (${r.left} still to go)` : ""}, ${plural(r.flagged, "item")} flagged. hidden:yes in the search box lists what was flagged.`;
+    })
+    .catch(() => {});
   api("autostart").then((r) => ($("autostart").checked = !!r.on)).catch(() => {});
 }
-$("experimental").onchange = () => {
-  prefs.set("experimental", $("experimental").checked);
-  toast($("experimental").checked ? "Inspect for hidden content is now in the viewer" : "Experimental check turned off");
-};
+$("hiddenLibrary").onclick = guard(() => scanHidden({ filter: {} }, "the library"));
 function renderThemes() {
   const current = document.documentElement.dataset.theme || "graphite";
   $("themes").replaceChildren(
@@ -3362,6 +3426,7 @@ $("stage").addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (typeof editorKey === "function" && editorKey(e)) return;
+  if (typeof videoKey === "function" && videoKey(e)) return;
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
     const f = document.activeElement;
     if (!(f && (f.tagName === "TEXTAREA" || f.tagName === "INPUT"))) {
@@ -3633,8 +3698,8 @@ if (!MAC && hasNative) {
 }
 window.tagsCommand = (what) => {
   const run = {
-    undo: () => (ed.open ? editorUndo() : undo()),
-    redo: () => (ed.open ? editorRedo() : document.execCommand("redo")),
+    undo: () => (ed.open ? editorUndo() : ve.open ? videoUndo() : undo()),
+    redo: () => (ed.open ? editorRedo() : ve.open ? videoRedo() : document.execCommand("redo")),
     settings: () => show("settings"),
     search: () => openPalette(),
     queue: () => ($("queue").hidden ? openQueue() : closeQueue()),

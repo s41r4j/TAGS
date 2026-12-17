@@ -1,0 +1,251 @@
+[
+ {
+  "job": "trim fps24.mp4",
+  "ok": true,
+  "notes": [],
+  "stats": {
+   "frames": 96,
+   "out_fps": 24.0,
+   "parts": [
+    {
+     "clip": "fps24.mp4",
+     "first": 60,
+     "last": 155,
+     "wanted": [
+      60,
+      155
+     ]
+    }
+   ],
+   "flashes": 2,
+   "beeps": 2,
+   "sync_ms": [
+    4,
+    4
+   ],
+   "ms": 1894
+  }
+ },
+ {
+  "job": "trim fps30.mp4",
+  "ok": true,
+  "notes": [],
+  "stats": {
+   "frames": 120,
+   "out_fps": 30.0,
+   "parts": [
+    {
+     "clip": "fps30.mp4",
+     "first": 75,
+     "last": 194,
+     "wanted": [
+      75,
+      194
+     ]
+    }
+   ],
+   "flashes": 2,
+   "beeps": 2,
+   "sync_ms": [
+    4,
+    4
+   ],
+   "ms": 2630
+  }
+ },
+ {
+  "job": "trim fps60.mp4",
+  "ok": true,
+  "notes": [],
+  "stats": {
+   "frames": 240,
+   "out_fps": 60.0,
+   "parts": [
+    {
+     "clip": "fps60.mp4",
+     "first": 150,
+     "last": 389,
+     "wanted": [
+      150,
+      389
+     ]
+    }
+   ],
+   "flashes": 2,
+   "beeps": 2,
+   "sync_ms": [
+    4,
+    4
+   ],
+   "ms": 4676
+  }
+ },
+ {
+  "job": "trim vfr.mp4",
+  "ok": true,
+  "notes": [],
+  "stats": {
+   "frames": 86,
+   "out_fps": 21.429,
+   "parts": [
+    {
+     "clip": "vfr.mp4",
+     "first": 75,
+     "last": 194,
+     "wanted": [
+      75,
+      194
+     ]
+    }
+   ],
+   "flashes": 2,
+   "beeps": 2,
+   "sync_ms": [
+    4,
+    4
+   ],
+   "ms": 1593
+  }
+ },
+ {
+  "job": "trim rotated90.mp4",
+  "ok": true,
+  "notes": [],
+  "stats": {
+   "frames": 120,
+   "out_fps": 30.0,
+   "parts": [
+    {
+     "clip": "rotated90.mp4",
+     "first": 75,
+     "last": 194,
+     "wanted": [
+      75,
+      194
+     ]
+    }
+   ],
+   "flashes": 2,
+   "beeps": 2,
+   "sync_ms": [
+    4,
+    4
+   ],
+   "ms": 3035
+  }
+ },
+ {
+  "job": "trim no_audio.mp4",
+  "ok": true,
+  "notes": [
+   "has a (silent) sound track"
+  ],
+  "stats": {
+   "frames": 120,
+   "out_fps": 30.0,
+   "parts": [
+    {
+     "clip": "no_audio.mp4",
+     "first": 75,
+     "last": 194,
+     "wanted": [
+      75,
+      194
+     ]
+    }
+   ],
+   "ms": 2522
+  }
+ },
+ {
+  "job": "2x speed fps30.mp4",
+  "ok": true,
+  "notes": [],
+  "stats": {
+   "frames": 240,
+   "out_fps": 60.0,
+   "parts": [
+    {
+     "clip": "fps30.mp4",
+     "first": 30,
+     "last": 269,
+     "wanted": [
+      30,
+      269
+     ]
+    }
+   ],
+   "flashes": 4,
+   "beeps": 4,
+   "sync_ms": [
+    18,
+    20,
+    18,
+    20
+   ],
+   "ms": 5623
+  }
+ },
+ {
+  "job": "half speed fps24.mp4",
+  "ok": true,
+  "notes": [],
+  "stats": {
+   "frames": 48,
+   "out_fps": 12.0,
+   "parts": [
+    {
+     "clip": "fps24.mp4",
+     "first": 72,
+     "last": 119,
+     "wanted": [
+      72,
+      119
+     ]
+    }
+   ],
+   "flashes": 1,
+   "beeps": 1,
+   "sync_ms": [
+    48
+   ],
+   "ms": 1418
+  }
+ },
+ {
+  "job": "join fps30 + fps60",
+  "ok": true,
+  "notes": [],
+  "stats": {
+   "frames": 180,
+   "out_fps": 44.937,
+   "parts": [
+    {
+     "clip": "fps30.mp4",
+     "first": 75,
+     "last": 134,
+     "wanted": [
+      75,
+      134
+     ]
+    },
+    {
+     "clip": "fps60.mp4",
+     "first": 210,
+     "last": 329,
+     "wanted": [
+      210,
+      329
+     ]
+    }
+   ],
+   "flashes": 2,
+   "beeps": 2,
+   "sync_ms": [
+    30,
+    28
+   ],
+   "ms": 4131
+  }
+ }
+]

@@ -69,7 +69,8 @@
         <div class="section-head center reveal"><h2 class="h2">Good to know</h2></div>
         <div class="faq reveal">
           <details><summary>Does Tags upload my photos anywhere?</summary><p>No. Your photos, tags and names never leave your computer: the AI models ship inside the app and run on its CPU. Tags connects to the internet for two things only, and neither sends anything about your library: checking GitHub for a new version (turn it off in Settings), and downloading an optional model when you turn on a feature that needs it, such as search by meaning or the editor's Remove background. Photo descriptions and speech in videos are written on your computer too. Captions from another service are possible, but off by default, and a remote one needs your explicit consent and HTTPS.</p></details>
-          <details><summary>Will it move, rename or change my files?</summary><p>No. Tags reads your folders where they are and keeps its index in <code>~/.tags</code>. Files move only when you use Organize, which shows a preview first, never overwrites, and verifies every byte. The editor always saves a new copy.</p></details>
+          <details><summary>What about Tags for Android?</summary><p>It's stricter still: the app has no internet permission at all, so Android itself stops it from connecting anywhere, and ONNX Runtime's telemetry is removed from it. It never changes, moves or deletes a photo or video (the editors save an edit as a new copy beside the original). The hidden-content check runs on the phone too, and only reads the file. It works with “Select photos” if you'd rather give it only some, and keeps its index in its private storage, left out of cloud backups. Settings › Start over forgets everything it learned.</p></details>
+          <details><summary>Will it move, rename or change my files?</summary><p>No. Tags reads your folders where they are and keeps its index in <code>~/.tags</code>. Files move only when you use Organize, which shows a preview first, never overwrites, and verifies every byte. The photo and video editors always save a new copy, and the hidden-content check only reads.</p></details>
           <details><summary>Does it work with my Photos library?</summary><p>If you add a folder that holds a Photos library, Tags reads the pictures inside it and never writes to or deletes anything there.</p></details>
         </div>
       </div>
@@ -87,7 +88,7 @@
         <div><h4>Project</h4><a href="about.html">About</a><a href="https://github.com/s41r4j/TAGS">Source code</a><a href="changelog.html">Changelog</a><a href="https://github.com/s41r4j/TAGS/issues">Report an issue</a><a href="https://github.com/sponsors/s41r4j">Sponsor Tags</a></div>
         <div><h4>Credits</h4><a href="about.html#credits">Photos &amp; music</a><a href="https://github.com/s41r4j/TAGS/blob/main/THIRD_PARTY.md">Models &amp; licences</a><a href="https://github.com/s41r4j">@s41r4j</a></div>
       </div>
-      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.4</span></span></div>
+      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.5</span></span></div>
     </div>
   </footer>
 </body>

@@ -3,9 +3,117 @@
 All notable changes to Tags. Versions follow [Semantic Versioning](https://semver.org); the
 version is set in `Cargo.toml` and shown in **Tags → About Tags**.
 
-## 0.0.5 (unreleased)
+## 0.0.5 (released 2026-12-17)
+
+### Video editor (desktop and Android)
+- *Edit* on a video, *Edit a copy…*, or **Make a video** from photos and videos: trim on a
+  filmstrip, split, duplicate, reorder and remove clips, add more from the library (a photo is a
+  still of 1 to 15 s), speed 0.25× to 4× with the pitch kept, volume to 200%, the photo editor's
+  filters and adjustments with the same colour arithmetic, the frame (9:16, 1:1, 4:5, 16:9; fill
+  or fit), rotation, size, mute, and undo. Saving shows progress and **Stop** and writes
+  "name (edited).mp4" beside the original with its date and place; originals are only read.
+- Desktop: crossfades and a cover frame too. Encoded with the system's H.264 encoder
+  (VideoToolbox, Media Foundation) and OpenH264 on Linux, keeping the packaged FFmpeg LGPL.
+- Android: built on AndroidX Media3, with the desktop's recipe JSON and a live preview.
+- Saved videos carry their place as `©xyz`, as phone cameras write it, so galleries read it.
+- Trims land on the exact frame and the sound stays in sync (within a frame) after trims, speed
+  changes and joins, at 24, 30 and 60 fps, variable frame rate, turned clips, 4K60 HEVC and HDR
+  (HLG): checked by `scripts/video_checks.py`, which reads a frame-number bar and beeps under
+  flashes back out of each edit (on Android, all but the 4K60 HEVC and HLG clips, which the
+  emulator can't decode). Variable-rate clips (phones in low light) export at their nominal
+  rate, so no frame is dropped. HDR clips come out SDR; on Android the GPU tone-maps them where
+  it can, else the decoder, else they're read as SDR. A save that fails says why in words (a
+  full disk, a clip the phone can't decode) instead of ffmpeg's or Media3's messages.
+- Desktop video saves with a look and a vignette are twice as fast (4K: 111 s → 56 s for 20 s
+  of video on an M3): the picture is converted to RGB and back once instead of twice, and the
+  vignette is read once instead of every frame. Same result, a rounding step fewer.
+
+### Hidden content (desktop and Android)
+- No longer experimental. A shared Rust detector (`crates/tags-stego`) checks the file's
+  structure and metadata, embedded and appended files, two-formats-in-one files, LSB hiding in
+  lossless pictures, sound and lossless video frames (chi-square, RS, SPA, Weighted Stego, with
+  a payload estimate), messages read out of pixels, and JSteg in JPEGs (F5 as a hint).
+  **Extract** saves what it finds: all 18 test payloads come out byte for byte, ZIPs cut out of
+  a picture-and-ZIP file open on their own.
+- **Checked automatically**: every photo and video is read once while nothing else is waiting,
+  newest first (Settings › Hidden content, on by default, on both). `hidden:yes` lists what was
+  flagged; on Android, Settings › Hidden content shows the count and the list.
+- Tuned for ordinary libraries, not just the test set: on 946 everyday images (system
+  wallpapers, app artwork, icons, screenshots, the demo photos) 2 are flagged (0.2%), down from
+  43. Small (under 100,000 pixels) and partly transparent pictures aren't judged by the pixel
+  tests, the three LSB estimates must agree, and JSteg's tests need enough coefficients and a
+  quality under 97. No false alarms on the 337 clean test files; JSteg found from 79% at 0.05
+  bpnzac, LSB replacement from 96% at 5%.
+- Desktop: **Scan for hidden content** on a selection or the library, and `hidden:yes`.
+- Android: *Check for hidden content* in a picture's or video's info; *Save what's hidden*
+  writes to Download/Tags.
+
+### Android fixes
+- Videos now get their place: Android hid a video's GPS from the indexer. Videos already
+  indexed are read again once.
+- Editing a photo over 16 MP says it's saved at 16 MP, and the original's size.
+- An edit of an edit is "name (edited) (1).jpg", not "name (edited) (edited).jpg".
+
+### Building
+- GitHub Actions builds the Android APKs (`.github/workflows/android.yml`): the detector with
+  the NDK, the models from the desktop's (each checked against the original), unit tests, lint,
+  and both APKs, signed when the repository has the signing secrets. The Release workflow
+  attaches them to the release.
+
+### Tags for Android
+- A new Android app, installed from an APK. It looks at every photo and video on the phone and
+  makes them searchable by what's in them, the words in them, the people in them (faces grouped,
+  then named), the place and the date. It runs the same models as the desktop, with the
+  analysis ported from it, so a photo gets the same tags on a phone as on a computer.
+- **Search by meaning** in the full APK: describe the picture ("dog wrapped in a blanket") and the
+  closest photos come first, as on the desktop. The lite APK leaves it out, at about 250 MB instead of
+  680 MB.
+- It indexes in the background (paused when the battery is low, or kept to charging time if you
+  choose) and notices new photos by itself. Pictures open full screen, with zoom, swipe, share,
+  and their tags, people and text, which you can edit.
+- **Photo editor**, as on the desktop: Auto, 12 adjustments (exposure, brightness, contrast,
+  highlights, shadows, saturation, warmth, tint, sharpness, blur, grain, vignette), 11 filters,
+  crop with fixed ratios, rotate, flip and straighten, markup (pen, box, arrow, and *Hide* to
+  pixelate), undo and redo, and touch-and-hold for the original. Its colour arithmetic is the
+  desktop's, checked against the desktop's own code on 21 edits. **Enhance** (the desktop's
+  Real-ESRGAN, same size, ×2 or ×4) with progress, Stop and a Strength slider, and, in the full
+  APK, **Remove background**. Saving writes a new copy beside the original ("name (edited).jpg",
+  or PNG when it's transparent) with the original's date, place and camera; the original is
+  never changed. The copy is indexed like any other photo. Pictures are edited at up to 16 MP.
+- Remove background on the phone uses Silueta, a smaller U²-Net (45 MB): the desktop's
+  BiRefNet-lite needs about 7 GB of memory, more than a phone gives an app. Its cut-outs are a
+  little softer than the desktop's (0.94 to 0.98 overlap on the demo photos).
+- No internet permission: nothing leaves the phone. It works with "Select photos" access too.
+- **People**: a person's page shows every face grouped as them; tap one that is someone else and
+  it becomes a person of its own, and the two aren't grouped again.
+- Dates come from the photo itself (EXIF capture time, in its own time zone when it says one),
+  so "2019" and "july" find old photos copied onto the phone, not the day they were copied.
+- Icons and pictures a few pixels across get colour tags only, instead of guesses.
+- When no photo has every word you searched for (and search by meaning is off, or it's the lite
+  APK), the photos with most of the words come first, instead of nothing: "a lion resting in the
+  grass" finds the lion. Filler words ("a", "the", "with") don't count.
+- Sideways (landscape, tablets, open foldables): the tabs move to a rail down the side and the
+  photo grid fits more photos to a row, at the same size. At the largest system text size,
+  names and Explore cards still fit.
+- First launch asks for photos first and only then for notifications. After "Don't allow" the
+  button asks again; only once Android stops asking does it send you to Settings, saying where
+  to switch access on.
+- A picture that can't be opened (damaged, or only partly copied) says so, in the grid and the
+  viewer, and Info explains why it wasn't analysed in words instead of the decoder's error.
+- Explore's cards each get a different cover photo where they can.
+- Counts read right in the singular ("1 photo", "Show 1 person seen once").
+- Changing the system text size no longer restarts the app (which closed what you were doing).
+- Built by `scripts/android_assets.py` and Gradle; see `android/README.md`. Checked against known
+  answers by `scripts/android_test_photos.py` and `scripts/android_check.py` (whose `--push`
+  puts every check picture on the device) on Android 14, 13, 11 and 10: 100 of 101 picture
+  checks and 55 of 55 searches on each. The results and screenshots are in `photos/`.
 
 ### Website
+- **Tags for Android** on the home page, the features page (with screenshots from the phone),
+  the privacy page and the download page, whose Android card offers the full and the lite APK.
+  On an Android phone that card comes first, and nothing downloads by itself. Until a release
+  has an APK, its button says "Coming soon" instead of linking to a missing file.
+- The download card for your system fades in first, not last, when it's moved to the top.
 - Every **Download** button starts the newest installer for your system (the disk image, the
   Windows installer or the AppImage for your processor), on a page that says how to install
   it. The download page no longer offers archives, and its release details are refreshed every

@@ -3633,7 +3633,7 @@ dependencies = [
 
 [[package]]
 name = "tags"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3656,6 +3656,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sysinfo",
+ "tags-stego",
  "tao",
  "tempfile",
  "tokenizers",
@@ -3668,6 +3669,16 @@ dependencies = [
  "windows-sys 0.59.0",
  "winresource",
  "wry",
+]
+
+[[package]]
+name = "tags-stego"
+version = "0.0.5"
+dependencies = [
+ "image",
+ "miniz_oxide 0.8.9",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

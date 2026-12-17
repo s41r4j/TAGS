@@ -1,0 +1,527 @@
+[
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "receipt",
+  "expected": [
+   "text_receipt.jpg",
+   "receipt_cafe.jpg"
+  ],
+  "got": "receipt_cafe.jpg, text_receipt.jpg, 431.jpg (3)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "cappuccino",
+  "expected": [
+   "receipt_cafe.jpg"
+  ],
+  "got": "receipt_cafe.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "masala dosa",
+  "expected": [
+   "text_receipt.jpg"
+  ],
+  "got": "text_receipt.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "bistro",
+  "expected": [
+   "text_receipt.jpg"
+  ],
+  "got": "text_receipt.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "exit",
+  "expected": [
+   "text_sign_tilted.jpg"
+  ],
+  "got": "text_sign_tilted.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "parking",
+  "expected": [
+   "sign_parking.jpg"
+  ],
+  "got": "sign_parking.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "bluetooth",
+  "expected": [
+   "Screenshot_settings.png"
+  ],
+  "got": "Screenshot_settings.png (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "screenshot",
+  "expected": [
+   "Screenshot_settings.png",
+   "Screenshot_chat.png"
+  ],
+  "got": "Screenshot_chat.png, Screenshot_settings.png, text_contact.jpg (3)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "passport",
+  "expected": [
+   "Screenshot_chat.png"
+  ],
+  "got": "Screenshot_chat.png (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "4567",
+  "expected": [
+   "text_contact.jpg"
+  ],
+  "got": "text_contact.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "example.com",
+  "expected": [
+   "text_contact.jpg"
+  ],
+  "got": "text_contact.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "gate 22",
+  "expected": [
+   "text_dark_mode.png"
+  ],
+  "got": "text_dark_mode.png (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "flight",
+  "expected": [
+   "text_dark_mode.png"
+  ],
+  "got": "text_dark_mode.png (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "summer sale",
+  "expected": [
+   "text_on_photo.jpg"
+  ],
+  "got": "text_on_photo.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "50% off",
+  "expected": [
+   "text_on_photo.jpg"
+  ],
+  "got": "text_on_photo.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "budget meeting",
+  "expected": [
+   "text_document_serif.jpg"
+  ],
+  "got": "text_document_serif.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "acme",
+  "expected": [
+   "format_logo_transparent.png"
+  ],
+  "got": "format_logo_transparent.png (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "paris",
+  "expected": [
+   "place_paris.jpg"
+  ],
+  "got": "place_paris.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "france",
+  "expected": [
+   "place_paris.jpg"
+  ],
+  "got": "place_paris.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "tokyo",
+  "expected": [
+   "place_tokyo.jpg"
+  ],
+  "got": "place_tokyo.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "japan",
+  "expected": [
+   "place_tokyo.jpg"
+  ],
+  "got": "place_tokyo.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "new york",
+  "expected": [
+   "place_newyork.jpg"
+  ],
+  "got": "place_newyork.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "bengaluru",
+  "expected": [
+   "place_bengaluru.jpg",
+   "receipt_cafe.jpg",
+   "text_receipt.jpg"
+  ],
+  "got": "receipt_cafe.jpg, text_receipt.jpg, place_bengaluru.jpg (3)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "india",
+  "expected": [
+   "place_bengaluru.jpg"
+  ],
+  "got": "place_bengaluru.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "sydney",
+  "expected": [
+   "place_sydney.jpg"
+  ],
+  "got": "place_sydney.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "australia",
+  "expected": [
+   "place_sydney.jpg"
+  ],
+  "got": "place_sydney.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "2019",
+  "expected": [
+   "place_paris.jpg"
+  ],
+  "got": "place_paris.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "july 2019",
+  "expected": [
+   "place_paris.jpg"
+  ],
+  "got": "place_paris.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "2021 december",
+  "expected": [
+   "place_tokyo.jpg"
+  ],
+  "got": "place_tokyo.jpg (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "dog",
+  "expected": [
+   "rotated_exif_dog.jpg",
+   "format_dog.webp",
+   "duplicate_dog.jpg",
+   "237.jpg",
+   "837.jpg"
+  ],
+  "got": "clip_dog_sea.mp4, duplicate_dog.jpg, format_dog.webp, rotated_exif_dog.jpg, 1025.jpg, 837.jpg, 237.jpg (7)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "dogs",
+  "expected": [
+   "rotated_exif_dog.jpg",
+   "format_dog.webp",
+   "237.jpg"
+  ],
+  "got": "clip_dog_sea.mp4, duplicate_dog.jpg, format_dog.webp, rotated_exif_dog.jpg, 1025.jpg, 837.jpg, 237.jpg (7)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "puppy",
+  "expected": [
+   "237.jpg"
+  ],
+  "got": "duplicate_dog.jpg, format_dog.webp, rotated_exif_dog.jpg, 837.jpg, 237.jpg (5)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "castle",
+  "expected": [
+   "format_castle.heic",
+   "1040.jpg"
+  ],
+  "got": "format_castle.heic, 1040.jpg (2)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "cow",
+  "expected": [
+   "format_cow.gif",
+   "200.jpg"
+  ],
+  "got": "format_cow.gif, 200.jpg (2)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "mountains",
+  "expected": [
+   "huge_8000px_mountains.jpg",
+   "906.jpg"
+  ],
+  "got": "panorama_6000x1000.jpg, huge_8000px_mountains.jpg, 829.jpg, 1043.jpg, 906.jpg, 901.jpg (6)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "tiger",
+  "expected": [
+   "593.jpg"
+  ],
+  "got": "593.jpg, 219.jpg (2)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "videos",
+  "expected": [
+   "clip_dog_sea.mp4"
+  ],
+  "got": "clip_dog_sea.mp4 (1)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "sea",
+  "expected": [
+   "clip_dog_sea.mp4",
+   "1052.jpg"
+  ],
+  "got": "clip_dog_sea.mp4, text_on_photo.jpg, 1052.jpg (3)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "guitar",
+  "expected": [
+   "836.jpg"
+  ],
+  "got": "453.jpg, 836.jpg (2)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "people",
+  "expected": [
+   "838.jpg",
+   "faces_group_of_four.jpg"
+  ],
+  "got": "faces_group_of_four.jpg, 1.jpg, 3.jpg, 6.jpg, 5.jpg, 4.jpg, 10.jpg, 11.jpg, 12.jpg, 9.jpg, 8.jpg, 1011.jpg, 838.jpg, 903.jpg, 1010.jpg, 525.jpg, 670.jpg, 832.jpg, 1027.jpg, 669.jpg, 1060.jpg, 452.jpg,"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "strawberries",
+  "expected": [
+   "1080.jpg"
+  ],
+  "got": "493.jpg, 1080.jpg, 429.jpg (3)"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "black and white",
+  "expected": [
+   "43.jpg"
+  ],
+  "got": "receipt_cafe.jpg, duplicate_dog.jpg, format_dog.webp, rotated_exif_dog.jpg, Screenshot_settings.png, text_on_photo.jpg, text_dark_mode.png, text_document_serif.jpg, text_receipt.jpg, 1.jpg, 3.jpg, 4.j"
+ },
+ {
+  "ok": true,
+  "mode": "words",
+  "query": "zebra",
+  "expected": [],
+  "got": " (0)"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "a small dog wrapped in a blanket",
+  "expected": [
+   "1025.jpg",
+   "clip_dog_sea.mp4"
+  ],
+  "got": "clip_dog_sea.mp4 0.159, 1025.jpg 0.158"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "a castle on a hill surrounded by forest",
+  "expected": [
+   "1040.jpg",
+   "format_castle.heic"
+  ],
+  "got": "1040.jpg 0.157, format_castle.heic 0.154"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "fireworks in the night sky",
+  "expected": [
+   "828.jpg"
+  ],
+  "got": "828.jpg 0.127"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "a waterfall with a rainbow",
+  "expected": [
+   "1035.jpg"
+  ],
+  "got": "1035.jpg 0.156, 509.jpg 0.119"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "a lion resting",
+  "expected": [
+   "1074.jpg"
+  ],
+  "got": "1074.jpg 0.103"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "aerial view of skyscrapers",
+  "expected": [
+   "1029.jpg",
+   "43.jpg",
+   "49.jpg",
+   "place_newyork.jpg",
+   "place_paris.jpg"
+  ],
+  "got": "place_newyork.jpg 0.126, 1029.jpg 0.126"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "a bowl of strawberries for breakfast",
+  "expected": [
+   "493.jpg",
+   "1080.jpg",
+   "429.jpg"
+  ],
+  "got": "493.jpg 0.143, 1080.jpg 0.111"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "someone surfing at sunrise",
+  "expected": [
+   "845.jpg",
+   "place_sydney.jpg"
+  ],
+  "got": "place_sydney.jpg 0.160, 845.jpg 0.160"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "a cup of coffee with latte art",
+  "expected": [
+   "431.jpg",
+   "766.jpg",
+   "1060.jpg",
+   "place_bengaluru.jpg"
+  ],
+  "got": "431.jpg 0.132"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "the milky way over mountains",
+  "expected": [
+   "903.jpg",
+   "901.jpg"
+  ],
+  "got": "903.jpg 0.111"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "a man singing into a microphone",
+  "expected": [
+   "453.jpg",
+   "3.jpg"
+  ],
+  "got": "3.jpg 0.119, 453.jpg 0.118"
+ },
+ {
+  "ok": true,
+  "mode": "meaning",
+  "query": "a vintage car",
+  "expected": [
+   "133.jpg",
+   "1071.jpg",
+   "1072.jpg",
+   "655.jpg"
+  ],
+  "got": "1071.jpg 0.146, 1072.jpg 0.124, 133.jpg 0.120, 655.jpg 0.112"
+ }
+]

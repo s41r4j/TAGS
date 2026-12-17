@@ -59,6 +59,7 @@ fn static_file(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/" | "/index.html" => ("text/html; charset=utf-8", include_bytes!("../ui/index.html").as_slice()),
         "/app.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/app.js").as_slice()),
         "/editor.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/editor.js").as_slice()),
+        "/video.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/video.js").as_slice()),
         "/style.css" => ("text/css; charset=utf-8", include_bytes!("../ui/style.css").as_slice()),
         "/theme.js" => ("text/javascript; charset=utf-8", include_bytes!("../ui/theme.js").as_slice()),
         "/favicon.svg" => ("image/svg+xml", include_bytes!("../ui/favicon.svg").as_slice()),
@@ -74,8 +75,21 @@ pub fn handle(st: &State, r: Req) -> Resp {
             return Resp::new(200, kind, b.to_vec());
         }
     }
+    if path == "/api/video/strip" && r.method == "GET" {
+        let res = db::open(&st.data).and_then(|c| db::best_path(&c, &query(&u, "hash"))).and_then(|p| {
+            crate::video_edit::strip(&st.assets, Path::new(&p), query(&u, "n").parse().unwrap_or(8), query(&u, "h").parse().unwrap_or(72))
+        });
+        return match res {
+            Ok(b) => {
+                let mut x = Resp::new(200, "image/jpeg", b);
+                x.cache = "private, max-age=86400";
+                x
+            }
+            Err(e) => Resp::new(404, "text/plain", e.to_string().into_bytes()),
+        };
+    }
     if path == "/api/file" && r.method == "GET" {
-        return match stream_video(&r, st, &query(&u, "hash")) {
+        return match stream_video(&r, st, &query(&u, "hash"), query(&u, "proxy") == "1") {
             Ok(x) => x,
             Err(e) => Resp::new(404, "text/plain", e.to_string().into_bytes()),
         };
@@ -723,21 +737,91 @@ pub fn handle(st: &State, r: Req) -> Resp {
             (false, "/api/inspect") => {
                 let h = strv(&v, "hash")?;
                 let p = PathBuf::from(db::best_path(&c, h)?);
-                crate::tools::inspect(&p, &st.assets)?
+                let r = crate::stego::inspect(&p, &st.assets)?;
+                crate::stego::store(&c, h, &r)?;
+                r
             }
             (false, "/api/inspect/extract") => {
+                // Saves one finding (as the check returned it) into a chosen folder.
                 let h = strv(&v, "hash")?;
                 let p = PathBuf::from(db::best_path(&c, h)?);
                 let dir = PathBuf::from(strv(&v, "dir")?);
-                let out = crate::tools::extract(
-                    &p,
-                    v["offset"].as_u64().context("Missing offset")?,
-                    v["length"].as_u64().context("Missing length")?,
-                    v["ext"].as_str().unwrap_or("bin"),
-                    &dir,
-                )?;
+                let out = crate::stego::extract(&p, &v["finding"], &dir)?;
                 crate::reveal(&out);
                 json!({"ok":true,"path":out})
+            }
+            (false, "/api/hidden/scan") => {
+                // Check many items in the background: the given hashes, or everything a
+                // search filter finds.
+                let hashes: Vec<String> = match v["hashes"].as_array() {
+                    Some(a) => a.iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+                    None => {
+                        let mut f: db::Filter = serde_json::from_value(v["filter"].clone()).unwrap_or_default();
+                        f.offset = 0;
+                        f.limit = 1_000_000;
+                        db::search(&c, &f)?.iter().filter_map(|x| x["hash"].as_str().map(String::from)).collect()
+                    }
+                };
+                let n = crate::stego::start(st.data.clone(), st.assets.clone(), hashes, v["again"].as_bool().unwrap_or(false))?;
+                json!({"ok":true,"total":n})
+            }
+            (true, "/api/hidden/progress") => crate::stego::progress(),
+            (true, "/api/video/progress") => crate::video_edit::progress(),
+            (false, "/api/video/stop") => json!({"stopping": crate::video_edit::stop()}),
+            (true, "/api/video/tools") => {
+                let f = config::tool(&st.assets, "ffmpeg");
+                json!({"available": f.is_some() && config::tool(&st.assets, "ffprobe").is_some(),
+                    "encoder": f.map(|f| crate::video_edit::encoder(&f).0)})
+            }
+            (false, "/api/video/info") => {
+                let h = v["hash"].as_str().unwrap_or("");
+                let p = PathBuf::from(db::best_path(&c, h)?);
+                let fp = config::tool(&st.assets, "ffprobe").context("The video tools aren't installed")?;
+                let s = crate::video_edit::probe(&fp, &p)?;
+                json!({"width": s.width, "height": s.height, "fps": s.fps, "audio": s.audio, "duration": s.duration,
+                    "playable": matches!(p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref(), Some("mp4" | "m4v" | "mov")),
+                    "proxy": crate::video_edit::proxy_path(&st.data, h).exists()})
+            }
+            (false, "/api/video/proxy") => {
+                let h = v["hash"].as_str().unwrap_or("");
+                let p = PathBuf::from(db::best_path(&c, h)?);
+                crate::video_edit::proxy(&st.assets, &st.data, h, &p)?;
+                json!({"ok": true})
+            }
+            (false, "/api/video/export") => {
+                let r = crate::video_edit::parse(&v["recipe"])?;
+                let mut items = vec![];
+                for cl in &r.clips {
+                    let (kind, taken, lat, lon): (String, Option<i64>, Option<f64>, Option<f64>) = c
+                        .query_row("SELECT kind, capture_ts, lat, lon FROM assets WHERE hash=?1", [&cl.hash], |x| Ok((x.get(0)?, x.get(1)?, x.get(2)?, x.get(3)?)))
+                        .context("A clip is no longer in the library")?;
+                    if kind != cl.kind {
+                        return Err(anyhow!("A clip isn't the kind the edit says"));
+                    }
+                    let path = PathBuf::from(db::best_path(&c, &cl.hash)?);
+                    items.push(crate::video_edit::Item { path, taken, place: lat.zip(lon) });
+                }
+                let out = if v["to"] == "chosen" {
+                    let p = crate::tools::SAVE_AS.lock().map_err(|_| anyhow!("Busy"))?.take().context("Choose where to save first")?;
+                    Some(if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) { p } else { p.with_extension("mp4") })
+                } else {
+                    None
+                };
+                crate::video_edit::start(&st.assets, r, items, out)?;
+                json!({"started": true})
+            }
+            (true, "/api/hidden/summary") => c.query_row(
+                "SELECT count(*), COALESCE(sum(likelihood >= 0.5), 0) FROM hidden WHERE v=?1 AND hash IN (SELECT hash FROM assets WHERE copies>0)",
+                [crate::stego::VERSION],
+                |r| Ok(json!({"checked": r.get::<_, i64>(0)?, "flagged": r.get::<_, i64>(1)?, "left": crate::stego::unchecked(&c)})),
+            )?,
+            (false, "/api/hidden/stop") => json!({"stopping": crate::stego::stop()}),
+            (true, "/api/hidden/result") => {
+                let h = query(&u, "hash");
+                c.query_row("SELECT likelihood, verdict, methods, checked FROM hidden WHERE hash=?1 AND v=?2", rusqlite::params![h, crate::stego::VERSION], |r| {
+                    Ok(json!({"likelihood": r.get::<_, f64>(0)?, "verdict": r.get::<_, String>(1)?, "methods": r.get::<_, String>(2)?, "checked": r.get::<_, i64>(3)?}))
+                })
+                .unwrap_or(Value::Null)
             }
             (false, "/api/reveal") => {
                 // Show an indexed file in Finder / Explorer. Only paths in the library.
@@ -858,13 +942,15 @@ fn edit_route(st: &State, c: &rusqlite::Connection, u: &url::Url, path: &str, b:
 
 /// Serve an indexed video's bytes with HTTP Range support, so browsers (Safari in
 /// particular) can play and seek it in the viewer. Only indexed videos are served.
-fn stream_video(r: &Req, st: &State, hash: &str) -> Result<Resp> {
+fn stream_video(r: &Req, st: &State, hash: &str, proxy: bool) -> Result<Resp> {
     use std::io::{Seek, SeekFrom};
     let c = db::open(&st.data)?;
     let kind: String = c.query_row("SELECT kind FROM assets WHERE hash=?1", [hash], |x| {
         x.get(0)
     })?;
     let p = PathBuf::from(db::best_path(&c, hash)?);
+    // The video editor's playable copy, made by /api/video/proxy.
+    let p = if proxy && kind == "video" { crate::video_edit::proxy_path(&st.data, hash) } else { p };
     if kind == "image" {
         // Full-resolution original for zooming in the viewer, when the web view can draw it.
         let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
@@ -1032,6 +1118,15 @@ mod editor_tests {
         // Revealing the new copy is allowed even before it's indexed.
         assert!(crate::tools::was_saved(Path::new(v["path"].as_str().unwrap())));
 
+        // The automatic pass checks the original (and the saved copy, once indexed) by itself.
+        assert!(crate::stego::pending(&c));
+        let (n, flagged) = crate::stego::backfill(&c, &st.assets, std::time::Duration::from_secs(30)).unwrap();
+        assert_eq!((n, flagged), (1, 1));
+        assert!(!crate::stego::pending(&c));
+        assert_eq!(crate::stego::backfill(&c, &st.assets, std::time::Duration::from_secs(30)).unwrap(), (0, 0));
+        let summary = json(handle(&st, req("GET", "tags://x/api/hidden/summary", vec![])));
+        assert_eq!((summary["checked"].as_i64(), summary["flagged"].as_i64(), summary["left"].as_i64()), (Some(1), Some(1), Some(0)));
+
         // Inspect finds the zip; extract writes it to a chosen folder.
         let body = serde_json::to_vec(&json!({ "hash": h })).unwrap();
         let r = json(handle(&st, req("POST", "tags://x/api/inspect", body)));
@@ -1041,8 +1136,12 @@ mod editor_tests {
         let out = d.path().join("out");
         fs::create_dir_all(&out).unwrap();
         // The extract route also opens Finder, so the test calls the tool it uses directly.
-        let p = crate::tools::extract(&path, f["offset"].as_u64().unwrap(), f["length"].as_u64().unwrap(), "zip", &out).unwrap();
+        let p = crate::stego::extract(&path, f, &out).unwrap();
         assert!(fs::read(p).unwrap().starts_with(b"PK\x03\x04"));
+        // The result is stored, so `hidden:yes` finds the item.
+        let found = db::search(&c, &db::Filter { q: "hidden:yes".into(), limit: 10, ..Default::default() }).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(db::search(&c, &db::Filter { q: "hidden:no".into(), limit: 10, ..Default::default() }).unwrap().is_empty());
     }
 }
 

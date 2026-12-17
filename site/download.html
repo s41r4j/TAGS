@@ -4,13 +4,13 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Download · Tags</title>
-  <meta name="description" content="Download Tags, free, for macOS, Windows and Linux." />
+  <meta name="description" content="Download Tags, free, for macOS, Windows, Linux and Android." />
   <meta name="theme-color" content="#0b0b0c" />
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="assets/img/icon-180.png" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Download · Tags" />
-  <meta property="og:description" content="Download Tags, free, for macOS, Windows and Linux." />
+  <meta property="og:description" content="Download Tags, free, for macOS, Windows, Linux and Android." />
   <meta property="og:image" content="https://s41r4j.github.io/TAGS/assets/img/og.png" />
   <meta property="og:url" content="https://s41r4j.github.io/TAGS/download.html" />
   <meta name="twitter:card" content="summary_large_image" />
@@ -49,12 +49,12 @@
       <div class="wrap">
         <div class="section-head reveal">
           <h1 class="h2">Free. Yours to keep.</h1>
-          <p class="lede">Version <span data-version>0.0.4</span>, the newest, for macOS, Windows and Linux. The same app on each, with its AI models inside, and nothing to sign up for.</p>
+          <p class="lede">Version <span data-version>0.0.5</span>, the newest, for macOS, Windows, Linux and Android. The same AI on each, with its models inside, and nothing to sign up for.</p>
         </div>
         <div class="dl-started" id="dlStarted" role="status" hidden>
           <div class="dl-started-icon"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></div>
           <div>
-            <b>Downloading Tags <span data-version>0.0.4</span> for <span data-started-os>macOS</span></b>
+            <b>Downloading Tags <span data-version>0.0.5</span> for <span data-started-os>macOS</span></b>
             <p><code data-started-file>Tags-macos-arm64.dmg</code><span data-started-size></span>. Nothing happening? <a data-started-link href="#">Download it again</a>.</p>
             <p class="dl-started-how" data-started-how></p>
           </div>
@@ -79,6 +79,13 @@
             <p class="dl-also">Ubuntu or Debian: <a data-file="Tags-linux-x64.deb" href="https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-x64.deb">.deb x64</a> · <a data-file="Tags-linux-arm64.deb" href="https://github.com/s41r4j/TAGS/releases/latest/download/Tags-linux-arm64.deb">.deb arm64</a>, installed with <code>sudo apt install ./Tags-linux-x64.deb</code>.</p>
             <div class="req"><span><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M8 20h8M12 16v4"/></svg>x64 or arm64</span><span><svg viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M8 7V5h8v2"/></svg><i data-size="Tags-linux-x64.AppImage">About 430 MB</i></span></div>
           </article>
+          <article class="dl-card os reveal" id="android" data-os="android" data-d="3">
+            <span class="os-name">Android</span>
+            <p class="how">Download the APK on your phone and open it. Android asks once whether your browser may install apps: allow it, then tap <b>Install</b>. Tags asks to see your photos and indexes them in the background, with no internet access at all.</p>
+            <a class="btn primary" data-file="Tags-android-arm64.apk" href="https://github.com/s41r4j/TAGS/releases/latest/download/Tags-android-arm64.apk"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download for Android</a>
+            <p class="dl-also">Short on space: <a data-file="Tags-android-arm64-lite.apk" href="https://github.com/s41r4j/TAGS/releases/latest/download/Tags-android-arm64-lite.apk">the lite APK</a>, <span data-size="Tags-android-arm64-lite.apk">about 250 MB</span>, is the same app without search by meaning and Remove background.</p>
+            <div class="req"><span><svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></svg>Android 10+, 64-bit</span><span><svg viewBox="0 0 24 24"><path d="M4 7h16v10H4z"/><path d="M8 7V5h8v2"/></svg><i data-size="Tags-android-arm64.apk">About 680 MB</i></span></div>
+          </article>
         </div>
       </div>
     </section>
@@ -93,6 +100,7 @@
           <details><summary>Do I need to download new versions myself?</summary><p>No, on macOS and Windows. Twice a day Tags asks GitHub whether a new version is out, downloads it in the background, checks it against the release's checksums and installs it the next time Tags restarts, putting the old version back if anything goes wrong. A notice in the sidebar lets you restart right away. Nothing about your library is sent, and you can turn it off in Settings. On Linux, the AppImage and the .deb tell you when a new version is out, and you download it again.</p></details>
           <details><summary>Why does my computer warn me the first time I open it?</summary><p>Tags isn't signed or notarised yet. On macOS, right-click Tags in Applications and choose Open once (on macOS 15 and later, try to open it, then choose Open Anyway in System Settings › Privacy &amp; Security). On Windows, choose More info, then Run anyway.</p></details>
           <details><summary>Does it work offline?</summary><p>Yes. Everything Tags does with your photos runs on your computer. It goes online only to check for updates, and once for each optional model you turn on (search by meaning, photo descriptions, speech in videos, sharper text reading, the editor's Remove background).</p></details>
+          <details><summary>Is there a phone app?</summary><p>Yes, for Android, from version 0.0.5. It runs the same models as the desktop app, on the phone, so a photo gets the same tags on both: search for the things in your photos, the words in them, people by name, places and dates, and (in the full APK) describe a picture. It has the desktop's photo editor too, Enhance included. It has no internet permission, so nothing can leave the phone. It isn't on Google Play yet: download the APK above. Android updates an installed copy when you install a newer APK over it, keeping your names and tags. There's no iPhone version.</p></details>
           <details><summary>Is it free?</summary><p>Yes. Tags is free and its source is on GitHub.</p></details>
         </div>
       </div>
@@ -110,7 +118,7 @@
         <div><h4>Project</h4><a href="about.html">About</a><a href="https://github.com/s41r4j/TAGS">Source code</a><a href="changelog.html">Changelog</a><a href="https://github.com/s41r4j/TAGS/issues">Report an issue</a><a href="https://github.com/sponsors/s41r4j">Sponsor Tags</a></div>
         <div><h4>Credits</h4><a href="about.html#credits">Photos &amp; music</a><a href="https://github.com/s41r4j/TAGS/blob/main/THIRD_PARTY.md">Models &amp; licences</a><a href="https://github.com/s41r4j">@s41r4j</a></div>
       </div>
-      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.4</span></span></div>
+      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.5</span></span></div>
     </div>
   </footer>
 </body>

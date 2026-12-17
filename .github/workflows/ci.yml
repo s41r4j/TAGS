@@ -25,8 +25,8 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked
-      - run: cargo test --release --locked
-      - run: cargo clippy --release --locked -- -D warnings
+      - run: cargo test --release --locked --workspace
+      - run: cargo clippy --release --locked --workspace -- -D warnings
       - name: Models and runtime (pinned, SHA-256 checked)
         uses: actions/cache@v5
         with:

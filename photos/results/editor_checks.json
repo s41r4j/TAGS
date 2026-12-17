@@ -1,0 +1,45 @@
+[
+ {
+  "check": "photo saved beside the original",
+  "ok": true,
+  "got": "DCIM/Camera/place_paris (edited) (1).jpg"
+ },
+ {
+  "check": "photo cropped square",
+  "ok": true,
+  "got": "909x909"
+ },
+ {
+  "check": "photo keeps its date",
+  "ok": true,
+  "got": "2019:07:14 10:30:00"
+ },
+ {
+  "check": "photo keeps its place",
+  "ok": true,
+  "got": "GPS"
+ },
+ {
+  "check": "video saved beside the original",
+  "ok": true,
+  "got": "DCIM/Camera/clip_dog_sea (edited) (1).mp4"
+ },
+ {
+  "check": "video is 9:16, upright",
+  "ok": true,
+  "got": "480x854"
+ },
+ {
+  "check": "video is 3 s of clip at 2x plus 3 s of photo",
+  "ok": true,
+  "got": "6.00 s"
+ },
+ {
+  "check": "video has sound",
+  "ok": true,
+  "got": [
+   "aac",
+   "h264"
+  ]
+ }
+]
