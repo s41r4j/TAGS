@@ -55,8 +55,8 @@ get "$DAV1D_URL" "$DAV1D_SHA256" "${DAV1D_TARBALL:-}"
 
 # dav1d, as a static library FFmpeg links in.
 PREFIX="$WORK/prefix"
-MESON=(--prefix="$PREFIX" --libdir=lib --default-library=static --buildtype=release
-  -Denable_tools=false -Denable_examples=false -Denable_tests=false -Denable_docs=false)
+BASE=(--prefix="$PREFIX" --libdir=lib --default-library=static --buildtype=release)
+MESON=("${BASE[@]}" -Denable_tools=false -Denable_examples=false -Denable_tests=false -Denable_docs=false)
 [ "$TARGET" = windows-x64 ] && MESON+=(--cross-file="$WORK/dav1d-$DAV1D_VERSION/package/crossfiles/x86_64-w64-mingw32.meson")
 (cd "$WORK/dav1d-$DAV1D_VERSION" && meson setup build "${MESON[@]}" >"$WORK/dav1d.log" 2>&1 \
   && ninja -C build install >>"$WORK/dav1d.log" 2>&1) || { tail -40 "$WORK/dav1d.log"; exit 1; }
@@ -65,7 +65,7 @@ export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
 # OpenH264 on Linux, the H.264 encoder there (see above).
 case "$TARGET" in linux-*)
   get "$OPENH264_URL" "$OPENH264_SHA256" "${OPENH264_TARBALL:-$WORK/openh264-$OPENH264_VERSION.tar.gz}"
-  (cd "$WORK/openh264-$OPENH264_VERSION" && meson setup build "${MESON[@]}" -Dtests=disabled >"$WORK/openh264.log" 2>&1 \
+  (cd "$WORK/openh264-$OPENH264_VERSION" && meson setup build "${BASE[@]}" -Dtests=disabled >"$WORK/openh264.log" 2>&1 \
     && ninja -C build install >>"$WORK/openh264.log" 2>&1) || { tail -40 "$WORK/openh264.log"; exit 1; } ;;
 esac
 
@@ -87,7 +87,8 @@ case "$TARGET" in
     FLAGS+=(--enable-pthreads --enable-zlib --enable-libopenh264) ;;
   windows-x64)
     FLAGS+=(--arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32-
-      --enable-w32threads --enable-mediafoundation --extra-ldflags=-static)
+      --enable-w32threads --enable-mediafoundation --enable-d3d11va --extra-ldflags=-static)
+    # (FFmpeg's Media Foundation encoder uses D3D11 types: it doesn't build without d3d11va.)
     EXE=".exe" ;;
   *) echo "Unknown target $TARGET" >&2; exit 1 ;;
 esac
