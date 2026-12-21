@@ -196,7 +196,7 @@ fun FaceAvatar(cover: Item?, box: FloatArray?, size: Dp, modifier: Modifier = Mo
 fun StatusCard(p: Progress, total: Int, analysed: Int, paused: Boolean, onClick: () -> Unit) {
     if (total == 0 && !p.busy) return
     val left = p.toTag + p.toRead
-    if (!p.busy && !paused && analysed >= total && left == 0) return
+    if (!p.busy && p.phase != Progress.Phase.Waiting && !paused && analysed >= total && left == 0) return
     val title = when {
         paused -> "Indexing paused"
         p.phase == Progress.Phase.Scanning -> "Looking for photos"

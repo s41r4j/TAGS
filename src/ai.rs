@@ -233,6 +233,8 @@ mod native {
         Ok(Session::builder()?
             .with_intra_threads(super::THREADS.load(std::sync::atomic::Ordering::Relaxed).max(1))?
             .with_inter_threads(1)?
+            // Waiting threads sleep instead of spinning: less heat for the same work.
+            .with_intra_op_spinning(false)?
             .commit_from_file(p)?)
     }
     fn nchw(im: &DynamicImage, w: u32, h: u32, bgr: bool, norm: bool) -> Vec<f32> {
@@ -338,16 +340,19 @@ mod native {
                 })
                 .collect()
         }
+        #[cfg(test)]
         pub fn image(&mut self, im: &DynamicImage) -> Result<ResultFrame> {
+            self.analyze(im, &working_copy(im))
+        }
+        pub fn analyze(&mut self, im: &DynamicImage, work: &DynamicImage) -> Result<ResultFrame> {
             if self.labels.is_none() {
                 self.labels = Some(self.label_vectors()?);
             }
             if self.vision.is_none() {
                 self.vision = Some(session(&self.root.join("vision_model.onnx"))?);
             }
-            let work = working_copy(im);
             let s = self.vision.as_mut().unwrap();
-            let input = nchw(&work, 224, 224, false, true);
+            let input = nchw(work, 224, 224, false, true);
             let o = s.run(ort::inputs![Tensor::from_array((
                 [1usize, 3, 224, 224],
                 input
@@ -366,8 +371,8 @@ mod native {
                 .collect();
             drop(o);
             // Second opinions: the face detector and the measured colours.
-            let (faces, face_count) = self.faces_with(im, &work)?;
-            let colors = fingerprint::color_names(&work);
+            let (faces, face_count) = self.faces_with(im, work)?;
+            let colors = fingerprint::color_names(work);
             let vivid = colors
                 .iter()
                 .filter(|(n, c)| *c >= 0.05 && !matches!(*n, "black" | "white" | "gray" | "brown" | "beige"))
@@ -644,7 +649,7 @@ impl Engine {
         Err(anyhow!("Built without AI feature"))
     }
     pub fn release(&mut self) {}
-    fn image(&mut self, _: &DynamicImage) -> Result<ResultFrame> {
+    fn analyze(&mut self, _: &DynamicImage, _: &DynamicImage) -> Result<ResultFrame> {
         Err(anyhow!("AI disabled"))
     }
 }
@@ -706,7 +711,7 @@ static PREFETCH: std::sync::Mutex<Option<Prefetched>> = std::sync::Mutex::new(No
 fn prefetch_next(c: &Connection, assets: &Path, current: &str) {
     let next: Option<String> = c
         .query_row(
-            "SELECT hash FROM assets WHERE ai_state='pending' AND copies>0 AND kind='image' AND hash!=?1 ORDER BY created, rowid LIMIT 1",
+            "SELECT hash FROM assets WHERE ai_state='pending' AND copies>0 AND kind='image' AND hash!=?1 ORDER BY created DESC, rowid DESC LIMIT 1",
             [current],
             |r| r.get(0),
         )
@@ -736,16 +741,18 @@ fn decode(path: &Path, stamp: (u64, i64), assets: &Path) -> Result<DynamicImage>
 }
 /// Threads for each model session; set from the config before the engine loads a model.
 pub static THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
-/// Analyse the next pending item, oldest first. `on_start` receives its hash and path.
+/// Analyse the next pending item, newest first. `on_start` receives its hash and path.
 /// Returns the hash and whether analysis succeeded, or None when nothing is pending.
 pub fn next(
     c: &Connection,
     engine: &mut Engine,
     assets: &Path,
     cfg: &Config,
+    decoded: &mut Option<DynamicImage>,
+    faces: &mut db::FaceIndex,
     on_start: &mut dyn FnMut(&str, &str),
 ) -> Result<Option<(String, std::result::Result<(), String>)>> {
-    let row:Option<(String,String,String)>=c.query_row("SELECT hash,kind,frame_times FROM assets WHERE ai_state='pending' AND copies>0 ORDER BY created, rowid LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+    let row:Option<(String,String,String)>=c.query_row("SELECT hash,kind,frame_times FROM assets WHERE ai_state='pending' AND copies>0 ORDER BY created DESC, rowid DESC LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
     let Some((h, kind, times)) = row else {
         return Ok(None);
     };
@@ -760,6 +767,7 @@ pub fn next(
         }
         let mut times: Vec<f64> = serde_json::from_str(&times).unwrap_or_default();
         if kind == "image" {
+            media::check_jpeg(&path)?;
             times = vec![0.]
         } else if times.is_empty() {
             return Err(anyhow!("No decoded video frames"));
@@ -786,11 +794,17 @@ pub fn next(
                     }
                 }
             };
-            let r = engine.image(&im)?;
+            let work = working_copy(&im);
+            let r = if im.width().min(im.height()) < 32 {
+                // Very small icons give spurious object labels and meaningless vectors.
+                ResultFrame { colors: fingerprint::color_names(&work), ..Default::default() }
+            } else {
+                engine.analyze(&im, &work)?
+            };
             let first = results.is_empty();
             if first {
                 colors = r.colors.clone();
-                pixels = Some(crate::quality::measure(&working_copy(&im)));
+                pixels = Some(crate::quality::measure(&work));
             }
             // "florence" was a developer-only local service; descriptions are now made on
             // this computer by their own stage (describe.rs).
@@ -799,6 +813,9 @@ pub fn next(
                     Ok(s) => text = s,
                     Err(e) => caption_error = e.to_string(),
                 }
+            }
+            if kind == "image" {
+                *decoded = Some(im);
             }
             results.push((t, r));
         }
@@ -831,9 +848,10 @@ pub fn next(
         let mut vectors = vec![];
         let mut frames = vec![];
         let mut any_faces = false;
+        let mut labels = std::collections::BTreeMap::<String, f32>::new();
         for (t, r) in results {
             for (l, s) in r.labels {
-                db::tag(&tx, &h, &l, "ai", s)?;
+                labels.entry(l).and_modify(|v| *v = v.max(s)).or_insert(s);
             }
             if let Some(v) = r.embedding {
                 if kind == "video" {
@@ -847,7 +865,7 @@ pub fn next(
                 if crate::edits::face_rejected(&tx, &h, &bbox, t)? {
                     continue;
                 }
-                db::face_cluster(
+                faces.cluster(
                     &tx,
                     &h,
                     &bbox,
@@ -858,6 +876,9 @@ pub fn next(
                     &previous,
                 )?;
             }
+        }
+        for (name, confidence) in labels {
+            db::tag(&tx, &h, &name, "ai", confidence)?;
         }
         if any_faces {
             db::tag(&tx, &h, "people", "ai", 1.)?;
@@ -874,7 +895,7 @@ pub fn next(
             }
         }
         let packed = fingerprint::compact(&avg);
-        let quality = pixels.and_then(|px| crate::quality::score(&packed, &px));
+        let quality = pixels.filter(|_| !packed.is_empty()).and_then(|px| crate::quality::score(&packed, &px));
         tx.execute(
             "UPDATE assets SET embedding=?1,caption=?2,ai_state='done',ai_error=?3,quality=?4 WHERE hash=?5",
             params![packed, text, caption_error, quality, h],
@@ -882,12 +903,12 @@ pub fn next(
         // Each moment's own vector, so search by meaning can find (and open at) the moment.
         crate::vindex::save_frames(&tx, &h, &frames)?;
         crate::edits::apply_rejections(&tx, &h)?;
-        crate::scene::derive(&tx, assets, &h)?;
-        db::refresh(&tx, &h)?;
+        crate::scene::derive(&tx, assets, &h)?; // Also refreshes the search row.
         tx.commit()?;
         Ok(())
     })();
     if let Err(e) = &result {
+        *faces = db::FaceIndex::default();
         c.execute(
             "UPDATE assets SET ai_state='error',ai_error=?1 WHERE hash=?2",
             params![e.to_string(), h],

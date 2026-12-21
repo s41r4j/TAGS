@@ -10,6 +10,7 @@ on:
       - src/net.rs
       - src/app.rs
       - scripts/update_test.py
+      - scripts/compact_updates.py
       - .github/workflows/update-test.yml
   workflow_call:
   workflow_dispatch:
@@ -34,10 +35,12 @@ jobs:
       - name: Update end to end
         run: |
           EXE=target/debug/tags; [ "${{ runner.os }}" = Windows ] && EXE=target/debug/tags.exe
-          if [ "${{ runner.os }}" = Linux ]; then
-            xvfb-run -a python3 scripts/update_test.py --exe "$EXE"
-          elif [ "${{ runner.os }}" = Windows ]; then
-            python scripts/update_test.py --exe "$EXE"
-          else
-            python3 scripts/update_test.py --exe "$EXE"
-          fi
+          for mode in compact fallback full; do
+            if [ "${{ runner.os }}" = Linux ]; then
+              xvfb-run -a python3 scripts/update_test.py --exe "$EXE" --mode "$mode"
+            elif [ "${{ runner.os }}" = Windows ]; then
+              python scripts/update_test.py --exe "$EXE" --mode "$mode"
+            else
+              python3 scripts/update_test.py --exe "$EXE" --mode "$mode"
+            fi
+          done

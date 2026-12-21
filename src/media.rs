@@ -167,7 +167,18 @@ pub fn audio(p: &Path, assets: &Path, secs: u32) -> Result<Vec<f32>> {
     c.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-i"])
         .arg(p)
         .args(["-map", "0:a:0?", "-vn", "-t", &secs.to_string(), "-ac", "1", "-ar", "16000", "-f", "f32le", "-"]);
-    let bytes = command_output(c, 300, secs as usize * 16_000 * 4 + 4096)?;
+    let bytes = match command_output(c, 300, secs as usize * 16_000 * 4 + 4096) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            // ffmpeg also fails when a valid clip simply has no audio stream.
+            let mut probe = ff(assets, "ffprobe")?;
+            probe.args(["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0"]).arg(p);
+            if command_output(probe, 30, 4096)?.is_empty() {
+                return Ok(vec![]);
+            }
+            return Err(err);
+        }
+    };
     Ok(bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
 }
 pub fn frame(p: &Path, assets: &Path, at: f64) -> Result<DynamicImage> {
@@ -217,6 +228,43 @@ fn still(p: &Path, assets: &Path) -> Result<DynamicImage> {
         .args(["-frames:v", "1", "-an", "-sn", "-q:v", "2", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"]);
     Ok(image::load_from_memory(&command_output(c, 60, 96 * 1024 * 1024)?)?)
 }
+/// Some decoders fill in missing JPEG rows. Keep the preview available but never
+/// label invented pixels. Accept trailing data (e.g. a motion photo's appended video).
+pub fn check_jpeg(p: &Path) -> Result<()> {
+    use std::io::{Seek, SeekFrom};
+    if !p
+        .extension()
+        .and_then(|x| x.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("jpg") || s.eq_ignore_ascii_case("jpeg"))
+    {
+        return Ok(());
+    }
+    let mut file = File::open(p)?;
+    let mut pair = [0u8; 2];
+    file.read_exact(&mut pair)?;
+    if pair != [0xff, 0xd8] {
+        return Ok(());
+    }
+    file.seek(SeekFrom::End(-2))?;
+    file.read_exact(&mut pair)?;
+    if pair == [0xff, 0xd9] {
+        return Ok(());
+    }
+    file.rewind()?;
+    let mut buf = [0u8; 16384];
+    let mut ff = false;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            return Err(anyhow!("Truncated JPEG: no end marker"));
+        }
+        if (ff && buf[0] == 0xd9) || buf[..n].windows(2).any(|w| w == [0xff, 0xd9]) {
+            return Ok(());
+        }
+        ff = buf[n - 1] == 0xff;
+    }
+}
+
 pub fn read_image(p: &Path, assets: &Path) -> Result<DynamicImage> {
     let mut r = ImageReader::open(p)?.with_guessed_format()?;
     let mut l = image::Limits::default();

@@ -121,29 +121,26 @@ object Resample {
         if (nw == p.w && nh == p.h) return p
         val w = p.w; val h = p.h
         val vt = taps(h, nh)
-        val mid = FloatArray(w * nh * 3)
-        val a = p.argb
-        for (oy in 0 until nh) {
-            val left = vt.left[oy]; val ws = vt.weights[oy]
-            for (x in 0 until w) {
-                var r = 0f; var g = 0f; var b = 0f
-                for (i in ws.indices) {
-                    val c = a[(left + i) * w + x]; val k = ws[i]
-                    r += ((c shr 16) and 0xff) * k; g += ((c shr 8) and 0xff) * k; b += (c and 0xff) * k
-                }
-                val o = (oy * w + x) * 3
-                mid[o] = r; mid[o + 1] = g; mid[o + 2] = b
-            }
-        }
+        // A single intermediate row serves every output row.
+        val mid = FloatArray(w * 3)
         val ht = taps(w, nw)
         val out = IntArray(nw * nh)
-        for (ox in 0 until nw) {
-            val left = ht.left[ox]; val ws = ht.weights[ox]
-            for (y in 0 until nh) {
+        for (y in 0 until nh) {
+            val top = vt.left[y]; val weights = vt.weights[y]
+            for (x in 0 until w) {
                 var r = 0f; var g = 0f; var b = 0f
-                val row = y * w
+                for (i in weights.indices) {
+                    val c = p.argb[(top + i) * w + x]; val k = weights[i]
+                    r += ((c shr 16) and 0xff) * k; g += ((c shr 8) and 0xff) * k; b += (c and 0xff) * k
+                }
+                val o = x * 3
+                mid[o] = r; mid[o + 1] = g; mid[o + 2] = b
+            }
+            for (ox in 0 until nw) {
+                val left = ht.left[ox]; val ws = ht.weights[ox]
+                var r = 0f; var g = 0f; var b = 0f
                 for (i in ws.indices) {
-                    val o = (row + left + i) * 3; val k = ws[i]
+                    val o = (left + i) * 3; val k = ws[i]
                     r += mid[o] * k; g += mid[o + 1] * k; b += mid[o + 2] * k
                 }
                 out[y * nw + ox] = (0xff shl 24) or (near(r) shl 16) or (near(g) shl 8) or near(b)

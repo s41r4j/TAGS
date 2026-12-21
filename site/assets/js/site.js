@@ -107,20 +107,80 @@
      default links (releases/latest/download/...) stay; {none: true}: there is no release yet. */
   const latestRelease = () => {
     try {
-      const c = JSON.parse(sessionStorage.getItem("tags-release2") || "null");
+      const c = JSON.parse(sessionStorage.getItem("tags-release3") || "null");
       if (c && Date.now() - c.at < 600000) return Promise.resolve(c.rel);
     } catch {}
     return fetch("https://api.github.com/repos/s41r4j/TAGS/releases/latest")
       .then((r) => (r.status === 404 ? { none: true } : r.ok ? r.json() : null))
       .then((rel) => {
         if (!rel) return null;
-        const keep = rel.none ? rel : { tag: rel.tag_name, assets: (rel.assets || []).map((a) => ({ name: a.name, size: a.size, url: a.browser_download_url })) };
-        try { sessionStorage.setItem("tags-release2", JSON.stringify({ at: Date.now(), rel: keep })); } catch {}
+        const keep = rel.none ? rel : { tag: rel.tag_name, assets: (rel.assets || []).map((a) => ({ name: a.name, size: a.size, digest: a.digest, url: a.browser_download_url })) };
+        try { sessionStorage.setItem("tags-release3", JSON.stringify({ at: Date.now(), rel: keep })); } catch {}
         return keep;
       })
       .catch(() => null);
   };
   const mb = (n) => `${Math.round(n / 1048576)} MB`;
+
+  // Only the compact Android files are buffered. The full APK stays with the browser.
+  async function getPatch(tag, asset, report) {
+    if (asset.size > 64 * 1048576) throw Error("Use direct download");
+    const url = new URL(`updates/${encodeURIComponent(tag)}/${asset.name}`, location.href);
+    const cache = await caches.open("tags-updates-v1").catch(() => null);
+    const chunk = 1024 * 1024, count = Math.ceil(asset.size / chunk);
+    const parts = [], keys = [];
+    let next = 0, done = 0, received = 0, failed = false;
+    const start = performance.now();
+    report("Starting update download…");
+    async function worker() {
+      while (!failed && next < count) {
+        const i = next++, first = i * chunk, end = Math.min(first + chunk, asset.size) - 1;
+        const key = keys[i] = url.href + "?chunk=" + i + "&hash=" + asset.digest;
+        const saved = await cache?.match(key);
+        let bytes = await saved?.arrayBuffer();
+        if (bytes?.byteLength !== end - first + 1) {
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const r = await fetch(url, { headers: { Range: `bytes=${first}-${end}` }, signal: AbortSignal.timeout(45000) });
+              if (r.status !== 206 || r.headers.get("Content-Range") !== `bytes ${first}-${end}/${asset.size}`) {
+                await r.body?.cancel();
+                failed = true;
+                throw Error("Ranges unavailable");
+              }
+              bytes = await r.arrayBuffer();
+              if (bytes.byteLength !== end - first + 1) throw Error("Incomplete range");
+              break;
+            } catch (e) {
+              if (failed || attempt === 2) throw e;
+              await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+            }
+          }
+          received += bytes.byteLength;
+          await cache?.put(key, new Response(bytes)).catch(() => {});
+        }
+        parts[i] = bytes;
+        done += bytes.byteLength;
+        const rate = received * 1000 / Math.max(1, performance.now() - start);
+        const eta = rate ? ` · ${Math.ceil(rate / 1024)} KB/s · about ${Math.ceil((asset.size - done) / rate)}s left` : "";
+        report(`${mb(done)} of ${mb(asset.size)}${eta}`);
+      }
+    }
+    try {
+      await Promise.all(Array.from({ length: 3 }, worker));
+    } finally {
+      failed = true;
+    }
+    const blob = new Blob(parts, { type: "application/octet-stream" });
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+    await Promise.all(keys.map((k) => cache?.delete(k).catch(() => {})));
+    if ("sha256:" + Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("") !== asset.digest)
+      throw Error("Update checksum mismatch");
+    const a = document.createElement("a");
+    a.download = asset.name;
+    a.href = URL.createObjectURL(blob);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
 
   /* Arriving from a Download button (download.html?get=mac): start the newest installer for
      that system and say how to install it. The address loses ?get, so a reload doesn't
@@ -148,6 +208,30 @@
       if (!rel) return;
       if (rel.tag) $$("[data-version]").forEach((e) => (e.textContent = rel.tag.replace(/^v/, "")));
       const files = new Map((rel.assets || []).map((a) => [a.name, a]));
+      if (rel.tag) $$("[data-patch]").forEach((link) => {
+        const asset = files.get(link.dataset.patch);
+        if (!asset) return;
+        const box = $("#compactUpdates");
+        box.hidden = link.hidden = false;
+        link.href = asset.url;
+        link.textContent += ` (${mb(asset.size)})`;
+        if (asset.digest && window.isSecureContext) link.addEventListener("click", async (event) => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+          event.preventDefault();
+          if (box.ariaBusy === "true") return;
+          box.ariaBusy = "true";
+          const status = $('[role="status"]', box);
+          try {
+            await getPatch(rel.tag, asset, (text) => (status.textContent = text));
+            status.textContent = "Download ready. Choose the file in Tags Settings.";
+          } catch {
+            status.textContent = "Trying the release download directly…";
+            location.href = asset.url;
+          } finally {
+            box.ariaBusy = "false";
+          }
+        });
+      });
       $$("[data-file]").forEach((b) => {
         const f = files.get(b.dataset.file);
         if (f) b.href = f.url;

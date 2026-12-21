@@ -10,7 +10,7 @@
 #![cfg_attr(not(feature = "ai"), allow(dead_code, unused_imports))]
 use anyhow::{anyhow, Context, Result};
 use image::{imageops::FilterType, DynamicImage, GenericImageView, RgbImage};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use std::path::Path;
 
 /// Bump when the reading changes, to read every picture again.
@@ -310,6 +310,24 @@ pub fn ctc(probs: &[f32], steps: usize, classes: usize, chars: &[String]) -> (St
     (s, if n == 0 { 0. } else { sum / n as f32 })
 }
 
+fn spaced(mut text: String) -> String {
+    if text.contains(['/', '@']) {
+        return text;
+    }
+    let mut i = 1;
+    while i + 2 < text.len() {
+        let b = text.as_bytes();
+        if b[i] == b'%' && b[i - 1].is_ascii_digit() && b[i + 1..=i + 2].iter().all(u8::is_ascii_alphabetic) {
+            let end = b[i + 1..].iter().take_while(|c| c.is_ascii_alphabetic()).count() + i + 1;
+            if !b.get(end).is_some_and(|c| c.is_ascii_digit() || *c == b'_') {
+                text.insert(i + 1, ' ');
+            }
+        }
+        i += 1;
+    }
+    text
+}
+
 #[cfg(feature = "ai")]
 mod native {
     use super::*;
@@ -370,9 +388,18 @@ mod native {
             }
             reading_order(&mut quads);
             quads.truncate(MAX_LINES);
-            let full = im.to_rgb8();
-            let crops: Vec<RgbImage> = quads.iter().filter_map(|q| cut(&full, q)).collect();
-            drop(full);
+            if quads.is_empty() {
+                return Ok(vec![]);
+            }
+            let converted;
+            let full = match im.as_rgb8() {
+                Some(rgb) => rgb,
+                None => {
+                    converted = im.to_rgb8();
+                    &converted
+                }
+            };
+            let crops: Vec<RgbImage> = quads.iter().filter_map(|q| cut(full, q)).collect();
             // Batches of similar width waste the least padding.
             let mut order: Vec<usize> = (0..crops.len()).collect();
             order.sort_by_key(|&i| crops[i].width());
@@ -396,7 +423,7 @@ mod native {
                     let (t, conf) = ctc(&probs[k * steps * classes..(k + 1) * steps * classes], steps, classes, &self.chars);
                     let t = t.trim().to_string();
                     if conf >= MIN_CONF && !t.is_empty() {
-                        text[i] = Some(t);
+                        text[i] = Some(spaced(t));
                     }
                 }
             }
@@ -420,29 +447,60 @@ impl Reader {
     }
 }
 
-/// Read the text of the next picture that hasn't been read (or was read by an older version).
-/// Returns its hash, or None when every picture is done.
-pub fn next(c: &Connection, reader: &mut Reader, assets: &Path) -> Result<Option<String>> {
-    // Pictures never read come first; re-reads with the larger models after them.
-    let h: Option<String> = c
-        .query_row(
-            &format!(
-                "SELECT a.hash FROM assets a LEFT JOIN ocr o ON o.hash=a.hash
-                 WHERE a.kind='image' AND a.copies>0 AND a.ai_state IN ('done','error') AND {}
-                 ORDER BY o.v IS NOT NULL, a.created, a.rowid LIMIT 1",
-                wanted(reader.plus)
-            ),
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let Some(h) = h else { return Ok(None) };
-    // A picture that can't be read is stored empty, so it isn't tried again and again.
-    let lines = crate::db::best_path(c, &h)
-        .and_then(|p| crate::media::read_image(Path::new(&p), assets))
-        .and_then(|im| reader.read(&im))
-        .unwrap_or_default();
-    save(c, &h, &lines.join("\n"), if reader.plus { VERSION + PLUS } else { VERSION })?;
+#[derive(Default)]
+pub struct Queue {
+    hashes: std::collections::VecDeque<String>,
+    plus: bool,
+}
+
+fn eligible(plus: bool) -> String {
+    format!(
+        "{} AND NOT EXISTS(SELECT 1 FROM stage_retry r WHERE r.hash=a.hash AND r.stage='ocr' AND r.due>unixepoch())",
+        wanted(plus)
+    )
+}
+
+pub fn read_decoded(c: &Connection, reader: &mut Reader, h: &str, image: &DynamicImage) -> Result<()> {
+    let sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM assets a LEFT JOIN ocr o ON o.hash=a.hash
+        WHERE a.hash=?1 AND a.copies>0 AND a.ai_state IN ('done','error') AND {})",
+        eligible(reader.plus)
+    );
+    if !c.prepare_cached(&sql)?.query_row([h], |r| r.get::<_, bool>(0))? {
+        return Ok(());
+    }
+    match reader.read(image) {
+        Ok(lines) => save(
+            c,
+            h,
+            &lines.join("\n"),
+            if reader.plus { VERSION + PLUS } else { VERSION },
+        ),
+        Err(e) => crate::db::defer(c, h, "ocr", &e),
+    }
+}
+
+pub fn next(c: &Connection, reader: &mut Reader, assets: &Path, queue: &mut Queue) -> Result<Option<String>> {
+    if queue.hashes.is_empty() || queue.plus != reader.plus {
+        let sql = format!(
+            "SELECT a.hash FROM assets a LEFT JOIN ocr o ON o.hash=a.hash
+            WHERE a.kind='image' AND a.copies>0 AND a.ai_state IN ('done','error') AND {}
+            ORDER BY o.v IS NOT NULL, a.created DESC, a.rowid DESC LIMIT 64",
+            eligible(reader.plus)
+        );
+        queue.hashes = c
+            .prepare_cached(&sql)?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        queue.plus = reader.plus;
+    }
+    let Some(h) = queue.hashes.pop_front() else {
+        return Ok(None);
+    };
+    match crate::db::best_path(c, &h).and_then(|p| crate::media::read_image(Path::new(&p), assets)) {
+        Ok(im) => read_decoded(c, reader, &h, &im)?,
+        Err(e) => crate::db::defer(c, &h, "ocr", &e)?,
+    }
     Ok(Some(h))
 }
 
@@ -452,7 +510,7 @@ pub fn pending(c: &Connection, assets: &Path) -> Result<bool> {
         &format!(
             "SELECT EXISTS(SELECT 1 FROM assets a LEFT JOIN ocr o ON o.hash=a.hash
              WHERE a.kind='image' AND a.copies>0 AND a.ai_state IN ('done','error') AND {})",
-            wanted(plus(assets))
+            eligible(plus(assets))
         ),
         [],
         |r| r.get(0),
@@ -465,7 +523,7 @@ pub fn left(c: &Connection, assets: &Path) -> Result<i64> {
         &format!(
             "SELECT count(*) FROM assets a LEFT JOIN ocr o ON o.hash=a.hash
              WHERE a.kind='image' AND a.copies>0 AND a.ai_state IN ('done','error') AND {}",
-            wanted(plus(assets))
+            eligible(plus(assets))
         ),
         [],
         |r| r.get(0),
@@ -474,6 +532,7 @@ pub fn left(c: &Connection, assets: &Path) -> Result<i64> {
 
 fn save(c: &Connection, h: &str, text: &str, v: i64) -> Result<()> {
     let tx = c.unchecked_transaction()?;
+    tx.execute("DELETE FROM stage_retry WHERE hash=?1 AND stage='ocr'", [h])?;
     tx.execute(
         "INSERT INTO ocr(hash,text,v) VALUES(?1,?2,?3) ON CONFLICT(hash) DO UPDATE SET text=excluded.text, v=excluded.v",
         params![h, text, v],
@@ -496,6 +555,13 @@ pub fn counts(c: &Connection) -> Result<(i64, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn percentages_do_not_join_words() {
+        assert_eq!(spaced("SAVE 50%OFF".into()), "SAVE 50% OFF");
+        assert_eq!(spaced("https://x/3%AB".into()), "https://x/3%AB");
+        assert_eq!(spaced("30%".into()), "30%");
+    }
+
     #[test]
     fn reading_order_is_lines_then_left_to_right() {
         let q = |x: f32, y: f32| Quad([[x, y], [x + 10., y], [x + 10., y + 10.], [x, y + 10.]]);

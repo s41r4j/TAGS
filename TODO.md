@@ -1,20 +1,26 @@
-# TODO: Tags 0.0.5
+# TODO: Tags 0.0.6
 
-What's left for 0.0.5, in the order it should be done. Nothing here is started unless it says so.
-Written 2026-12-16. Worked through on 2026-12-17: ticked items are done (uncommitted, in the working tree); notes say what's left.
+What's left before 0.0.6, then the 0.0.5 plan (released 2026-12-17) with its open items. Ticked items are done.
 
 ## Where things stand
 
+The 0.0.6 builds support compact updates for subsequent versions.
+
 - **Released:** 0.0.5 (2026-12-17): Tags for Android, the video editor and the hidden-content check. 0.0.4 (2026-12-12) before it.
-- **Done but not committed:** 0.0.5's Android app and its photo editor, all in the working tree:
-  - code: `android/`;
-  - scripts: `scripts/android_*.py` and `scripts/android_editor_reference.js`;
-  - the check: `photos/`;
-  - docs and site: README, CHANGELOG, THIRD_PARTY and `site/`.
-- **Signed APKs:** in `android/dist/` (gitignored).
-  - `Tags-android-arm64.apk`: 714 MB, about 680 MB as the site counts.
-  - `Tags-android-arm64-lite.apk`: 267 MB, about 250 MB as the site counts.
-- **Added on 2026-12-17 (not committed):** the video editor (section 2) and the hidden-content detector (section 3), on the desktop and Android. The APKs in `android/dist/` predate them and must be rebuilt (`versionCode` is now 2).
+- **0.0.6, prepared 2026-12-22, not yet committed or released:** versions set, CHANGELOG dated, READMEs and site updated. Android heat and reliability fixes, indexing speed and accuracy work on both platforms, smaller updates (CHANGELOG 0.0.6). Android database version 6 (storage volume per item, so a removed SD card keeps its tags).
+- **Signed APKs:** the Release workflow builds them (the signing secrets are in the repository). The local build 6 in `android/dist/v6/` predates the last fixes: don't publish it.
+
+To release:
+
+- [ ] Push everything except `CHANGELOG.md`, the READMEs and `site/*.html`, and see CI, Android and Update test pass on every system. (A push of `CHANGELOG.md` or `site/**` to main redeploys the website.)
+- [ ] Run Actions › Release on main.
+- [ ] Once the release exists, push `CHANGELOG.md`, the READMEs and `site/*.html`.
+
+Still to check by hand (not done):
+
+- [ ] Temperature and battery on a real phone (android/README.md › Checking on a physical phone).
+- [ ] Upgrade 0.0.5 → 0.0.6 on a real phone, and an SD card removed and put back.
+- [ ] Install 0.0.6 over 0.0.5 on Windows and Linux.
 
 Rules that hold for everything below. These are how Tags already works, so new features must keep them:
 
@@ -53,7 +59,7 @@ Left to do:
   - Remove background on a busy photo.
 - [x] **Edits are capped at 16 MP.** Kept; the app now says so when saving a bigger photo ("saved at 16 MP; the original is 50 MP"), as the docs do. Photos from 50 MP camera modes are saved at 16 MP; the desktop saves at full size. Either tile the final render, or keep the cap and say so in the app as well as the docs (the docs already do).
 - [x] **Desktop Enhance pads small pictures with black.** Fixed (edge padding). Pictures smaller than one 128 px tile get dark edges. Android was fixed by padding with edge pixels (`Enhance.run` in `edit/Tools.kt`); do the same in `tools::enhance`.
-- [ ] **Commit, then release** (only when asked). CI builds the APKs now (`.github/workflows/android.yml`; the Release workflow attaches them) once the four signing secrets are in the repository (android/README.md › In GitHub Actions). Earlier plan: Rebuild the models (`scripts/android_assets.py`), build, then `gh release upload` both APKs and `SHA256SUMS.txt` to the release. Until a release carries the APKs, the site's Android card says "Coming soon".
+- [x] **Commit, then release** (released 2026-12-17 with both APKs). CI builds the APKs now (`.github/workflows/android.yml`; the Release workflow attaches them) once the four signing secrets are in the repository (android/README.md › In GitHub Actions). Earlier plan: Rebuild the models (`scripts/android_assets.py`), build, then `gh release upload` both APKs and `SHA256SUMS.txt` to the release. Until a release carries the APKs, the site's Android card says "Coming soon".
 
 ---
 

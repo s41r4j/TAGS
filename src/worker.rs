@@ -45,6 +45,7 @@ pub struct State {
     pub tag_cache: Cached<Vec<(String, i64, bool)>>,
     pub people_cache: Cached<Value>,
     /// Bumped whenever the worker commits library changes; caches compare against it.
+    pub vectors: Mutex<Option<Arc<crate::vindex::Index>>>,
     pub generation: std::sync::atomic::AtomicU64,
     /// Live view of the pipeline for the queue panel.
     pub progress: Mutex<Progress>,
@@ -177,6 +178,7 @@ impl State {
             progress_cache: Mutex::new(None),
             tag_cache: Mutex::new(None),
             people_cache: Mutex::new(None),
+            vectors: Mutex::new(None),
             generation: std::sync::atomic::AtomicU64::new(0),
             progress: Mutex::new(Progress::default()),
             on_quit: std::sync::OnceLock::new(),
@@ -273,6 +275,8 @@ struct Governor {
     last: Instant,
     cpu: f32,
     mem: u64,
+    /// The system reported heat: no background work before this.
+    cool_until: Option<Instant>,
 }
 impl Governor {
     fn new() -> Self {
@@ -289,6 +293,7 @@ impl Governor {
             last: Instant::now() - Duration::from_secs(2),
             cpu: 0.,
             mem: 0,
+            cool_until: None,
         }
     }
     fn refresh(&mut self) {
@@ -308,8 +313,26 @@ impl Governor {
     }
     fn allowed(&mut self, state: &State) -> bool {
         self.refresh();
+        if crate::idle::hot() {
+            self.cool_until = Some(Instant::now() + Duration::from_secs(60));
+        }
+        if self.cool_until.is_some_and(|t| Instant::now() < t) {
+            return false;
+        }
         let c = state.config();
         !state.halt() && self.cpu < c.max_cpu && self.mem >= c.min_available_mb
+    }
+}
+/// Rest after a piece of model work that started at `began` (idle.rs), in short steps so a
+/// pause, a new folder or quitting still takes effect right away.
+fn rest(state: &State, began: Instant, fast: bool, mains: bool) {
+    let until = Instant::now() + crate::idle::rest_for(began.elapsed(), fast, mains);
+    while !state.halt() && !state.requested.load(Ordering::Relaxed) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        thread::sleep(left.min(Duration::from_millis(100)));
     }
 }
 /// Memory that can be used without hurting the system. macOS keeps RAM full on purpose
@@ -792,7 +815,7 @@ fn discover(c: &rusqlite::Connection, state: &State) -> Result<bool> {
     Ok(changed)
 }
 
-/// Stage 2, indexing: read queued files in discovery order with a few parallel readers.
+/// Stage 2, indexing: read recently modified files first with a few parallel readers.
 /// Each item shows up in the library the moment its row is committed. Returns how many
 /// items changed the library; stops early when discovery or a pause is requested.
 fn index_queue(state: &State, g: &mut Governor) -> Result<usize> {
@@ -859,18 +882,18 @@ pub fn run(state: Arc<State>) {
     loop {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inner(&state))) {
             Ok(Ok(())) => break,
-            Ok(Err(e)) => {
-                state.status(&format!("worker stopped: {e}"), "", 0., 0);
-                break;
-            }
-            Err(p) => {
-                let msg = p
-                    .downcast_ref::<&str>()
-                    .map(|s| s.to_string())
-                    .or_else(|| p.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "unknown problem".into());
+            // A passing database error (busy, disk full for a moment) counts the same.
+            failed => {
+                let msg = match failed {
+                    Ok(r) => r.err().map(|e| e.to_string()),
+                    Err(p) => p
+                        .downcast_ref::<&str>()
+                        .map(|s| s.to_string())
+                        .or_else(|| p.downcast_ref::<String>().cloned()),
+                }
+                .unwrap_or_else(|| "unknown problem".into());
                 if let Ok(c) = db::open(&state.data) {
-                    db::error(&c, "<worker>", &format!("Stopped by a bug and restarted: {msg}"));
+                    db::error(&c, "<worker>", &format!("Stopped by a problem and restarted: {msg}"));
                 }
                 crashes.retain(|t| t.elapsed() < Duration::from_secs(600));
                 crashes.push(Instant::now());
@@ -913,6 +936,8 @@ fn inner(state: &Arc<State>) -> Result<()> {
     let mut last_listen = Instant::now();
     let mut ocr_retry = Instant::now() - Duration::from_secs(300);
     let mut last_ocr = Instant::now();
+    let mut faces = db::FaceIndex::default();
+    let mut ocr_queue = crate::ocr::Queue::default();
     let mut ai_retry = Instant::now() - Duration::from_secs(300);
     // Whether text, speech and descriptions have work waiting. Asking costs a scan of the
     // library when nothing is left (0.3 s at 100,000 items), so the answers are kept until
@@ -922,11 +947,19 @@ fn inner(state: &Arc<State>) -> Result<()> {
     let mut since_events = 0;
     let mut consolidated = false;
     let mut thumbs_done = false;
+    let mut quality_done = false;
+    let mut hidden_checked: Option<(u64, Instant)> = None;
     let mut scenes_done = false;
     let (tx, rx) = std::sync::mpsc::channel();
     use notify::Watcher;
+    // Tags' own files (thumbnails, the database) inside a watched folder aren't news: they
+    // would start a new walk of the whole folder again and again.
+    let own = state.data.canonicalize().unwrap_or_else(|_| state.data.clone());
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if let Ok(e) = res {
+            if !e.paths.is_empty() && e.paths.iter().all(|p| p.starts_with(&own)) {
+                return;
+            }
             use notify::{event::ModifyKind, EventKind};
             // Folders moved or renamed into the library arrive as a rename of the folder
             // itself (macOS), so structural events count even when no photo is named.
@@ -946,6 +979,8 @@ fn inner(state: &Arc<State>) -> Result<()> {
     .ok();
     let mut watched: Vec<PathBuf> = vec![];
     let mut dirty: Option<Instant> = None;
+    let mut walk_took = Duration::ZERO;
+    let mut hold_until = Instant::now();
     let mut away = crate::idle::Away::new();
     // Learned tags: what they were last learned from, and when that was checked.
     let mut learned_from = String::new();
@@ -1005,20 +1040,24 @@ fn inner(state: &Arc<State>) -> Result<()> {
         let discover_due = state.requested.load(Ordering::Relaxed)
             || (cfg.auto_scan
                 && (last.elapsed() > Duration::from_secs(cfg.scan_interval_secs.max(60))
-                    || dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(1500))));
+                    // Folders that change all the time are walked at most a tenth of the time.
+                    || (last.elapsed() > walk_took * 10
+                        && dirty.is_some_and(|t| t.elapsed() > Duration::from_millis(1500)))));
         if discover_due {
             state.requested.store(false, Ordering::Relaxed);
             state.status("discovering", "", g.cpu, g.mem);
+            let began = Instant::now();
             if let Err(e) = discover(&c, state) {
                 db::error(&c, "<discovery>", &e.to_string());
                 state.progress.lock().unwrap().discovery.running = false;
             }
+            walk_took = began.elapsed();
             last = Instant::now();
             dirty = None;
             continue;
         }
         // More cores while nobody is at the computer; models are reloaded with the new count.
-        let fast = cfg.faster_when_away && away.update(g.cpu);
+        let fast = away.update(g.cpu) && cfg.faster_when_away;
         state.away.store(fast, Ordering::Relaxed);
         let threads = if fast { cfg.away_ai_workers() } else { cfg.ai_workers() };
         if threads != threads_now {
@@ -1039,7 +1078,8 @@ fn inner(state: &Arc<State>) -> Result<()> {
             crate::speech::available(&state.assets),
             crate::describe::available(&state.assets),
         ];
-        if waiting.0 != state.gen() || waiting.1 != setup || waiting.2.elapsed() > Duration::from_secs(30) {
+        if waiting.1 != setup || waiting.2.elapsed() > Duration::from_secs(30)
+            || (waiting.0 != state.gen() && waiting.2.elapsed() > Duration::from_secs(5)) {
             waiting = (
                 state.gen(),
                 setup,
@@ -1052,8 +1092,20 @@ fn inner(state: &Arc<State>) -> Result<()> {
             );
         }
         let [text_waiting, speech_waiting, describe_waiting] = waiting.3;
-        let work_left = queued > 0 || (cfg.auto_ai && ai::available(&state.assets)) || text_waiting || describe_waiting || speech_waiting;
-        if work_left && !g.allowed(state) {
+        let ai_waiting = cfg.auto_ai && ai::available(&state.assets) && c.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM assets WHERE ai_state='pending' AND copies>0)"
+        )?.query_row([], |r| r.get::<_, bool>(0))?;
+        let hidden_waiting = cfg.check_hidden && hidden_checked.is_none_or(|(gen, t)| {
+            gen != state.gen() || t.elapsed() >= Duration::from_secs(60)
+        });
+        let work_left = queued > 0 || ai_waiting || text_waiting || describe_waiting || speech_waiting || hidden_waiting;
+        if work_left && (Instant::now() < hold_until || !g.allowed(state)) {
+            // Models were in use: wait a while before loading them again, or a computer at the
+            // edge of its limits would load and drop them over and over.
+            if reader.is_some() || describer.is_some() || listener.is_some() || last_ai.elapsed() < Duration::from_secs(5) {
+                hold_until = Instant::now() + Duration::from_secs(10);
+                last_ai = Instant::now() - Duration::from_secs(5);
+            }
             if let Some(e) = engine.as_mut() {
                 e.release();
             }
@@ -1071,7 +1123,7 @@ fn inner(state: &Arc<State>) -> Result<()> {
             }
             let n = index_queue(state, &mut g)?;
             since_events += n;
-            if since_events >= 500 || db::queue_len(&c)? == 0 {
+            if db::queue_len(&c)? == 0 {
                 if since_events > 0 {
                     events::correlate(&c, cfg.event_gap_minutes)?;
                     state.invalidate();
@@ -1080,8 +1132,14 @@ fn inner(state: &Arc<State>) -> Result<()> {
             }
             continue;
         }
+        // Every stage below rests after each item (see `rest`).
+        let began = Instant::now();
         // 3. AI: tags, faces and captions, one item at a time.
-        if cfg.auto_ai && ai::available(&state.assets) {
+        if !ai_waiting && last_ai.elapsed() > Duration::from_secs(15) {
+            if let Some(e) = engine.as_mut() { e.release(); }
+            faces = db::FaceIndex::default();
+        }
+        if ai_waiting {
             ai::THREADS.store(threads, Ordering::Relaxed);
             if engine.is_none() && ai_retry.elapsed() > Duration::from_secs(120) {
                 match ai::Engine::new(&state.assets) {
@@ -1094,12 +1152,14 @@ fn inner(state: &Arc<State>) -> Result<()> {
             }
             if let Some(e) = engine.as_mut() {
                 let mut current = String::new();
-                let r = ai::next(&c, e, &state.assets, &cfg, &mut |h, p| {
+                let mut decoded = None;
+                let r = ai::next(&c, e, &state.assets, &cfg, &mut decoded, &mut faces, &mut |h, p| {
                     current = p.to_string();
                     state.status("AI tagging", p, g.cpu, g.mem);
                     state.progress.lock().unwrap().start("ai", p, h);
                 })?;
                 if let Some((h, outcome)) = r {
+                    let success = outcome.is_ok();
                     state
                         .progress
                         .lock()
@@ -1108,19 +1168,44 @@ fn inner(state: &Arc<State>) -> Result<()> {
                     last_ai = Instant::now();
                     since_events += 1;
                     state.changed();
-                    if since_events >= 400 {
-                        events::correlate(&c, cfg.event_gap_minutes)?;
-                        since_events = 0;
+                    if success && cfg.read_text && setup[1] && !state.halt() {
+                        if let Some(image) = decoded {
+                            if reader.as_ref().is_some_and(|r| r.plus != setup[2]) {
+                                reader = None;
+                            }
+                            if reader.is_none() && ocr_retry.elapsed() > Duration::from_secs(120) {
+                                match crate::ocr::Reader::new(&state.assets) {
+                                    Ok(r) => reader = Some(r),
+                                    Err(e) => {
+                                        ocr_retry = Instant::now();
+                                        db::error(&c, "<Text reading setup>", &e.to_string());
+                                    }
+                                }
+                            }
+                            if let Some(reader) = reader.as_mut() {
+                                state.status("reading text", &current, g.cpu, g.mem);
+                                crate::ocr::read_decoded(&c, reader, &h, &image)?;
+                                last_ocr = Instant::now();
+                                state.changed();
+                            }
+                        }
                     }
+                    rest(state, began, fast, away.mains);
                     continue;
-                }
-                if last_ai.elapsed() > Duration::from_secs(15) {
-                    e.release();
                 }
             }
         }
         // 4. Text in pictures, once every picture has its tags. One picture per pass, so a
         // new folder or a pause still takes effect right away.
+        // Drain deferred work immediately even if the last pending poll was during tagging.
+        if since_events > 0 || c.query_row("SELECT EXISTS(SELECT 1 FROM event_dirty)", [], |r| r.get::<_,bool>(0))? {
+            events::correlate(&c, cfg.event_gap_minutes)?;
+            since_events = 0;
+            consolidated = false;
+            state.invalidate();
+            waiting.2 = Instant::now() - Duration::from_secs(31);
+            continue;
+        }
         if cfg.read_text && crate::ocr::available(&state.assets) && ai::runtime_present(&state.assets) {
             // The larger models were installed or removed: start again with the right ones.
             if reader.as_ref().is_some_and(|r| r.plus != crate::ocr::plus(&state.assets)) {
@@ -1139,9 +1224,10 @@ fn inner(state: &Arc<State>) -> Result<()> {
             }
             if let Some(r) = reader.as_mut() {
                 state.status("reading text", "", g.cpu, g.mem);
-                if crate::ocr::next(&c, r, &state.assets)?.is_some() {
+                if crate::ocr::next(&c, r, &state.assets, &mut ocr_queue)?.is_some() {
                     last_ocr = Instant::now();
                     state.changed();
+                    rest(state, began, fast, away.mains);
                     continue;
                 }
                 if last_ocr.elapsed() > Duration::from_secs(15) {
@@ -1169,6 +1255,7 @@ fn inner(state: &Arc<State>) -> Result<()> {
                 if crate::speech::next(&c, l, &state.assets)?.is_some() {
                     last_listen = Instant::now();
                     state.changed();
+                    rest(state, began, fast, away.mains);
                     continue;
                 }
                 if last_listen.elapsed() > Duration::from_secs(15) {
@@ -1195,6 +1282,7 @@ fn inner(state: &Arc<State>) -> Result<()> {
                 if crate::describe::next(&c, d, &state.assets)?.is_some() {
                     last_describe = Instant::now();
                     state.changed();
+                    rest(state, began, fast, away.mains);
                     continue;
                 }
                 if last_describe.elapsed() > Duration::from_secs(15) {
@@ -1203,15 +1291,6 @@ fn inner(state: &Arc<State>) -> Result<()> {
             }
         } else {
             describer = None;
-        }
-        if since_events > 0 {
-            events::correlate(&c, cfg.event_gap_minutes)?;
-            since_events = 0;
-            // Faces are grouped one at a time as pictures are analysed, so the result can depend
-            // on the order; once the queue drains, join people that clearly are one person.
-            db::consolidate_people(&c)?;
-            consolidated = true;
-            state.invalidate();
         }
         if !consolidated {
             consolidated = true;
@@ -1238,10 +1317,10 @@ fn inner(state: &Arc<State>) -> Result<()> {
             }
         }
         // While idle, score photos analysed before quality scores existed.
-        {
+        if !quality_done {
             match crate::quality::backfill(&c, &state.data, 40) {
                 Ok(n) if n > 0 => state.invalidate(),
-                Ok(_) => {}
+                Ok(_) => quality_done = true,
                 Err(e) => db::error(&c, "<Photo quality>", &e.to_string()),
             }
         }
@@ -1254,11 +1333,14 @@ fn inner(state: &Arc<State>) -> Result<()> {
             }
         }
         // While idle, check items for hidden content a few seconds at a time, newest first.
-        if cfg.check_hidden && crate::stego::pending(&c) {
+        if hidden_waiting && !crate::stego::pending(&c) {
+            hidden_checked = Some((state.gen(), Instant::now()));
+        } else if hidden_waiting {
             state.status("checking for hidden content", "", g.cpu, g.mem);
             match crate::stego::backfill(&c, &state.assets, Duration::from_secs(3)) {
                 Ok((n, _)) if n > 0 => {
                     state.changed();
+                    rest(state, began, fast, away.mains);
                     continue;
                 }
                 Ok(_) => {}

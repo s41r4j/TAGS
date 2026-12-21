@@ -36,7 +36,8 @@ fn near(a: &Row, b: &Row, gap: i64) -> bool {
     true
 }
 pub fn correlate(c: &Connection, gap_minutes: i64) -> Result<()> {
-    let mut s=c.prepare("SELECT hash,capture_ts,device,lat,lon,event_id,date_source FROM assets WHERE capture_ts>0 AND EXISTS(SELECT 1 FROM locations WHERE hash=assets.hash AND present=1) ORDER BY capture_ts")?;
+    let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+    let mut s=tx.prepare("SELECT hash,capture_ts,device,lat,lon,event_id,date_source FROM assets WHERE capture_ts>0 AND EXISTS(SELECT 1 FROM locations WHERE hash=assets.hash AND present=1) ORDER BY capture_ts")?;
     let rows = s
         .query_map([], |r| {
             Ok(Row {
@@ -51,7 +52,7 @@ pub fn correlate(c: &Connection, gap_minutes: i64) -> Result<()> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     drop(s);
-    let tx = c.unchecked_transaction()?;
+    tx.execute("DELETE FROM event_dirty", [])?;
     let mut used = std::collections::HashSet::new();
     let mut i = 0;
     while i < rows.len() {
@@ -99,31 +100,38 @@ pub fn correlate(c: &Connection, gap_minutes: i64) -> Result<()> {
                     db::refresh(&tx, &r.h)?;
                 }
             }
-            let mut labels=tx.prepare("SELECT t.name,count(DISTINCT t.hash) n FROM tags t JOIN assets a ON a.hash=t.hash WHERE a.event_id=?1 AND t.source='ai' AND t.name IN ('wedding','wedding ceremony','birthday party','Christmas celebration','Diwali celebration','festival','graduation','concert','sports event','family gathering') GROUP BY t.name ORDER BY n DESC LIMIT 1")?;
+            let mut labels=tx.prepare("SELECT t.name,count(DISTINCT t.hash) n FROM tags t JOIN assets a ON a.hash=t.hash WHERE a.event_id=?1 AND a.copies>0 AND t.source='ai' AND t.name IN ('wedding','wedding ceremony','birthday party','Christmas celebration','Diwali celebration','festival','graduation','concert','sports event','family gathering') GROUP BY t.name ORDER BY n DESC LIMIT 1")?;
             use rusqlite::OptionalExtension;
             let label: Option<(String, i64)> = labels
                 .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
             drop(labels);
-            if let Some((label, n)) = label {
-                if n >= 2 {
-                    let label = format!("{} {}", label, crate::media::date_string(chunk[0].t));
-                    for r in chunk {
-                        tx.execute("DELETE FROM tags WHERE hash=?1 AND source='event-inferred' AND name!=?2",params![r.h,label])?;
-                        db::tag(&tx, &r.h, &label, "event-inferred", conf as f32)?;
-                        db::refresh(&tx, &r.h)?;
-                    }
+            let expected = label.filter(|(_, n)| *n >= 2)
+                .map(|(label, _)| format!("{} {}", label, crate::media::date_string(chunk[0].t)));
+            for r in chunk {
+                let removed = tx.prepare_cached("DELETE FROM tags WHERE hash=?1 AND source='event-inferred' AND name IS NOT ?2")?
+                    .execute(params![r.h, expected])?;
+                let added = if let Some(label) = &expected {
+                    tx.prepare_cached("INSERT INTO tags(hash,name,source,confidence) SELECT ?1,?2,'event-inferred',?3 WHERE NOT EXISTS(SELECT 1 FROM rejected_tags WHERE hash=?1 AND name=?2)
+                        ON CONFLICT(hash,name,source) DO UPDATE SET confidence=excluded.confidence WHERE confidence!=excluded.confidence")?
+                        .execute(params![r.h, label, conf])?
+                } else { 0 };
+                if removed + added > 0 {
+                    db::refresh(&tx, &r.h)?;
                 }
             }
         } else if let Some(old) = chunk[0].old {
             let name: String = tx
                 .query_row("SELECT name FROM events WHERE id=?1", [old], |r| r.get(0))
                 .unwrap_or_default();
+            let removed = tx.execute("DELETE FROM tags WHERE hash=?1 AND source='event-inferred'", [&chunk[0].h])?;
             if name.is_empty() {
                 tx.execute(
                     "UPDATE assets SET event_id=NULL WHERE hash=?1",
                     [&chunk[0].h],
                 )?;
+            }
+            if removed > 0 || name.is_empty() {
                 db::refresh(&tx, &chunk[0].h)?;
             }
         }

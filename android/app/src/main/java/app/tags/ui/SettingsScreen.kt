@@ -1,5 +1,8 @@
 package app.tags.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import app.tags.CompactUpdate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -58,6 +61,22 @@ fun SettingsScreen(model: Model, onBack: () -> Unit, onShowFlagged: () -> Unit =
     var confirmReset by remember { mutableStateOf(false) }
     var licences by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    var preparing by remember { mutableStateOf(false) }
+    var updateNote by remember { mutableStateOf("Choose a .tagsupdate file for this edition from Downloads.") }
+    val pickUpdate = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !preparing) scope.launch {
+            preparing = true
+            updateNote = withContext(Dispatchers.IO) {
+                try {
+                    val file = CompactUpdate.prepare(ctx, uri)
+                    "Open $file in Downloads to finish installing."
+                } catch (_: Exception) {
+                    "Could not prepare this update. Check free space or download the newer APK directly."
+                }
+            }
+            preparing = false
+        }
+    }
     val st = model.stats
     Column(Modifier.fillMaxSize()) {
         TopBar("Settings", onBack = onBack)
@@ -129,6 +148,9 @@ fun SettingsScreen(model: Model, onBack: () -> Unit, onShowFlagged: () -> Unit =
             SectionTitle("About")
             Group {
                 Line("Version", BuildConfig.VERSION_NAME)
+                Action("Prepare compact update", if (preparing) "Checking and rebuilding the APK…" else updateNote) {
+                    if (!preparing) pickUpdate.launch(arrayOf("*/*"))
+                }
                 Action("Models and licences") { licences = true }
                 Text(
                     "Tags for Android runs the same models as Tags for Mac, Windows and Linux: SigLIP 2 for tags, scenes" +
@@ -150,7 +172,7 @@ fun SettingsScreen(model: Model, onBack: () -> Unit, onShowFlagged: () -> Unit =
                     confirmReset = false
                     scope.launch {
                         IndexWorker.stop(ctx)
-                        withContext(Dispatchers.IO) { TagsApp.get(ctx).db.reset() }
+                        withContext(Dispatchers.IO) { Indexer.reset(TagsApp.get(ctx)) }
                         model.edited()
                         IndexWorker.start(ctx, replace = true)
                     }

@@ -68,11 +68,41 @@ pub fn on_mains() -> bool {
     true
 }
 
+/// Whether the system reports thermal pressure (macOS: "moderate" or higher, when it starts
+/// slowing the chip down). Other systems don't report it, so there only the rests apply.
+pub fn hot() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn notify_register_check(name: *const libc::c_char, token: *mut libc::c_int) -> u32;
+            fn notify_get_state(token: libc::c_int, state: *mut u64) -> u32;
+        }
+        static TOKEN: std::sync::OnceLock<Option<libc::c_int>> = std::sync::OnceLock::new();
+        let token = TOKEN.get_or_init(|| {
+            let mut t = 0;
+            (unsafe { notify_register_check(c"com.apple.system.thermalpressurelevel".as_ptr(), &mut t) } == 0).then_some(t)
+        });
+        let mut level = 0u64;
+        return token.is_some_and(|t| unsafe { notify_get_state(t, &mut level) } == 0 && level > 0);
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// How long to rest after a piece of background work: as long as it took, three times that on
+/// battery, and not at all while nobody is at the computer and it's on mains power.
+pub fn rest_for(work: Duration, fast: bool, mains: bool) -> Duration {
+    if fast {
+        return Duration::ZERO;
+    }
+    (work * if mains { 1 } else { 3 }).min(Duration::from_secs(30))
+}
+
 /// Decides, at most every few seconds, whether indexing may go faster.
 pub struct Away {
     checked: Instant,
     power_checked: Instant,
-    mains: bool,
+    pub mains: bool,
     /// Where input can't be read (Linux): since when other programs have been nearly idle.
     quiet_since: Option<Instant>,
     pub away: bool,
@@ -110,5 +140,19 @@ impl Away {
         };
         self.away = idle && self.mains;
         self.away
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn background_work_rests_unless_away_on_mains() {
+        let s = Duration::from_secs;
+        assert_eq!(rest_for(s(2), false, true), s(2));
+        assert_eq!(rest_for(s(2), false, false), s(6));
+        assert_eq!(rest_for(s(2), true, true), Duration::ZERO);
+        assert_eq!(rest_for(s(600), false, true), s(30));
+        hot(); // must not crash where the system has no such report
     }
 }

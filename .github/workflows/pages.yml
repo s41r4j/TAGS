@@ -6,6 +6,10 @@ on:
     branches: [main]
     paths: ["site/**", "CHANGELOG.md", "scripts/build_changelog.py", ".github/workflows/pages.yml"]
   workflow_dispatch:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
 permissions:
   contents: read
   pages: write
@@ -21,9 +25,28 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node scripts/compact_web_test.mjs
       - uses: actions/configure-pages@v6
       # The Changelog page shows only released versions of CHANGELOG.md.
       - run: python3 scripts/build_changelog.py
+      - name: Mirror only the latest compact updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          mirror="site/updates/$tag"
+          mkdir -p "$mirror"
+          gh release download "$tag" -p 'compact-Tags-*' -p '*.tagsupdate' -p SHA256SUMS.txt -D "$mirror"
+          cd "$mirror"
+          if ! grep -Eq '  (compact-Tags-|Tags-.*[.]tagsupdate$)' SHA256SUMS.txt; then exit 0; fi
+          sha256sum --ignore-missing -c SHA256SUMS.txt
+          for f in compact-Tags-* *.tagsupdate; do
+            [ ! -f "$f" ] || grep -Fq "  $f" SHA256SUMS.txt
+          done
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

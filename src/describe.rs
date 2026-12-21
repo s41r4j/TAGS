@@ -172,19 +172,25 @@ impl Describer {
 pub fn next(c: &Connection, d: &mut Describer, assets: &Path) -> Result<Option<String>> {
     let h: Option<String> = c
         .query_row(
-            "SELECT hash FROM assets WHERE kind='image' AND copies>0 AND ai_state='done' AND described<?1
+            "SELECT hash FROM assets WHERE kind='image' AND copies>0 AND ai_state='done' AND described<?1 AND NOT EXISTS(SELECT 1 FROM stage_retry r WHERE r.hash=assets.hash AND r.stage='describe' AND r.due>unixepoch())
              ORDER BY capture_ts DESC LIMIT 1",
             [VERSION],
             |r| r.get(0),
         )
         .optional()?;
     let Some(h) = h else { return Ok(None) };
-    // A picture that can't be read keeps whatever caption it had and isn't tried again.
-    let text = crate::db::best_path(c, &h)
+    let text = match crate::db::best_path(c, &h)
         .and_then(|p| crate::media::read_image(Path::new(&p), assets))
         .and_then(|im| d.describe(&crate::ai::working_copy(&im)))
-        .unwrap_or_default();
+    {
+        Ok(value) => value,
+        Err(e) => {
+            crate::db::defer(c, &h, "describe", &e)?;
+            return Ok(Some(h));
+        }
+    };
     let tx = c.unchecked_transaction()?;
+    tx.execute("DELETE FROM stage_retry WHERE hash=?1 AND stage='describe'", [&h])?;
     if !text.is_empty() {
         tx.execute("UPDATE assets SET caption=?1 WHERE hash=?2", params![text, h])?;
     }
@@ -198,14 +204,14 @@ pub fn next(c: &Connection, d: &mut Describer, assets: &Path) -> Result<Option<S
 /// Photos still to describe.
 pub fn left(c: &Connection) -> Result<i64> {
     Ok(c.query_row(
-        "SELECT count(*) FROM assets WHERE kind='image' AND copies>0 AND ai_state='done' AND described<?1",
+        "SELECT count(*) FROM assets WHERE kind='image' AND copies>0 AND ai_state='done' AND described<?1 AND NOT EXISTS(SELECT 1 FROM stage_retry r WHERE r.hash=assets.hash AND r.stage='describe' AND r.due>unixepoch())",
         [VERSION],
         |r| r.get(0),
     )?)
 }
 pub fn pending(c: &Connection) -> Result<bool> {
     Ok(c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM assets WHERE kind='image' AND copies>0 AND ai_state='done' AND described<?1)",
+        "SELECT EXISTS(SELECT 1 FROM assets WHERE kind='image' AND copies>0 AND ai_state='done' AND described<?1 AND NOT EXISTS(SELECT 1 FROM stage_retry r WHERE r.hash=assets.hash AND r.stage='describe' AND r.due>unixepoch()))",
         [VERSION],
         |r| r.get(0),
     )?)

@@ -1093,8 +1093,7 @@ mod editor_tests {
         let h = format!("{:064x}", 7);
         db::insert_asset(&c, &h, &Meta { kind: "image".into(), size: original.len() as u64, width: 40, height: 30, ..Default::default() }).unwrap();
         db::link(&c, &path.to_string_lossy(), &h, 1, 1, &photos.to_string_lossy(), 1).unwrap();
-        let mut cfg = Config::default();
-        cfg.roots = vec![photos.clone()];
+        let cfg = Config { roots: vec![photos.clone()], ..Default::default() };
         let st = State::new(data.clone(), Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"), cfg);
         let json = |r: Resp| -> Value {
             assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));

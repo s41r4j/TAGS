@@ -258,7 +258,7 @@ fn fetch(assets: &Path, p: &Pack) -> Result<()> {
             before += f.bytes;
             continue;
         }
-        crate::net::download(f.url, &dir().join(f.name), Some(f.sha256), |done, _| {
+        crate::net::download(f.url, &dir().join(f.name), f.bytes, f.sha256, |done, _| {
             with(|j| {
                 j.done = before + done;
                 !j.cancel
@@ -284,7 +284,8 @@ pub fn remove(id: &str) -> Result<()> {
         return Err(anyhow!("It's still downloading"));
     }
     for f in p.files {
-        for q in [dir().join(f.name), dir().join(format!("{}.part", f.name))] {
+        for q in [dir().join(f.name), dir().join(format!("{}.part", f.name)), dir().join(format!("{}.part.merge", f.name))]
+            .into_iter().chain((0..4).map(|i| dir().join(format!("{}.part.{}.{i}", f.name, f.bytes)))) {
             if q.is_file() {
                 std::fs::remove_file(q)?;
             }

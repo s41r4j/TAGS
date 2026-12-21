@@ -66,6 +66,8 @@ object Ort {
 
     fun floats(t: Any): FloatArray {
         val b = (t as OnnxTensor).floatBuffer
+        // Already a copy on the heap: a second one would double what big outputs take.
+        if (b.hasArray() && b.arrayOffset() == 0 && b.array().size == b.remaining()) return b.array()
         val out = FloatArray(b.remaining())
         b.get(out)
         return out

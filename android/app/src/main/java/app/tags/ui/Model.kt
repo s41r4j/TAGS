@@ -5,6 +5,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.tags.hidden.Stego
 import androidx.lifecycle.viewModelScope
 import app.tags.TagsApp
@@ -18,6 +21,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -66,19 +70,44 @@ class Model(app: Application) : AndroidViewModel(app) {
     var suggestPeople by mutableStateOf<List<Person>>(emptyList()); private set
     private var searchJob: Job? = null
 
+    private var resultJob: Job? = null
+    private var reloadJob: Job? = null
+    private var stamp = -1L
+
     init {
-        reload()
         viewModelScope.launch {
-            @OptIn(FlowPreview::class)
-            Indexer.changes.debounce(600).collect { reload() }
+            // While the app is in the background, only the worker needs progress updates.
+            ProcessLifecycleOwner.get().lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val initial = Indexer.changes.value
+                reload()
+                @OptIn(FlowPreview::class)
+                Indexer.changes.debounce(600).collect { if (it != initial) reload() }
+            }
         }
     }
 
     fun reload() {
-        viewModelScope.launch {
-            val all = withContext(Dispatchers.IO) { db.library() }
-            library = all
-            sections = withContext(Dispatchers.Default) { months(all) }
+        reloadJob?.cancel()
+        reloadJob = viewModelScope.launch {
+            val (next, ids) = db.since(stamp)
+            if (next != stamp) {
+                val current = library
+                val updated = withContext(Dispatchers.IO) {
+                    val list = if (ids == null) db.library() else {
+                        val changed = ids.toHashSet()
+                        val fresh = db.itemsById(ids)
+                        if (current.filter { it.id in changed }.toSet() == fresh.toSet()) return@withContext null
+                        (current.filterNot { it.id in changed } + fresh)
+                            .sortedWith(compareByDescending<Item> { it.taken }.thenByDescending { it.id })
+                    }
+                    list to months(list)
+                }
+                updated?.let { (all, grouped) ->
+                    library = all
+                    sections = grouped
+                }
+                stamp = next
+            }
             stats = withContext(Dispatchers.IO) { db.stats() }
             people = withContext(Dispatchers.IO) { db.people() }
             explore = withContext(Dispatchers.IO) { explore() }
@@ -118,18 +147,16 @@ class Model(app: Application) : AndroidViewModel(app) {
             "Nature" to "nature", "Sky" to "sky", "Night" to "night time", "Vehicles" to "vehicle",
             "Celebrations" to "celebration", "Art" to "artwork", "Text" to "text",
         )
-        val found = candidates.map { (title, tag) -> Triple(title, tag, db.withTag(tag)) }.toMutableList()
-        val videos = db.videos()
-        found += Triple("Videos", "video", videos)
-        val groups = found.filter { it.third.isNotEmpty() }
-        // A different cover on each card where there is one (a receipt is also a document):
-        // the smallest groups choose first, as they have the fewest to choose from.
+        val groups = (candidates + ("Videos" to "video")).map { (title, tag) ->
+            Triple(title, tag, db.shortcut(tag, candidates.size + 1))
+        }.filter { it.third.first > 0 }
         val used = HashSet<Long>()
         val covers = HashMap<String, Item>()
-        for ((title, _, items) in groups.sortedBy { it.third.size }) {
-            covers[title] = (items.firstOrNull { it.id !in used } ?: items.first()).also { used += it.id }
+        for ((title, _, group) in groups.sortedBy { it.third.first }) {
+            val items = group.second
+            (items.firstOrNull { it.id !in used } ?: items.firstOrNull())?.let { used += it.id; covers[title] = it }
         }
-        val shortcuts = groups.map { (title, tag, items) -> Shortcut(title, tag, items.size, covers.getValue(title)) }
+        val shortcuts = groups.map { (title, tag, group) -> Shortcut(title, tag, group.first, covers[title]) }
         val skip = setOf("people", "person", "screenshot", "document", "food", "pet", "selfie", "text")
         return Explore(
             shortcuts = shortcuts,
@@ -144,6 +171,9 @@ class Model(app: Application) : AndroidViewModel(app) {
         if (q.trim() != query.trim()) meaningChoice = null
         query = q
         searchJob?.cancel()
+        resultJob?.cancel()
+        searchSeq++
+        searching = false
         if (q.isBlank()) {
             results = null; suggestTags = emptyList(); suggestPeople = emptyList()
             return
@@ -159,9 +189,12 @@ class Model(app: Application) : AndroidViewModel(app) {
 
     fun search(q: String, remember: Boolean = true) {
         query = q
+        searchJob?.cancel()
+        resultJob?.cancel()
+        searching = false
         val seq = ++searchSeq
         val choice = meaningChoice
-        viewModelScope.launch {
+        resultJob = viewModelScope.launch {
             if (q.trim().equals("hidden:yes", ignoreCase = true)) {
                 // What the hidden-content check flagged.
                 val flagged = withContext(Dispatchers.IO) { db.flagged(Stego.VERSION) }
@@ -183,7 +216,7 @@ class Model(app: Application) : AndroidViewModel(app) {
                 searching = true
                 val r = runCatching {
                     withContext(Dispatchers.Default) {
-                        val ranked = meaning!!.rank(q, Indexer.changes.value)
+                        val ranked = meaning.rank(q) { !isActive }
                         ranked to db.itemsById(ranked.hits.map { it.id })
                     }
                 }

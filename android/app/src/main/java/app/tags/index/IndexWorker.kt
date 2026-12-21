@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -44,10 +45,15 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         }
 
         /** Index now (or as soon as the conditions allow). */
-        fun start(context: Context, replace: Boolean = false) {
-            val req = OneTimeWorkRequestBuilder<IndexWorker>().setConstraints(constraints(context)).build()
+        fun start(context: Context, replace: Boolean = false, afterCurrent: Boolean = false) {
+            val req = OneTimeWorkRequestBuilder<IndexWorker>().setConstraints(constraints(context))
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 5, TimeUnit.MINUTES).build()
             WorkManager.getInstance(context).enqueueUniqueWork(
-                NAME, if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, req,
+                NAME, when {
+                    replace -> ExistingWorkPolicy.REPLACE
+                    afterCurrent -> ExistingWorkPolicy.APPEND_OR_REPLACE
+                    else -> ExistingWorkPolicy.KEEP
+                }, req,
             )
         }
 
@@ -61,7 +67,8 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             val wm = WorkManager.getInstance(context)
             wm.enqueueUniquePeriodicWork(
                 PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
-                PeriodicWorkRequestBuilder<IndexWorker>(6, TimeUnit.HOURS).setConstraints(constraints(context)).build(),
+                PeriodicWorkRequestBuilder<IndexWorker>(6, TimeUnit.HOURS).setConstraints(constraints(context))
+                .setBackoffCriteria(BackoffPolicy.LINEAR, 5, TimeUnit.MINUTES).build(),
             )
             watch(context)
         }
@@ -137,18 +144,19 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             }
         } catch (_: Throwable) {
         }
-        try {
+        val finished = try {
             Indexer.run(applicationContext) { isStopped }
         } finally {
             notify?.cancel()
         }
-        Result.success()
+        if (finished) Result.success() else Result.retry()
     }
 }
 
 /** Fires when MediaStore changes: starts indexing and waits for the next change. */
 class WatchWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        Indexer.mediaChanged()
         IndexWorker.start(applicationContext)
         IndexWorker.watch(applicationContext)
         return Result.success()

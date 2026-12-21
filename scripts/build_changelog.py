@@ -122,7 +122,7 @@ def page(rels: list[dict]) -> str:
     shell = (SITE / "download.html").read_text()
     top, rest = shell.split('<main id="main">', 1)
     bottom = rest.split("</main>", 1)[1]
-    desc = "What changed in each version of Tags, the private photo library for macOS, Windows and Linux."
+    desc = "What changed in each version of Tags, the private photo library for macOS, Windows, Linux and Android."
     top = re.sub(r"<title>.*?</title>", "<title>Changelog · Tags</title>", top)
     top = re.sub(r'(<meta name="description" content=")[^"]*', rf"\g<1>{desc}", top)
     top = re.sub(r'(<meta property="og:title" content=")[^"]*', r"\g<1>Changelog · Tags", top)
@@ -149,7 +149,7 @@ def page(rels: list[dict]) -> str:
       <div class="wrap">
         <div class="section-head reveal">
           <h1 class="h2">Changelog</h1>
-          <p class="lede">Everything that changed in each version of Tags. From 0.0.3 on, Tags installs new versions by itself, so you get each of these without downloading anything.</p>
+          <p class="lede">Everything that changed in each version of Tags. From 0.0.3 on, Tags installed from the Mac disk image, the Windows installer or the .tar.gz installs new versions by itself. The AppImage and the .deb tell you when one is out; on Android, you download it and install it over the old one.</p>
           <div class="cl-cta"><a class="btn primary small" href="download.html">Download Tags {latest}</a><a class="btn small" href="https://github.com/s41r4j/TAGS/releases" rel="noopener">Releases on GitHub</a></div>
         </div>
         <div class="cl-grid">

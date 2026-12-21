@@ -22,6 +22,25 @@ class Ocr(private val det: OrtSession, private val rec: OrtSession, private val 
         const val MIN_CONF = 0.8f
         const val HEIGHT = 48
         const val MAX_LINES = 600
+        /** Widest batch read at once, in pixels across its lines. Each 8 pixels give 18,710
+         *  numbers: eight 3200-pixel lines together would need 700 MB, this about 120 MB. */
+        const val BATCH_WIDTH = 6400
+
+        /** Lines (narrowest first) in batches of up to eight, fewer when they are wide. */
+        fun batches(order: List<Int>, width: (Int) -> Int): List<List<Int>> {
+            val out = ArrayList<MutableList<Int>>()
+            for (i in order) {
+                val last = out.lastOrNull()
+                if (last != null && last.size < 8 && (last.size + 1) * width(i) <= BATCH_WIDTH) last += i
+                else out += mutableListOf(i)
+            }
+            return out
+        }
+
+        // Separate a percentage from an adjacent word, preserving URL escapes and codes.
+        private val joinedPercent = Regex("(?<=\\d%)(?=[A-Za-z]{2,}\\b)")
+        fun spaced(text: String): String =
+            if ('%' !in text || '/' in text || '@' in text) text else joinedPercent.replace(text, " ")
 
         /** A rotated rectangle's corners: top-left, top-right, bottom-right, bottom-left. */
         class Quad(val p: Array<FloatArray>)
@@ -222,32 +241,36 @@ class Ocr(private val det: OrtSession, private val rec: OrtSession, private val 
     }
 
     /** Text lines in the picture, top to bottom. */
-    fun read(full: Pixels): List<String> {
-        val w = full.w; val h = full.h
+    suspend fun read(preview: Pixels, stop: suspend () -> Boolean, detail: () -> Pixels = { preview }): List<String>? {
+        val w = preview.w; val h = preview.h
         if (w < 8 || h < 8) return emptyList()
         val s = min(LIMIT.toFloat() / max(w, h), 1f)
         fun r32(x: Int) = max(((x * s) / 32f).roundToInt() * 32, 32)
         val nw = r32(w); val nh = r32(h)
-        val sp = Resample.resize(full, nw, nh)
+        val sp = Resample.resize(preview, nw, nh)
         val n = nw * nh
         val x = FloatArray(3 * n)
         val mean = floatArrayOf(0.485f, 0.456f, 0.406f); val std = floatArrayOf(0.229f, 0.224f, 0.225f)
         for (i in 0 until n) {
             val c = sp.argb[i]
-            val bgr = floatArrayOf((c and 0xff) / 255f, ((c shr 8) and 0xff) / 255f, ((c shr 16) and 0xff) / 255f)
-            for (k in 0..2) x[k * n + i] = (bgr[k] - mean[k]) / std[k]
+            x[i] = ((c and 0xff) / 255f - mean[0]) / std[0]
+            x[n + i] = (((c shr 8) and 0xff) / 255f - mean[1]) / std[1]
+            x[2 * n + i] = (((c shr 16) and 0xff) / 255f - mean[2]) / std[2]
         }
         val prob = Ort.tensor(x, 1, 3, nh.toLong(), nw.toLong()).use { t ->
             det.run(mapOf(det.inputNames.first() to t)).use { r -> Ort.floats(r.get(0)) }
         }
-        if (prob.size != n) return emptyList()
-        val sx = w.toFloat() / nw; val sy = h.toFloat() / nh
-        val quads = readingOrder(boxes(prob, nw, nh).onEach { q -> for (p in q.p) { p[0] *= sx; p[1] *= sy } }).take(MAX_LINES)
-        if (quads.isEmpty()) return emptyList()
+        check(prob.size == n) { "Unexpected text detector output" }
+        val detected = boxes(prob, nw, nh)
+        if (detected.isEmpty()) return emptyList()
+        val full = detail()
+        val sx = full.w.toFloat() / nw; val sy = full.h.toFloat() / nh
+        val quads = readingOrder(detected.onEach { q -> for (p in q.p) { p[0] *= sx; p[1] *= sy } }).take(MAX_LINES)
         val crops = quads.map { cut(full, it) }
         val order = crops.indices.filter { crops[it] != null }.sortedBy { crops[it]!!.w }
         val text = arrayOfNulls<String>(crops.size)
-        for (chunk in order.chunked(8)) {
+        for ((batch, chunk) in batches(order) { crops[it]!!.w }.withIndex()) {
+            if (batch > 0 && batch % 3 == 0 && stop()) return null
             val wmax = chunk.maxOf { crops[it]!!.w }
             val plane = HEIGHT * wmax
             val xb = FloatArray(chunk.size * 3 * plane)
@@ -270,7 +293,7 @@ class Ocr(private val det: OrtSession, private val rec: OrtSession, private val 
                     for ((k, i) in chunk.withIndex()) {
                         val (str, conf) = ctc(probs, k * steps * classes, steps, classes, chars)
                         val tt = str.trim()
-                        if (conf >= MIN_CONF && tt.isNotEmpty()) text[i] = tt
+                        if (conf >= MIN_CONF && tt.isNotEmpty()) text[i] = spaced(tt)
                     }
                 }
             }

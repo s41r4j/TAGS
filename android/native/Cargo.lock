@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "tags-stego"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "miniz_oxide",
  "serde",
@@ -210,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "tags-stego-android"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "jni",
  "serde_json",

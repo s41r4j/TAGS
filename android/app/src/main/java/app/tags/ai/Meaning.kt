@@ -130,39 +130,26 @@ class Meaning(private val context: Context, private val db: Db) {
 
     // ------------------------------------------------------------------ the library's vectors
 
-    private class Index(val stamp: Long, val ids: LongArray, val vecs: ByteArray, val inv: FloatArray,
-                        val fItem: IntArray, val fVecs: ByteArray, val fInv: FloatArray)
-
-    @Volatile private var index: Index? = null
-
-    private fun invNorm(v: ByteArray, off: Int): Float {
-        var n = 0
-        for (i in 0 until DIM) { val x = v[off + i].toInt(); n += x * x }
-        return if (n == 0) 0f else 1f / sqrt(n.toFloat())
+    private class Vector(val bytes: ByteArray) {
+        val inv: Float
+        init {
+            var n = 0
+            for (x in bytes) n += x * x
+            inv = if (n == 0) 0f else 1f / sqrt(n.toFloat())
+        }
     }
 
-    private fun index(stamp: Long): Index {
-        index?.takeIf { it.stamp == stamp }?.let { return it }
-        val (items, frames) = db.vectors()
-        val ok = items.filter { it.second.size == DIM }
-        val ids = LongArray(ok.size) { ok[it].first }
-        val vecs = ByteArray(ok.size * DIM)
-        val inv = FloatArray(ok.size)
-        for ((i, e) in ok.withIndex()) {
-            System.arraycopy(e.second, 0, vecs, i * DIM, DIM)
-            inv[i] = invNorm(vecs, i * DIM)
-        }
-        val at = HashMap<Long, Int>()
-        for ((i, id) in ids.withIndex()) at[id] = i
-        val fr = frames.filter { it.second.size == DIM && at.containsKey(it.first) }
-        val fItem = IntArray(fr.size) { at[fr[it].first]!! }
-        val fVecs = ByteArray(fr.size * DIM)
-        val fInv = FloatArray(fr.size)
-        for ((k, f) in fr.withIndex()) {
-            System.arraycopy(f.second, 0, fVecs, k * DIM, DIM)
-            fInv[k] = invNorm(fVecs, k * DIM)
-        }
-        return Index(stamp, ids, vecs, inv, fItem, fVecs, fInv).also { index = it }
+    private val vectors = LinkedHashMap<Long, MutableList<Vector>>()
+    private var stamp = -1L
+
+    private fun updateVectors() {
+        val (next, ids) = db.since(stamp)
+        if (next == stamp) return
+        val (items, frames) = db.vectors(ids)
+        if (ids == null) vectors.clear() else for (id in ids) vectors.remove(id)
+        for ((id, bytes) in items) if (bytes.size == DIM) vectors[id] = mutableListOf(Vector(bytes))
+        for ((id, bytes) in frames) if (bytes.size == DIM) vectors[id]?.add(Vector(bytes))
+        stamp = next
     }
 
     private fun dot(q: ByteArray, v: ByteArray, off: Int): Int {
@@ -173,29 +160,33 @@ class Meaning(private val context: Context, private val db: Db) {
 
     /**
      * Analysed items ranked by how well they match the words, best first, and whether these
-     * are only near matches. `stamp` changes when the library does. A video's score is the
+     * are only near matches. A video's score is the
      * better of its average and its best frame.
      */
-    fun rank(query: String, stamp: Long): Result {
+    @Synchronized
+    fun rank(query: String, cancelled: () -> Boolean = { false }): Result {
+        if (cancelled()) throw kotlinx.coroutines.CancellationException()
         val q = encode(phrase(query))
-        val ix = index(stamp)
+        updateVectors()
         val m = q.fold(0f) { a, b -> max(a, abs(b)) }.coerceAtLeast(1e-9f)
         val qi = ByteArray(DIM) { (q[it] / m * 127f).roundToInt().toByte() }
         val qs = m / 127f
-        val n = ix.ids.size
-        val scores = FloatArray(n) { dot(qi, ix.vecs, it * DIM) * qs * ix.inv[it] }
-        for (k in ix.fItem.indices) {
-            val s = dot(qi, ix.fVecs, k * DIM) * qs * ix.fInv[k]
-            val i = ix.fItem[k]
-            if (s > scores[i]) scores[i] = s
+        val n = vectors.size
+        val scores = FloatArray(n)
+        val ids = LongArray(n)
+        var i = 0
+        for ((id, rows) in vectors) {
+            if (i % 256 == 0 && cancelled()) throw kotlinx.coroutines.CancellationException()
+            ids[i] = id
+            scores[i++] = rows.maxOf { dot(qi, it.bytes, 0) * qs * it.inv }
         }
         val order = (0 until n).filter { scores[it] >= NEAR_COS }.sortedByDescending { scores[it] }
         val near = order.isEmpty() || scores[order[0]] < MIN_COS
         val kept = if (near) order.take(24) else order.filter { scores[it] >= MIN_COS }.take(2000)
         if (android.util.Log.isLoggable(SEARCH_LOG, android.util.Log.DEBUG)) {
-            android.util.Log.d(SEARCH_LOG, "meaning \"$query\": " + kept.take(8).joinToString { "%d %.4f".format(ix.ids[it], scores[it]) })
+            android.util.Log.d(SEARCH_LOG, "meaning \"$query\": " + kept.take(8).joinToString { "%d %.4f".format(ids[it], scores[it]) })
         }
-        return Result(kept.map { Hit(ix.ids[it], scores[it]) }, near)
+        return Result(kept.map { Hit(ids[it], scores[it]) }, near)
     }
 }
 

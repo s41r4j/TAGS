@@ -65,6 +65,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import app.tags.index.IndexWorker
+import app.tags.index.Indexer
+import app.tags.data.Scanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import app.tags.ui.App
 import app.tags.ui.Palette
 import app.tags.ui.TagsTheme
@@ -82,7 +86,8 @@ enum class Access { None, Partial, Full }
 fun access(ctx: android.content.Context): Access {
     fun has(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
     return when {
-        Build.VERSION.SDK_INT >= 33 && has(Manifest.permission.READ_MEDIA_IMAGES) -> Access.Full
+        Build.VERSION.SDK_INT >= 33 && has(Manifest.permission.READ_MEDIA_IMAGES) && has(Manifest.permission.READ_MEDIA_VIDEO) -> Access.Full
+        Build.VERSION.SDK_INT >= 33 && (has(Manifest.permission.READ_MEDIA_IMAGES) || has(Manifest.permission.READ_MEDIA_VIDEO)) -> Access.Partial
         Build.VERSION.SDK_INT < 33 && has(Manifest.permission.READ_EXTERNAL_STORAGE) -> Access.Full
         Build.VERSION.SDK_INT >= 34 && has(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) -> Access.Partial
         else -> Access.None
@@ -103,6 +108,8 @@ fun wanted(): Array<String> = buildList {
 @Composable
 private fun Root() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    var grantRevision by remember { mutableStateOf(0) }
+    var limitedReady by remember { mutableStateOf(false) }
     var granted by remember { mutableStateOf(access(ctx)) }
     val settings = TagsApp.get(ctx).settings
     var asked by remember { mutableStateOf(settings.askedAccess) }
@@ -112,6 +119,8 @@ private fun Root() {
     // Asked after photos, never before: the progress notification while indexing.
     val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        limitedReady = false
+        grantRevision++
         granted = access(ctx)
         asked = true
         settings.askedAccess = true
@@ -127,16 +136,30 @@ private fun Root() {
     }
     // Access can change in system settings while Tags is in the background.
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(owner) {
+    LaunchedEffect(owner, grantRevision) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val now = access(ctx)
-            if (now != granted) granted = now
+            if (now != granted) {
+                limitedReady = false
+                granted = now
+            }
+            // Update visibility even when AI is paused or waiting for the charger.
+            if (now == Access.Partial) {
+                val app = TagsApp.get(ctx)
+                withContext(Dispatchers.IO) { Scanner(app, app.db).scan() }
+                Indexer.changes.value++
+                limitedReady = true
+            }
             blocked = now == Access.None && settings.askedAccess && !needsRationaleOrFirst(ctx)
             if (now != Access.None) {
                 IndexWorker.schedule(ctx)
                 IndexWorker.start(ctx)
             }
         }
+    }
+    if (granted == Access.Partial && !limitedReady) {
+        androidx.compose.material3.CircularProgressIndicator()
+        return
     }
     when (granted) {
         Access.None -> Welcome(asked, blocked) {
@@ -147,7 +170,7 @@ private fun Root() {
                 Modifier.fillMaxWidth().background(Palette.raised).statusBarsPadding().clickable { launcher.launch(wanted()) }.padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Tags can see only the photos you picked. Tap to allow all, so search covers everything.", style = MaterialTheme.typography.bodySmall, color = Palette.text)
+                Text("Tags has limited access to your photos and videos. Tap to allow all, so search covers everything.", style = MaterialTheme.typography.bodySmall, color = Palette.text)
             }
             // The banner already sits below the status bar: don't pad the app for it again.
             Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.statusBars)) { App() }

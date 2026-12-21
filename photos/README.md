@@ -1,5 +1,11 @@
 # Tags for Android: checked
 
+## Build 5 comparison
+
+Android 13 on an ARM64 emulator and the Rust desktop release on macOS each passed 101 of 101 known-answer checks on the same 113 files. One intentionally truncated JPEG failed analysis as expected. Among the remaining 112 files, face counts agreed on all 112, AI tags differed on six and normalized OCR output differed on six. Android also passed all 55 search checks. The [comparison report](results/index_parity.json) lists the differences. Model checks used the emulator fixture runner without scheduled rests. The normal worker was separately checked with a simulated light thermal warning and scheduled a retry. These results do not measure temperature or battery use on a physical phone.
+
+## Earlier checks
+
 The Android app (0.0.5, full APK) was checked feature by feature on an Android 14 emulator, then
 again on an Android 10 emulator (the oldest Android it supports), both arm64, on 16 December
 2026, and on Android 11 and 13 emulators on 17 December. The library had the 76 website demo photos, the 10 demo faces and the 27 pictures and

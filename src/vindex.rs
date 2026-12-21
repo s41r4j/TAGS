@@ -4,22 +4,20 @@
 //! Each analysed item has one SigLIP 2 vector (768 numbers, stored as int8), and each analysed
 //! video also one per frame the AI looked at. Comparing a query with 100,000 of them is a few
 //! tens of milliseconds of integer arithmetic; reading them from SQLite every time took 200 ms.
-//! The index is rebuilt when the library has changed and it is more than a few seconds old, so
-//! a busy indexer doesn't rebuild it on every request.
+//! Append freshly analysed vectors in place when there are no concurrent readers.
+//! Replacements, removals and reappearing files require a fresh snapshot.
 use crate::{fingerprint, worker::State};
 use anyhow::Result;
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::{
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
+#[cfg(test)]
+use std::time::Instant;
 
 pub const DIM: usize = 768;
 
 pub struct Index {
     gen: u64,
-    built: Instant,
     pub hashes: Vec<String>,
     pub video: Vec<bool>,
     /// Perceptual hash of the picture (images) or of each sampled frame (videos).
@@ -33,7 +31,6 @@ pub struct Index {
     f_inv: Vec<f32>,
 }
 
-static INDEX: Mutex<Option<Arc<Index>>> = Mutex::new(None);
 
 fn hex64(s: &str) -> Option<u64> {
     (s.len() == 16).then(|| u64::from_str_radix(s, 16).ok()).flatten()
@@ -49,10 +46,9 @@ fn inv_norm(v: &[i8]) -> f32 {
 }
 
 impl Index {
-    fn build(c: &Connection, gen: u64) -> Result<Self> {
+    fn build(c: &Connection, gen: u64, since: Option<u64>) -> Result<Self> {
         let mut ix = Index {
             gen,
-            built: Instant::now(),
             hashes: vec![],
             video: vec![],
             phash: vec![],
@@ -63,10 +59,11 @@ impl Index {
             f_vecs: vec![],
             f_inv: vec![],
         };
-        let mut s = c.prepare(
+        let filter = since.map(|seq| format!(" AND hash IN (SELECT hash FROM vector_changes WHERE seq>{seq})")).unwrap_or_default();
+        let mut s = c.prepare(&format!(
             "SELECT hash, kind, COALESCE(phash,''), COALESCE(frame_hashes,'[]'), embedding FROM assets
-             WHERE copies>0 AND ai_state='done' AND length(embedding)=768",
-        )?;
+             WHERE copies>0 AND ai_state='done' AND length(embedding)=768{filter}",
+        ))?;
         let mut rows = s.query([])?;
         let mut at = std::collections::HashMap::new();
         while let Some(r) = rows.next()? {
@@ -89,7 +86,7 @@ impl Index {
             ix.phash.push(hashes);
         }
         drop(rows);
-        let mut s = c.prepare("SELECT hash, t, embedding FROM frame_vecs WHERE length(embedding)=768")?;
+        let mut s = c.prepare(&format!("SELECT hash, t, embedding FROM frame_vecs WHERE length(embedding)=768{filter}"))?;
         let mut rows = s.query([])?;
         while let Some(r) = rows.next()? {
             let Some(&i) = at.get(&r.get::<_, String>(0)?) else { continue };
@@ -204,20 +201,43 @@ fn dot(a: &[i8], b: &[i8]) -> i32 {
     s
 }
 
-/// The current index: built on first use, rebuilt when the library changed and the copy in
-/// memory is more than 10 seconds old.
+/// Read both item and frame vectors from a single SQLite snapshot.
 pub fn get(st: &State, c: &Connection) -> Result<Arc<Index>> {
-    let gen = st.generation.load(std::sync::atomic::Ordering::Relaxed);
-    if let Some(ix) = INDEX.lock().unwrap().as_ref() {
-        if ix.gen == gen || ix.built.elapsed() < Duration::from_secs(10) {
-            return Ok(ix.clone());
+    let mut slot = st.vectors.lock().unwrap();
+    let snapshot = c.is_autocommit().then(|| c.unchecked_transaction()).transpose()?;
+    let gen: u64 = c
+        .prepare_cached("SELECT coalesce(max(seq),0) FROM vector_changes")?
+        .query_row([], |r| r.get(0))?;
+    if let Some(index) = slot.as_mut() {
+        if index.gen == gen {
+            return Ok(index.clone());
+        }
+        if let Some(ix) = Arc::get_mut(index) {
+            let rebuild: bool = c
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM vector_changes WHERE seq>?1 AND rebuild)")?
+                .query_row([ix.gen], |r| r.get(0))?;
+            if !rebuild && gen > ix.gen {
+                let delta = Index::build(c, gen, Some(ix.gen))?;
+                let offset = ix.len() as u32;
+                ix.hashes.extend(delta.hashes);
+                ix.video.extend(delta.video);
+                ix.phash.extend(delta.phash);
+                ix.vecs.extend(delta.vecs);
+                ix.inv.extend(delta.inv);
+                ix.f_item.extend(delta.f_item.into_iter().map(|i| i + offset));
+                ix.f_vecs.extend(delta.f_vecs);
+                ix.f_time.extend(delta.f_time);
+                ix.f_inv.extend(delta.f_inv);
+                ix.gen = gen;
+                return Ok(index.clone());
+            }
         }
     }
-    let ix = Arc::new(Index::build(c, gen)?);
-    *INDEX.lock().unwrap() = Some(ix.clone());
+    let ix = Arc::new(Index::build(c, gen, None)?);
+    drop(snapshot);
+    *slot = Some(ix.clone());
     Ok(ix)
 }
-
 
 /// Store a video's per-frame vectors (replacing earlier ones).
 pub fn save_frames(c: &Connection, h: &str, frames: &[(f64, Vec<f32>)]) -> Result<()> {
@@ -266,7 +286,6 @@ mod tests {
         let inv = (0..n).map(|i| inv_norm(&vecs[i * 768..i * 768 + 768])).collect();
         let ix = Index {
             gen: 0,
-            built: Instant::now(),
             hashes: (0..n).map(|i| format!("{i:064x}")).collect(),
             video: vec![false; n],
             phash: (0..n).map(|_| vec![rnd() as u64 | ((rnd() as u64) << 32)]).collect(),

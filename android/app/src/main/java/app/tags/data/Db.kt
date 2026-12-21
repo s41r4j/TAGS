@@ -42,7 +42,7 @@ data class TagCount(val name: String, val count: Int, val cover: Item?)
 data class Stats(val total: Int, val analysed: Int, val toRead: Int, val read: Int, val people: Int)
 
 /** The library index: one SQLite file in the app's private storage. */
-class Db(context: Context) : SQLiteOpenHelper(context, "tags.db", null, 3) {
+class Db(context: Context) : SQLiteOpenHelper(context, "tags.db", null, 6) {
 
     init {
         setWriteAheadLoggingEnabled(true)
@@ -66,8 +66,19 @@ class Db(context: Context) : SQLiteOpenHelper(context, "tags.db", null, 3) {
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 5) db.execSQL(OCR_QUEUE)
         if (oldVersion < 2) for (s in FRAMES.split(";").map { it.trim() }.filter { it.isNotEmpty() }) db.execSQL(s)
         if (oldVersion < 3) db.execSQL(HIDDEN)
+        if (oldVersion < 4) {
+            db.execSQL(VISIBLE)
+            db.execSQL("ALTER TABLE items ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0")
+            // Older resets could leave verdicts attached to reused IDs.
+            db.execSQL("DELETE FROM hidden")
+            // Earlier OCR treated errors as successful empty reads. Recheck those once.
+            db.execSQL("UPDATE items SET ocr_v=0 WHERE id IN (SELECT item FROM ocr WHERE text='')")
+        }
+        // Filled in by the next scan; until then nothing is known to be on a mounted volume.
+        if (oldVersion < 6) db.execSQL("ALTER TABLE items ADD COLUMN volume TEXT NOT NULL DEFAULT ''")
     }
 
     val r: SQLiteDatabase get() = readableDatabase
@@ -89,6 +100,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "tags.db", null, 3) {
         const val PENDING = 0
         const val DONE = 1
         const val FAILED = 2
+        private const val OCR_QUEUE = "CREATE INDEX IF NOT EXISTS items_ocr ON items(ocr_v,taken DESC,id DESC) WHERE video=0 AND ai!=0"
 
         /** Each analysed video frame's own picture vector (the item's is their average), so
          *  search by meaning finds the moment that shows what was asked for. `t` in seconds. */
@@ -99,6 +111,9 @@ CREATE INDEX IF NOT EXISTS frames_item ON frames(item)
 
         /** The hidden-content check's result for each item, by the detector's version (`v`). */
         private const val HIDDEN = "CREATE TABLE IF NOT EXISTS hidden(item INTEGER PRIMARY KEY, likelihood REAL NOT NULL, verdict TEXT NOT NULL, v INTEGER NOT NULL)"
+
+        // The legacy seen column defaults to zero. Only -1 means outside the current grant.
+        private const val VISIBLE = "CREATE VIEW visible_items AS SELECT * FROM items WHERE seen=0"
 
         private val SCHEMA = """
 CREATE TABLE items(
@@ -115,6 +130,8 @@ CREATE TABLE items(
   taken INTEGER NOT NULL DEFAULT 0,
   modified INTEGER NOT NULL DEFAULT 0,
   seen INTEGER NOT NULL DEFAULT 0,
+  retry_at INTEGER NOT NULL DEFAULT 0,
+  volume TEXT NOT NULL DEFAULT '',
   lat REAL, lon REAL,
   ai INTEGER NOT NULL DEFAULT 0,
   ai_v INTEGER NOT NULL DEFAULT 0,
@@ -125,6 +142,7 @@ CREATE TABLE items(
 );
 CREATE INDEX items_taken ON items(taken DESC, id DESC);
 CREATE INDEX items_ai ON items(ai, taken);
+$OCR_QUEUE;
 CREATE TABLE tags(item INTEGER NOT NULL, name TEXT NOT NULL, source TEXT NOT NULL, conf REAL NOT NULL DEFAULT 1, PRIMARY KEY(item, name, source));
 CREATE INDEX tags_name ON tags(name, item);
 CREATE TABLE rejected(item INTEGER NOT NULL, name TEXT NOT NULL, PRIMARY KEY(item, name));
@@ -136,6 +154,7 @@ CREATE INDEX faces_person ON faces(person);
 CREATE TABLE not_same(a INTEGER NOT NULL, b INTEGER NOT NULL, PRIMARY KEY(a, b));
 CREATE TABLE searches(q TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE VIRTUAL TABLE fts USING fts4(content, tokenize=unicode61, prefix="2,3");
+$VISIBLE;
 $FRAMES;
 $HIDDEN
 """
@@ -157,17 +176,48 @@ $HIDDEN
     fun items(where: String = "1", args: Array<String> = emptyArray(), limit: Int = -1): List<Item> {
         val out = ArrayList<Item>()
         r.rawQuery(
-            "SELECT $ITEM_COLS FROM items i WHERE $where ORDER BY i.taken DESC, i.id DESC" + (if (limit > 0) " LIMIT $limit" else ""),
+            "SELECT $ITEM_COLS FROM visible_items i WHERE $where ORDER BY i.taken DESC, i.id DESC" + (if (limit > 0) " LIMIT $limit" else ""),
             args,
         ).use { c -> while (c.moveToNext()) out += item(c) }
         return out
+    }
+
+    private val revisions = ArrayDeque<Long>()
+    private var revision = 0L
+
+    @Synchronized fun itemChanged(id: Long) {
+        revision++
+        revisions.addLast(id)
+        if (revisions.size > 1024) revisions.removeFirst()
+    }
+
+    @Synchronized fun invalidateLibrary() {
+        revision++
+        revisions.clear()
+        peopleChanged()
+    }
+
+    @Synchronized fun since(stamp: Long): Pair<Long, List<Long>?> {
+        val count = revision - stamp
+        return revision to if (stamp < 0 || count !in 0L..revisions.size.toLong()) null
+            else revisions.takeLast(count.toInt()).distinct()
+    }
+
+    fun needsOcr(id: Long, version: Int): Boolean =
+        r.rawQuery("SELECT 1 FROM visible_items WHERE id=$id AND ocr_v>=0 AND ocr_v<$version", null).use { it.moveToFirst() }
+
+    fun shortcut(tag: String, limit: Int): Pair<Int, List<Item>> {
+        val where = if (tag == "video") "i.video=1" else "i.id IN (SELECT item FROM tags WHERE name=?)"
+        val args = if (tag == "video") emptyArray() else arrayOf(tag)
+        val count = r.rawQuery("SELECT count(*) FROM visible_items i WHERE $where", args).use { it.moveToFirst(); it.getInt(0) }
+        return count to if (count == 0) emptyList() else items(where, args, limit)
     }
 
     fun library(): List<Item> = items()
 
     /** When and where the item at this URI was taken, as the library knows it (ms, lat, lon). */
     fun whenWhere(uri: String): Triple<Long?, Double?, Double?> =
-        r.rawQuery("SELECT taken, lat, lon FROM items WHERE uri=?", arrayOf(uri)).use { c ->
+        r.rawQuery("SELECT taken, lat, lon FROM visible_items WHERE uri=?", arrayOf(uri)).use { c ->
             if (!c.moveToFirst()) Triple(null, null, null)
             else Triple(if (c.isNull(0)) null else c.getLong(0), if (c.isNull(1)) null else c.getDouble(1), if (c.isNull(2)) null else c.getDouble(2))
         }
@@ -175,7 +225,7 @@ $HIDDEN
     fun stats(): Stats {
         r.rawQuery(
             """SELECT count(*), sum(ai!=0), sum(video=0 AND ai!=0), sum(video=0 AND ocr_v>0),
-               (SELECT count(*) FROM people p WHERE EXISTS(SELECT 1 FROM faces f WHERE f.person=p.id)) FROM items""",
+               (SELECT count(*) FROM people p WHERE EXISTS(SELECT 1 FROM faces f WHERE f.person=p.id AND f.item IN (SELECT id FROM visible_items))) FROM visible_items""",
             null,
         ).use { c ->
             c.moveToFirst()
@@ -185,7 +235,7 @@ $HIDDEN
 
     fun detail(id: Long): Detail? {
         r.rawQuery(
-            "SELECT $ITEM_COLS, i.name, i.folder, i.mime, i.size, i.ai, i.error FROM items i WHERE i.id=?",
+            "SELECT $ITEM_COLS, i.name, i.folder, i.mime, i.size, i.ai, i.error FROM visible_items i WHERE i.id=?",
             arrayOf(id.toString()),
         ).use { c ->
             if (!c.moveToFirst()) return null
@@ -218,14 +268,32 @@ $HIDDEN
 
     // ---------------------------------------------------------------- scanning
 
-    data class Known(val id: Long, val modified: Long, val size: Long)
+    data class Known(val id: Long, val modified: Long, val size: Long, val visible: Boolean, val volume: String)
 
     fun known(): HashMap<String, Known> {
         val m = HashMap<String, Known>()
-        r.rawQuery("SELECT uri, id, modified, size FROM items", null).use { c ->
-            while (c.moveToNext()) m[c.getString(0)] = Known(c.getLong(1), c.getLong(2), c.getLong(3))
+        r.rawQuery("SELECT uri, id, modified, size, seen, volume FROM items", null).use { c ->
+            while (c.moveToNext()) m[c.getString(0)] = Known(c.getLong(1), c.getLong(2), c.getLong(3), c.getInt(4) == 0, c.getString(5))
         }
         return m
+    }
+
+    /** Records which storage volume each item is on, for items indexed before that was kept. */
+    fun setVolume(ids: List<Long>, volume: String) {
+        tx { d ->
+            for (chunk in ids.chunked(500)) {
+                d.execSQL("UPDATE items SET volume=? WHERE id IN (${chunk.joinToString(",")})", arrayOf(volume))
+            }
+        }
+    }
+
+    fun setVisible(ids: List<Long>, visible: Boolean) {
+        if (ids.isEmpty()) return
+        tx { d ->
+            for (chunk in ids.chunked(500)) {
+                d.execSQL("UPDATE items SET seen=? WHERE id IN (${chunk.joinToString(",")})", arrayOf(if (visible) 0 else -1))
+            }
+        }
     }
 
     fun forget(ids: Collection<Long>) {
@@ -251,20 +319,23 @@ $HIDDEN
     class Pending(val id: Long, val uri: String, val video: Boolean, val duration: Long, val width: Int, val height: Int, val taken: Long, val mime: String)
 
     fun pendingAi(limit: Int): List<Pending> = pending("ai=0", limit)
-    fun pendingOcr(version: Int, limit: Int): List<Pending> = pending("video=0 AND ai!=0 AND ocr_v<$version", limit)
+    fun pendingOcr(version: Int, limit: Int): List<Pending> {
+        val state = if (version == 1) "ocr_v=0" else "ocr_v>=0 AND ocr_v<$version"
+        return pending("video=0 AND ai!=0 AND $state", limit)
+    }
 
     private fun pending(where: String, limit: Int): List<Pending> {
         val out = ArrayList<Pending>()
-        r.rawQuery("SELECT id, uri, video, duration, width, height, taken, mime FROM items WHERE $where ORDER BY taken DESC, id DESC LIMIT $limit", null).use { c ->
+        r.rawQuery("SELECT id, uri, video, duration, width, height, taken, mime FROM visible_items WHERE $where ORDER BY taken DESC, id DESC LIMIT $limit", null).use { c ->
             while (c.moveToNext()) out += Pending(c.getLong(0), c.getString(1), c.getInt(2) == 1, c.getLong(3), c.getInt(4), c.getInt(5), c.getLong(6), c.getString(7))
         }
         return out
     }
 
-    fun countAi(): Int = r.rawQuery("SELECT count(*) FROM items WHERE ai=0", null).use { it.moveToFirst(); it.getInt(0) }
+    fun countAi(): Int = r.rawQuery("SELECT count(*) FROM visible_items WHERE ai=0", null).use { it.moveToFirst(); it.getInt(0) }
     /** Items the hidden-content check (detector version `v`) hasn't read yet, newest first. */
     fun pendingHidden(v: Int, limit: Int): List<Pending> = pending("id NOT IN (SELECT item FROM hidden WHERE v=$v)", limit)
-    fun countHidden(v: Int): Int = r.rawQuery("SELECT count(*) FROM items WHERE id NOT IN (SELECT item FROM hidden WHERE v=$v)", null).use { it.moveToFirst(); it.getInt(0) }
+    fun countHidden(v: Int): Int = r.rawQuery("SELECT count(*) FROM visible_items WHERE id NOT IN (SELECT item FROM hidden WHERE v=$v)", null).use { it.moveToFirst(); it.getInt(0) }
 
     fun saveHidden(id: Long, likelihood: Double, verdict: String, v: Int) {
         w.execSQL("INSERT OR REPLACE INTO hidden(item, likelihood, verdict, v) VALUES (?, ?, ?, ?)", arrayOf<Any?>(id, likelihood, verdict.take(200), v))
@@ -272,16 +343,28 @@ $HIDDEN
 
     /** Checked and flagged (likelihood at least 0.5), of the items still in the library. */
     fun hiddenCounts(v: Int): Pair<Int, Int> =
-        r.rawQuery("SELECT count(*), COALESCE(sum(likelihood >= 0.5), 0) FROM hidden WHERE v=$v AND item IN (SELECT id FROM items)", null)
+        r.rawQuery("SELECT count(*), COALESCE(sum(likelihood >= 0.5), 0) FROM hidden WHERE v=$v AND item IN (SELECT id FROM visible_items)", null)
             .use { it.moveToFirst(); it.getInt(0) to it.getInt(1) }
 
     /** What `hidden:yes` finds: the items the check flagged, newest first. */
     fun flagged(v: Int): List<Item> = items("i.id IN (SELECT item FROM hidden WHERE v=$v AND likelihood >= 0.5)")
 
-    fun countOcr(version: Int): Int = r.rawQuery("SELECT count(*) FROM items WHERE video=0 AND ai!=0 AND ocr_v<$version", null).use { it.moveToFirst(); it.getInt(0) }
+    fun countOcr(version: Int): Int = r.rawQuery("SELECT count(*) FROM visible_items WHERE video=0 AND ai!=0 AND ocr_v>=0 AND ocr_v<$version", null).use { it.moveToFirst(); it.getInt(0) }
 
-    fun fail(id: Long, error: String) {
-        w.execSQL("UPDATE items SET ai=$FAILED, error=? WHERE id=?", arrayOf<Any?>(error.take(300), id))
+    // Keep failures out of the current batch. The periodic scan retries them even
+    // when the media file itself has not changed.
+    fun retryDue() {
+        w.execSQL(
+            "UPDATE items SET ai=CASE WHEN ai=$FAILED THEN $PENDING ELSE ai END, " +
+                "ocr_v=max(ocr_v,0), retry_at=0 WHERE (ai=$FAILED OR ocr_v<0) AND retry_at<=?",
+            arrayOf(System.currentTimeMillis()),
+        )
+    }
+
+    fun fail(id: Long, error: String, ocr: Boolean = false) {
+        val state = if (ocr) "ocr_v=-1" else "ai=$FAILED"
+        val retryAt = System.currentTimeMillis() + 30 * 60_000L
+        w.execSQL("UPDATE items SET $state, error=?, retry_at=? WHERE id=?", arrayOf<Any?>(error.take(300), retryAt, id))
     }
 
     fun tag(d: SQLiteDatabase, item: Long, name: String, source: String, conf: Float) {
@@ -304,7 +387,7 @@ $HIDDEN
     fun saveOcr(id: Long, text: String, version: Int) {
         tx { d ->
             d.execSQL("INSERT OR REPLACE INTO ocr(item, text) VALUES (?, ?)", arrayOf<Any?>(id, text))
-            d.execSQL("UPDATE items SET ocr_v=? WHERE id=?", arrayOf<Any?>(version, id))
+            d.execSQL("UPDATE items SET ocr_v=?, error=CASE WHEN ai=1 THEN '' ELSE error END WHERE id=?", arrayOf<Any?>(version, id))
             refresh(d, id)
         }
     }
@@ -387,7 +470,7 @@ $HIDDEN
         if (ids.isEmpty()) return emptyList()
         val found = HashMap<Long, Item>()
         for (chunk in ids.chunked(500)) {
-            r.rawQuery("SELECT $ITEM_COLS FROM items i WHERE i.id IN (${chunk.joinToString(",")})", null)
+            r.rawQuery("SELECT $ITEM_COLS FROM visible_items i WHERE i.id IN (${chunk.joinToString(",")})", null)
                 .use { c -> while (c.moveToNext()) item(c).let { found[it.id] = it } }
         }
         return ids.mapNotNull { found[it] }
@@ -395,12 +478,13 @@ $HIDDEN
 
     /** Every analysed item's picture vector, and each analysed video frame's, for search by
      *  meaning. */
-    fun vectors(): Pair<List<Pair<Long, ByteArray>>, List<Pair<Long, ByteArray>>> {
+    fun vectors(ids: List<Long>? = null): Pair<List<Pair<Long, ByteArray>>, List<Pair<Long, ByteArray>>> {
+        val filter = if (ids == null) "" else " AND id IN (${ids.joinToString(",")})"
         val items = ArrayList<Pair<Long, ByteArray>>()
-        r.rawQuery("SELECT id, embedding FROM items WHERE ai=$DONE AND length(embedding)>0", null)
+        r.rawQuery("SELECT id, embedding FROM visible_items WHERE ai=$DONE AND length(embedding)>0$filter", null)
             .use { c -> while (c.moveToNext()) items += c.getLong(0) to c.getBlob(1) }
         val frames = ArrayList<Pair<Long, ByteArray>>()
-        r.rawQuery("SELECT item, emb FROM frames", null).use { c -> while (c.moveToNext()) frames += c.getLong(0) to c.getBlob(1) }
+        r.rawQuery("SELECT item, emb FROM frames WHERE item IN (SELECT id FROM visible_items$filter)", null).use { c -> while (c.moveToNext()) frames += c.getLong(0) to c.getBlob(1) }
         return items to frames
     }
 
@@ -415,7 +499,7 @@ $HIDDEN
         val out = ArrayList<TagCount>()
         r.rawQuery(
             """SELECT t.name, count(DISTINCT t.item) n, max(t.item) FROM tags t
-               WHERE (lower(t.name) LIKE ? OR lower(t.name) LIKE ?) AND t.source!='color'
+               WHERE t.item IN (SELECT id FROM visible_items) AND (lower(t.name) LIKE ? OR lower(t.name) LIKE ?) AND t.source!='color'
                GROUP BY t.name ORDER BY lower(t.name)=? DESC, n DESC LIMIT $limit""",
             arrayOf("$p%", "% $p%", p),
         ).use { c -> while (c.moveToNext()) out += TagCount(c.getString(0), c.getInt(1), null) }
@@ -425,7 +509,7 @@ $HIDDEN
     fun topTags(sources: String, limit: Int, exclude: Set<String> = emptySet()): List<TagCount> {
         val out = ArrayList<TagCount>()
         r.rawQuery(
-            """SELECT t.name, count(DISTINCT t.item) n FROM tags t WHERE t.source IN ($sources)
+            """SELECT t.name, count(DISTINCT t.item) n FROM tags t WHERE t.item IN (SELECT id FROM visible_items) AND t.source IN ($sources)
                GROUP BY t.name ORDER BY n DESC LIMIT ${limit + exclude.size}""",
             null,
         ).use { c -> while (c.moveToNext()) if (c.getString(0) !in exclude) out += TagCount(c.getString(0), c.getInt(1), null) }
@@ -456,8 +540,8 @@ $HIDDEN
         val filter = when (named) { true -> "AND p.name!=''"; false -> "AND p.name=''"; null -> "" }
         r.rawQuery(
             """SELECT p.id, p.name, count(DISTINCT f.item) n,
-                      (SELECT f2.id FROM faces f2 WHERE f2.person=p.id ORDER BY f2.score*min(f2.w,f2.h) DESC LIMIT 1)
-               FROM people p JOIN faces f ON f.person=p.id WHERE 1 $filter
+                      (SELECT f2.id FROM faces f2 WHERE f2.person=p.id AND f2.item IN (SELECT id FROM visible_items) ORDER BY f2.score*min(f2.w,f2.h) DESC LIMIT 1)
+               FROM people p JOIN faces f ON f.person=p.id WHERE f.item IN (SELECT id FROM visible_items) $filter
                GROUP BY p.id ORDER BY p.name!='' DESC, n DESC, p.id""",
             null,
         ).use { c ->
@@ -468,7 +552,7 @@ $HIDDEN
 
     private fun withCover(p: Person, faceId: Long): Person {
         r.rawQuery(
-            "SELECT $ITEM_COLS, f.x, f.y, f.w, f.h FROM faces f JOIN items i ON i.id=f.item WHERE f.id=?",
+            "SELECT $ITEM_COLS, f.x, f.y, f.w, f.h FROM faces f JOIN visible_items i ON i.id=f.item WHERE f.id=?",
             arrayOf(faceId.toString()),
         ).use { c ->
             if (!c.moveToFirst()) return p
@@ -482,7 +566,7 @@ $HIDDEN
     fun facesOf(person: Long): List<Face> {
         val out = ArrayList<Face>()
         r.rawQuery(
-            "SELECT $ITEM_COLS, f.x, f.y, f.w, f.h, f.id FROM faces f JOIN items i ON i.id=f.item WHERE f.person=? ORDER BY f.score*min(f.w,f.h) DESC",
+            "SELECT $ITEM_COLS, f.x, f.y, f.w, f.h, f.id FROM faces f JOIN visible_items i ON i.id=f.item WHERE f.person=? ORDER BY f.score*min(f.w,f.h) DESC",
             arrayOf(person.toString()),
         ).use { c ->
             while (c.moveToNext()) out += Face(c.getLong(11), item(c), floatArrayOf(c.getFloat(7), c.getFloat(8), c.getFloat(9), c.getFloat(10)))
@@ -562,7 +646,7 @@ $HIDDEN
     fun reset() {
         peopleChanged()
         tx { d ->
-            for (t in listOf("tags", "rejected", "ocr", "faces", "frames", "people", "not_same", "fts", "items")) d.execSQL("DELETE FROM $t")
+            for (t in listOf("tags", "rejected", "ocr", "faces", "frames", "people", "not_same", "fts", "hidden", "searches", "items")) d.execSQL("DELETE FROM $t")
         }
     }
 

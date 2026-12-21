@@ -51,7 +51,17 @@ Window actions that need the operating system (the folder picker, dragging and z
 | POST | `/api/edit/cutout` | Body: picture bytes. BiRefNet-lite background removal. Returns an RGBA PNG; stoppable. One AI tool runs at a time |
 | POST | `/api/edit/save?hash=...&ext=jpg\|png&suffix=edited` | Body: the finished JPEG or PNG (up to 400 MB, not JSON). Written as a new file beside the original (`name (edited).ext`, never replacing a file), with the original's EXIF and orientation 1; in a Photos/Photo Booth library or unwritable folder, under *Pictures/Tags edits*. With `to=chosen`, writes instead to the path the user just picked in the app's Save dialog (taken once; the page never names a path). Returns `path`, `name`, `indexed` |
 | POST | `/api/edit/copy[?hash=...]` | Puts a picture on the system clipboard as an image. Body: PNG bytes (the edited picture); or an empty body with `hash`, which copies that item's original file. Returns `width`, `height` |
-| POST | `/api/inspect` | `{"hash":...}`: experimental hidden-content check of one file, read only. Returns `kind`, `size`, `verdict`, `likelihood` (0–1), `lsb`, `findings` (`level`, `title`, `detail`, `offset`, `length`, `ext`), `scanned`, `limits` |
+| POST | `/api/hidden/scan` | `{"hashes":[...]}`, or `{"filter":{...}}` for everything a search finds: check them for hidden content in the background |
+| GET | `/api/hidden/progress`, `/api/hidden/summary` | The running scan; `checked`, `flagged` and `left` |
+| GET | `/api/hidden/result?hash=...` | The stored verdict: `likelihood`, `verdict`, `methods`, `checked`; `null` if not checked |
+| POST | `/api/hidden/stop` | Stop the running scan |
+| GET | `/api/video/tools`, `/api/video/progress` | Whether the video editor can run and with which encoder; the running export |
+| POST | `/api/video/info`, `/api/video/proxy` | `{"hash":...}`: size, frame rate, sound, duration and whether the window can play it; make a playable copy for the preview |
+| GET | `/api/video/strip?hash=...&n=8&h=72` | Filmstrip of `n` frames, `h` pixels high (JPEG) |
+| POST | `/api/video/export`, `/api/video/stop` | `{"recipe":{...}}`: save the edit as a new video; stop it |
+| GET | `/api/update` | Update state, versions and download progress |
+| POST | `/api/update/check`, `/api/update/restart` | Check now; restart into a downloaded update |
+| POST | `/api/inspect` | `{"hash":...}`: hidden-content check of one file, read only. Returns `kind`, `size`, `verdict`, `likelihood` (0–1), `lsb`, `findings` (`level`, `title`, `detail`, `offset`, `length`, `ext`), `scanned`, `limits` |
 | POST | `/api/inspect/extract` | `{"hash","offset","length","ext","dir"}`: copy that byte range into a new file in `dir` and show it in Finder |
 | POST | `/api/trash` | `{"hashes":[...],"paths":[...],"execute":false}`: every present copy of the items (or just the given paths). Without `execute`, the plan: `files` (`path`, `hash`, `size`), `bytes`, `protected` (inside a Photos library, never touched). With `execute:true`, moves them to the system Trash and forgets them: `trashed`, `failed` |
 | POST | `/api/verify` | Rehash indexed path and compare expected hash |

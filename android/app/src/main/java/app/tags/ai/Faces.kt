@@ -68,10 +68,11 @@ class FacePipeline(private val detector: OrtSession, private val recognizer: Ort
 
     /** Recognisable faces and the count of all faces. `full` is the picture as decoded,
      *  `work` its working copy (at most 1024 pixels). */
-    fun find(full: Pixels, work: Pixels): Pair<List<FoundFace>, Int> {
-        val w = full.w; val h = full.h
-        if (w == 0 || h == 0 || work.w == 0) return emptyList<FoundFace>() to 0
+    suspend fun find(work: Pixels, detail: () -> Pixels, stop: suspend () -> Boolean): Pair<List<FoundFace>, Int>? {
         val boxes = detectRegion(work, 0, 0, work.w, work.h)
+        if (boxes.isEmpty()) return emptyList<FoundFace>() to 0
+        val full = detail()
+        val w = full.w; val h = full.h
         val k = w.toFloat() / work.w
         if (k != 1f) for (b in boxes) {
             for (i in 0..3) b.box[i] *= k
@@ -90,7 +91,8 @@ class FacePipeline(private val detector: OrtSession, private val recognizer: Ort
         if (kept.isEmpty()) return emptyList<FoundFace>() to count
         // Landmarks found on a shrunken picture are coarse: find each face again in a close crop.
         if (640f / max(w, h) < 0.9f) {
-            for (face in kept.take(16)) {
+            for ((i, face) in kept.take(16).withIndex()) {
+                if (i % 4 == 0 && stop()) return null
                 val b = face.box
                 val cx = b[0] + b[2] / 2; val cy = b[1] + b[3] / 2
                 val side = max(b[2], b[3]) * 2.4f
@@ -107,7 +109,8 @@ class FacePipeline(private val detector: OrtSession, private val recognizer: Ort
                 }
             }
         }
-        val out = kept.map { f ->
+        val out = kept.mapIndexed { i, f ->
+            if (i > 0 && i % 4 == 0 && stop()) return null
             val aligned = align(full, f.kps)
             val v = Ort.tensor(Img.nchw(aligned, bgr = false, norm = false), 1, 3, 112, 112).use { t ->
                 recognizer.run(mapOf("data" to t)).use { r -> Ort.floats(r.get(0)) }

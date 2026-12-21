@@ -3284,6 +3284,11 @@ function ago(t) {
 }
 function showUpdate(u) {
   const latest = (u.latest || "").replace(/^v/, "");
+  const rate = u.bytes_per_second;
+  const seconds = rate ? Math.ceil((u.total - u.done) / rate) : 0;
+  const speed = rate >= 1048576 ? (rate / 1048576).toFixed(1) + " MB/s" : Math.ceil(rate / 1024) + " KB/s";
+  const eta = seconds < 60 ? seconds + "s" : Math.ceil(seconds / 60) + " min";
+  const transfer = seconds > 0 ? ` · ${speed} · about ${eta} left` : "";
   const notes = {
     dev: "A development build doesn't update itself. Pull the latest source and build it.",
     off: "Updates are turned off for this run (TAGS_NO_UPDATE).",
@@ -3291,7 +3296,7 @@ function showUpdate(u) {
     checking: "Checking GitHub for a new version…",
     current: `Tags ${u.version} is the latest version${u.checked ? `. Checked ${ago(u.checked)}` : ""}.`,
     available: `Tags ${latest} is out. ${u.message || ""}`,
-    downloading: `Downloading Tags ${latest}: ${mbOf(u.done)} of ${mbOf(u.total)} MB`,
+    downloading: `Downloading Tags ${latest}: ${mbOf(u.done)} of ${mbOf(u.total)} MB${transfer}`,
     preparing: `Checking Tags ${latest} before it's installed…`,
     ready: `Tags ${latest} is downloaded and checked. It's installed when Tags restarts.`,
     error: u.message || "The last check didn't work. Tags will try again later.",

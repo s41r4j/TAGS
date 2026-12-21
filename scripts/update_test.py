@@ -14,6 +14,7 @@ without a window. The test checks every step's result.
 Runs on macOS, Windows and Linux; CI runs it on Windows and Linux (update-test.yml).
 """
 import argparse
+import compact_updates
 import hashlib
 import http.server
 import json
@@ -61,6 +62,7 @@ def fail(msg, app_out=""):
 
 def main():
     p = argparse.ArgumentParser()
+    p.add_argument("--mode", choices=["full", "compact", "fallback"], default="compact")
     p.add_argument("--exe", required=True, help="a debug build of Tags")
     p.add_argument("--timeout", type=int, default=300)
     a = p.parse_args()
@@ -81,10 +83,14 @@ def main():
 
     def layout(root: Path, program: Path, extra: str):
         """A package as the bundle scripts make it, with `program` as the app."""
+        models = (root / "Contents/Resources" if mac else root) / "assets/models"
+        models.mkdir(parents=True)
+        old = extra == "old.txt" and a.mode == "fallback"
+        (models / "test.bin").write_bytes(b"old" if old else b"new")
         if mac:
             c = root / "Contents"
             (c / "MacOS").mkdir(parents=True)
-            (c / "Resources").mkdir()
+            (c / "Resources").mkdir(exist_ok=True)
             shutil.copy2(program, c / "MacOS" / "tags")
             (c / "Resources" / "PACKAGE").write_text(asset + "\n")
             (c / "Info.plist").write_text(PLIST)
@@ -120,13 +126,23 @@ def main():
                 t.add(pkg / stem, arcname=stem)
     digest = hashlib.sha256((srv / asset).read_bytes()).hexdigest()
     (srv / "SHA256SUMS.txt").write_text(f"{digest}  {asset}\n")
+    packages = [srv / asset]
+    if a.mode != "full":
+        compact = compact_updates.desktop(srv / asset)
+        packages.append(compact)
+        with (srv / "SHA256SUMS.txt").open("a") as sums:
+            sums.write(f"{hashlib.sha256(compact.read_bytes()).hexdigest()}  {compact.name}\n")
+        if a.mode == "compact":
+            # The small package must work independently of the full download.
+            (srv / asset).rename(work / asset)
+            packages[0] = work / asset
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(srv)))
     base = f"http://127.0.0.1:{server.server_address[1]}"
     (srv / "latest.json").write_text(json.dumps({
         "tag_name": f"v{NEW}",
         "html_url": f"https://github.com/s41r4j/TAGS/releases/tag/v{NEW}",
         "assets": [
-            {"name": asset, "size": (srv / asset).stat().st_size, "browser_download_url": f"{base}/{asset}"},
+            *({"name": f.name, "size": f.stat().st_size, "browser_download_url": f"{base}/{f.name}"} for f in packages),
             {"name": "SHA256SUMS.txt", "size": 90, "browser_download_url": f"{base}/SHA256SUMS.txt"},
         ],
     }))
@@ -170,6 +186,9 @@ def main():
     if out != f"tags {NEW}":
         fail(f"the installed program reports {out!r}")
     files = inst / "Contents" / "Resources" if mac else inst / "assets"
+    models = (files / "assets" if mac else files) / "models"
+    if (models / "test.bin").read_bytes() != b"new":
+        fail("missing or outdated model")
     if not (files / "new.txt").exists() or (files / "old.txt").exists():
         fail(f"the package's files weren't all replaced: {sorted(x.name for x in files.iterdir())}")
     if not mac:

@@ -141,7 +141,7 @@ mod ml {
             started: Some(std::time::Instant::now()),
             ..Default::default()
         });
-        let r = crate::net::download(f.url, &dest, Some(f.sha256), |done, _| {
+        let r = crate::net::download(f.url, &dest, f.bytes, f.sha256, |done, _| {
             job(|j| j.done = (done >> 20) as u32);
             !stopped()
         });

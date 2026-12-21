@@ -31,7 +31,7 @@ const LATEST: &str = "https://api.github.com/repos/s41r4j/TAGS/releases/latest";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FIRST_CHECK: Duration = Duration::from_secs(120);
 const EVERY: Duration = Duration::from_secs(12 * 3600);
-const RETRY: Duration = Duration::from_secs(3600);
+const RETRY: Duration = Duration::from_secs(300);
 /// How long the window must have been closed before a ready update restarts Tags by itself.
 const IDLE_BEFORE_RESTART: Duration = Duration::from_secs(120);
 
@@ -45,6 +45,7 @@ pub struct Info {
     pub latest: Option<String>,
     pub done: u64,
     pub total: u64,
+    pub bytes_per_second: u64,
     /// Unix time of the last answer from GitHub.
     pub checked: Option<i64>,
     pub message: Option<String>,
@@ -59,6 +60,7 @@ static INFO: Mutex<Info> = Mutex::new(Info {
     latest: None,
     done: 0,
     total: 0,
+    bytes_per_second: 0,
     checked: None,
     message: None,
     page: None,
@@ -212,11 +214,15 @@ pub fn run(st: Arc<State>) {
     let stage = staging(&st.data, &pkg);
     let log = st.data.join("update").join("install.log");
     // The result of the last install, and anything a stopped one left behind.
-    if let Ok(s) = fs::read_to_string(&log) {
+    let mut install_failed = false;
+    if let Ok(s) = fs::read(&log) {
+        // Windows writes its own error text in the system's code page, not UTF-8.
+        let s = String::from_utf8_lossy(&s);
         let s = s.trim();
         if s == format!("ok {VERSION}") {
             set(|i| i.updated = true);
         } else if let Some(rest) = s.strip_prefix("failed ") {
+            install_failed = true;
             set(|i| i.message = Some(format!("The last update couldn't be installed ({rest}). Tags will try again.")));
         }
         let _ = fs::remove_file(&log);
@@ -227,27 +233,40 @@ pub fn run(st: Arc<State>) {
     let blocked = blocked(&pkg);
     let mut next = Instant::now() + wait(FIRST_CHECK);
     let mut hidden_since: Option<Instant> = None;
+    let mut wasted = 0u32;
     while !st.stopping.load(Ordering::Relaxed) {
         thread::sleep(Duration::from_secs(1));
         let auto = st.config().auto_update;
         let asked = CHECK_NOW.swap(false, Ordering::Relaxed);
         if asked || (auto && Instant::now() >= next) {
             match check(&st, &pkg, &stage, blocked.as_deref()) {
-                Ok(()) => next = Instant::now() + EVERY,
+                Ok(()) => {
+                    wasted = 0;
+                    next = Instant::now() + EVERY;
+                }
                 Err(e) => {
                     let msg = e.to_string();
+                    // GitHub out of reach costs nothing to ask again. A failed download or
+                    // package can cost hundreds of MB each time, so wait longer and longer.
+                    let retry = if info().state == "checking" {
+                        RETRY
+                    } else {
+                        wasted += 1;
+                        (RETRY * (1 << wasted.min(8))).min(EVERY)
+                    };
                     set(|i| {
                         i.state = if READY.lock().unwrap().is_some() { "ready" } else { "error" };
                         i.message = (msg != "Stopped").then_some(msg);
                     });
-                    next = Instant::now() + RETRY;
+                    next = Instant::now() + retry;
                 }
             }
         }
         // Running with no window (closed on a Mac, or opened at login): nobody is using Tags, and
-        // it may never be quit normally, so install a ready update by restarting quietly.
+        // it may never be quit normally, so install a ready update by restarting quietly. Not
+        // straight after an install that failed, which would restart and fail in a loop.
         let ready = READY.lock().unwrap().is_some();
-        if ready && auto && !WINDOW_SHOWN.load(Ordering::Relaxed) {
+        if ready && auto && !install_failed && !WINDOW_SHOWN.load(Ordering::Relaxed) {
             let since = *hidden_since.get_or_insert_with(Instant::now);
             if since.elapsed() >= wait(IDLE_BEFORE_RESTART) {
                 RELAUNCH.store(true, Ordering::Relaxed);
@@ -262,6 +281,31 @@ pub fn run(st: Arc<State>) {
             hidden_since = None;
         }
     }
+}
+
+/// Delete downloads in the staging folder, except those whose name starts with `keep`.
+fn prune(stage: &Path, keep: Option<&str>) {
+    for e in fs::read_dir(stage).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with('v') && name.contains("Tags-") && !keep.is_some_and(|k| name.starts_with(k)) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+/// Fail before filling the disk: a download is assembled from its ranges, then unpacked.
+fn room(stage: &Path, download: &str, size: u64) -> Result<()> {
+    let have: u64 = fs::read_dir(stage)?
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(download))
+        .filter_map(|e| e.metadata().ok())
+        .map(|m| m.len())
+        .sum();
+    let need = (size / 2 * 5).saturating_sub(have);
+    // If the free space can't be read, try anyway.
+    if fs2::available_space(stage).is_ok_and(|free| free < need) {
+        return Err(anyhow!("There isn't enough free disk space to update (about {} MB is needed).", need.div_ceil(1 << 20)));
+    }
+    Ok(())
 }
 
 fn check(st: &State, pkg: &Package, stage: &Path, blocked: Option<&str>) -> Result<()> {
@@ -284,6 +328,7 @@ fn check(st: &State, pkg: &Package, stage: &Path, blocked: Option<&str>) -> Resu
         Err(_) => return Err(anyhow!("Couldn't reach GitHub; Tags will try again later.")),
     };
     let tag = rel["tag_name"].as_str().context("GitHub's answer had no version")?.to_string();
+    anyhow::ensure!(tag.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b)), "Invalid release tag");
     let page = rel["html_url"].as_str().map(str::to_string);
     set(|i| {
         i.checked = Some(chrono::Utc::now().timestamp());
@@ -314,45 +359,79 @@ fn check(st: &State, pkg: &Package, stage: &Path, blocked: Option<&str>) -> Resu
         });
         return Ok(());
     };
-    let url = asset["browser_download_url"].as_str().context("No download address")?;
     let sums_url = find("SHA256SUMS.txt")
         .and_then(|a| a["browser_download_url"].as_str())
         .context("The release has no checksums, so it can't be checked")?;
     let sums = net::agent().get(sums_url).call()?.into_string()?;
-    let want = sums
-        .lines()
-        .filter_map(|l| l.split_once(char::is_whitespace))
-        .find(|(_, name)| name.trim().trim_start_matches('*') == pkg.asset)
-        .map(|(h, _)| h.trim().to_string())
-        .context("The release's checksums don't list this system's download")?;
-
     fs::create_dir_all(stage)?;
-    let file = stage.join(format!("{tag}-{}", pkg.asset));
-    set(|i| {
-        i.state = "downloading";
-        i.done = 0;
-        i.total = asset["size"].as_u64().unwrap_or(0);
-    });
-    net::download(url, &file, Some(&want), |done, total| {
-        set(|i| {
-            i.done = done;
-            if total > 0 {
-                i.total = total;
-            }
-        });
-        !st.stopping.load(Ordering::Relaxed)
-    })?;
-
-    set(|i| i.state = "preparing");
-    let staged = unpack(&file, &tag, pkg, stage)?;
-    let _ = fs::remove_file(&file);
+    // Partial downloads of other versions will never be finished.
+    prune(stage, Some(&format!("{tag}-")));
+    let fetch = |asset: &Value, name: &str, compact: bool| -> Result<Staged> {
+        let url = asset["browser_download_url"].as_str().context("No download address")?;
+        let size = asset["size"].as_u64().unwrap_or(0);
+        let want = sums.lines().filter_map(|l| l.split_once(char::is_whitespace))
+            .find(|(_, file)| file.trim().trim_start_matches('*') == name)
+            .map(|(h, _)| h.trim()).context("Missing release checksum")?;
+        let file = stage.join(format!("{tag}-{name}"));
+        room(stage, &format!("{tag}-{name}"), size)?;
+        let download = |from: &str| {
+            let mut sample: Option<(Instant, u64)> = None;
+            set(|i| {
+                i.state = "downloading";
+                i.done = 0;
+                i.total = size;
+                i.bytes_per_second = 0;
+            });
+            net::download(from, &file, size, want, |done, total| {
+                set(|i| {
+                    i.done = done;
+                    i.total = total;
+                    if let Some((time, before)) = sample {
+                        let elapsed = time.elapsed().as_secs_f64();
+                        if elapsed >= 1.0 {
+                            i.bytes_per_second = (done.saturating_sub(before) as f64 / elapsed) as u64;
+                            sample = Some((Instant::now(), done));
+                        }
+                    } else if done > 0 {
+                        sample = Some((Instant::now(), done));
+                    }
+                });
+                !st.stopping.load(Ordering::Relaxed)
+            })
+        };
+        // The mirror only stores compact packages. The release checksum remains authoritative.
+        let mirror = format!("https://s41r4j.github.io/TAGS/updates/{tag}/{name}");
+        if !compact || test_url().is_some() || download(&mirror).is_err() {
+            anyhow::ensure!(!st.stopping.load(Ordering::Relaxed), "Stopped");
+            download(url)?;
+        }
+        set(|i| i.state = "preparing");
+        // An older update that was ready is unpacked in the same place: from here on, quitting
+        // must not install what is there until the new one is whole.
+        *READY.lock().unwrap() = None;
+        let result = unpack(&file, &tag, pkg, stage, compact);
+        if result.is_err() {
+            let _ = fs::remove_dir_all(stage.join("new"));
+        }
+        let _ = fs::remove_file(&file);
+        result
+    };
+    let small = format!("compact-{}", pkg.asset);
+    let staged = match find(&small).map(|a| fetch(a, &small, true)) {
+        Some(Ok(staged)) => staged,
+        _ => {
+            anyhow::ensure!(!st.stopping.load(Ordering::Relaxed), "Stopped");
+            fetch(asset, &pkg.asset, false)?
+        }
+    };
+    prune(stage, None);
     *READY.lock().unwrap() = Some(staged);
     set(|i| i.state = "ready");
     Ok(())
 }
 
 /// Unpack the download, check it is a whole package of the same kind, and run its program once.
-fn unpack(file: &Path, tag: &str, pkg: &Package, stage: &Path) -> Result<Staged> {
+fn unpack(file: &Path, tag: &str, pkg: &Package, stage: &Path, compact: bool) -> Result<Staged> {
     let new = stage.join("new");
     let _ = fs::remove_dir_all(&new);
     fs::create_dir_all(&new)?;
@@ -386,6 +465,20 @@ fn unpack(file: &Path, tag: &str, pkg: &Package, stage: &Path) -> Result<Staged>
     };
     if fs::read_to_string(&marker).map(|s| s.trim().to_string()).ok().as_deref() != Some(pkg.asset.as_str()) {
         return Err(anyhow!("The download isn't a Tags package for this system"));
+    }
+    if compact {
+        let models: std::collections::BTreeMap<String, String> =
+            serde_json::from_slice(&fs::read(new.join("reuse.json"))?)?;
+        anyhow::ensure!(!models.is_empty(), "Missing model manifest");
+        let dir = if cfg!(target_os = "macos") { "Contents/Resources/assets/models" } else { "assets/models" };
+        let target = root.join(dir);
+        fs::create_dir_all(&target)?;
+        for (name, digest) in models {
+            anyhow::ensure!(Path::new(&name).file_name() == Some(name.as_ref()) && !name.contains(['/', '\\', ':']), "Invalid model name");
+            let dest = target.join(&name);
+            fs::copy(pkg.root.join(dir).join(name), &dest)?;
+            anyhow::ensure!(net::sha256_file(&dest)? == digest, "The installed models differ");
+        }
     }
     // The new program must start and report the version it claims.
     let mut c = config::command(&exe);
@@ -472,8 +565,6 @@ while kill -0 "$PID" 2>/dev/null; do
   i=$((i+1)); [ $i -gt 600 ] && {{ echo "failed {ver}: Tags didn't quit" > "$LOG"; exit 1; }}
   sleep 0.2
 done
-rm -rf "$OLD" && mkdir -p "$OLD" || exit 1
-: > "$OLD/.swapped"
 step() {{
   if [ -e "$2" ] || [ -L "$2" ]; then mv "$2" "$OLD/$3" || return 1; fi
   printf '%s\t%s\n' "$2" "$3" >> "$OLD/.swapped"
@@ -485,7 +576,9 @@ restore() {{
     if [ -e "$OLD/$name" ] || [ -L "$OLD/$name" ]; then mv "$OLD/$name" "$dst"; fi
   done < "$OLD/.swapped"
 }}
-if
+if ! {{ rm -rf "$OLD" && mkdir -p "$OLD" && touch "$OLD/.swapped"; }}; then
+  echo "failed {ver}: the files couldn't be replaced" > "$LOG"
+elif
 {steps}  true
 then
   echo "ok {ver}" > "$LOG"
@@ -547,8 +640,6 @@ $log = {log}
 Wait-Process -Id {pid} -Timeout 120 -ErrorAction SilentlyContinue
 if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ "failed {ver}: Tags didn't quit" | Set-Content -LiteralPath $log; exit 1 }}
 Start-Sleep -Milliseconds 500
-if (Test-Path -LiteralPath $old) {{ Remove-Item -LiteralPath $old -Recurse -Force }}
-New-Item -ItemType Directory -Force -Path $old | Out-Null
 $swapped = New-Object System.Collections.ArrayList
 function Retry([scriptblock]$f) {{
   for ($i = 0; ; $i++) {{ try {{ & $f; return }} catch {{ if ($i -ge 20) {{ throw }}; Start-Sleep -Milliseconds 500 }} }}
@@ -559,6 +650,8 @@ function Step($new, $dst, $name) {{
   Retry {{ Move-Item -LiteralPath $new -Destination $dst }}
 }}
 try {{
+  if (Test-Path -LiteralPath $old) {{ Remove-Item -LiteralPath $old -Recurse -Force }}
+  New-Item -ItemType Directory -Force -Path $old | Out-Null
 {steps}  "ok {ver}" | Set-Content -LiteralPath $log
   Remove-Item -LiteralPath {cleanup} -Recurse -Force -ErrorAction SilentlyContinue
 }} catch {{
@@ -578,7 +671,9 @@ try {{
         cleanup = q(&s.cleanup),
     );
     let path = dir.join("install.ps1");
-    fs::write(&path, script)?;
+    // Windows PowerShell reads a script without a byte-order mark in the system's code page,
+    // which garbles paths such as C:\Users\José.
+    fs::write(&path, format!("\u{feff}{script}"))?;
     config::command("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
         .arg(&path)

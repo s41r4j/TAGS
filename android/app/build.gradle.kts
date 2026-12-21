@@ -24,8 +24,9 @@ android {
         applicationId = "in.s41r4j.tags"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2 // 1: the first 0.0.5 APKs in dist/ (photo editor); 2: video editor, hidden content
-        versionName = "0.0.5"
+        versionCode = 6 // First build that can import compact updates.
+        versionName = "0.0.6"
+        testInstrumentationRunner = "app.tags.FixtureRunner"
         // 64-bit ARM: every phone of the last several years (and the emulator on Apple
         // silicon). The models need more memory than 32-bit phones have.
         ndk { abiFilters += listOf("arm64-v8a") }

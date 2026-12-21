@@ -1,0 +1,143 @@
+{
+  "shared": 112,
+  "missing": [],
+  "desktop": {
+    "total": 101,
+    "failures": []
+  },
+  "android": {
+    "total": 101,
+    "failures": []
+  },
+  "tags": {
+    "1027.jpg": {
+      "desktop": [
+        "close-up of a face",
+        "curly hair",
+        "people",
+        "person",
+        "side profile of a face"
+      ],
+      "android": [
+        "close-up of a face",
+        "curly hair",
+        "long hair",
+        "people",
+        "person",
+        "side profile of a face"
+      ]
+    },
+    "839.jpg": {
+      "desktop": [
+        "people",
+        "person cycling"
+      ],
+      "android": [
+        "bicycle",
+        "people",
+        "person cycling",
+        "vehicle"
+      ]
+    },
+    "clip_dog_sea.mp4": {
+      "desktop": [
+        "animal",
+        "clothing",
+        "dog",
+        "ocean",
+        "pet",
+        "puppy",
+        "scarf",
+        "sea waves",
+        "water"
+      ],
+      "android": [
+        "animal",
+        "beach",
+        "clothing",
+        "dog",
+        "ocean",
+        "pet",
+        "scarf",
+        "sea waves",
+        "water"
+      ]
+    },
+    "panorama_6000x1000.jpg": {
+      "desktop": [
+        "canyon",
+        "forest",
+        "landscape",
+        "mountains",
+        "nature"
+      ],
+      "android": [
+        "canyon",
+        "forest",
+        "landscape",
+        "mountains",
+        "nature",
+        "valley"
+      ]
+    },
+    "text_receipt.jpg": {
+      "desktop": [
+        "document",
+        "invoice",
+        "receipt"
+      ],
+      "android": [
+        "document",
+        "invoice",
+        "menu",
+        "receipt"
+      ]
+    },
+    "text_sign_tilted.jpg": {
+      "desktop": [
+        "boarding pass",
+        "business card",
+        "document",
+        "sign",
+        "sticky note",
+        "street sign",
+        "text"
+      ],
+      "android": [
+        "business card",
+        "document",
+        "sign",
+        "sticky note",
+        "street sign",
+        "text"
+      ]
+    }
+  },
+  "faces": {},
+  "text": {
+    "211.jpg": {
+      "desktop": "willowmoon londoni",
+      "android": "willowmoon london"
+    },
+    "274.jpg": {
+      "desktop": "haole kodak kodak s tous he info4pi.org vornado mar 5 raroles",
+      "android": "haole kodak kodak s tous info4pi.org vornado 5"
+    },
+    "419.jpg": {
+      "desktop": "carreira 562 intrada",
+      "android": "carreira 562 razeres intrada"
+    },
+    "451.jpg": {
+      "desktop": "",
+      "android": "motel"
+    },
+    "836.jpg": {
+      "desktop": "adele the club days gunsn roses",
+      "android": "sg adele the club days gunsn roses"
+    },
+    "place_tokyo.jpg": {
+      "desktop": "haole kodak kodak s tous he info4pi.org vornado mar 5 raroles",
+      "android": "haole kodak kodak s tous info4pi.org vornado 5"
+    }
+  }
+}

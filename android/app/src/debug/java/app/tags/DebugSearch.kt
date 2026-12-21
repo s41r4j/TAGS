@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import app.tags.index.Indexer
 import kotlin.concurrent.thread
 
 /**
@@ -26,7 +25,7 @@ class DebugSearch : BroadcastReceiver() {
                     val m = app.meaning
                     if (m == null) Log.i("TagsCheck", "meaning \"$q\" unavailable")
                     else {
-                        val r = m.rank(q, Indexer.changes.value)
+                        val r = m.rank(q)
                         Log.i("TagsCheck", "meaning \"$q\" near=${r.near} -> " + r.hits.take(10).joinToString { "%s %.3f".format(names[it.id], it.score) })
                     }
                 } else {

@@ -3,7 +3,7 @@
 # app/src/main/jniLibs/arm64-v8a. Its own workspace: the desktop build doesn't include it.
 [package]
 name = "tags-stego-android"
-version = "0.0.5"
+version = "0.0.6"
 edition = "2021"
 publish = false
 

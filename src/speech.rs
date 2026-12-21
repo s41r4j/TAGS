@@ -239,19 +239,25 @@ pub fn next(c: &Connection, l: &mut Listener, assets: &Path) -> Result<Option<St
     let h: Option<String> = c
         .query_row(
             "SELECT a.hash FROM assets a LEFT JOIN speech s ON s.hash=a.hash
-             WHERE a.kind='video' AND a.copies>0 AND a.ai_state IN ('done','error') AND (s.v IS NULL OR s.v<?1)
+             WHERE a.kind='video' AND a.copies>0 AND a.ai_state IN ('done','error') AND (s.v IS NULL OR s.v<?1) AND NOT EXISTS(SELECT 1 FROM stage_retry r WHERE r.hash=a.hash AND r.stage='speech' AND r.due>unixepoch())
              ORDER BY a.capture_ts DESC LIMIT 1",
             [VERSION],
             |r| r.get(0),
         )
         .optional()?;
     let Some(h) = h else { return Ok(None) };
-    // A video whose sound can't be read is stored empty, so it isn't tried again and again.
-    let (text, lang) = crate::db::best_path(c, &h)
+    let (text, lang) = match crate::db::best_path(c, &h)
         .and_then(|p| crate::media::audio(Path::new(&p), assets, LISTEN))
         .and_then(|a| l.listen(&a))
-        .unwrap_or_default();
+    {
+        Ok(value) => value,
+        Err(e) => {
+            crate::db::defer(c, &h, "speech", &e)?;
+            return Ok(Some(h));
+        }
+    };
     let tx = c.unchecked_transaction()?;
+    tx.execute("DELETE FROM stage_retry WHERE hash=?1 AND stage='speech'", [&h])?;
     tx.execute(
         "INSERT INTO speech(hash,text,lang,v) VALUES(?1,?2,?3,?4) ON CONFLICT(hash) DO UPDATE SET text=excluded.text, lang=excluded.lang, v=excluded.v",
         params![h, text, lang, VERSION],
@@ -265,7 +271,7 @@ pub fn next(c: &Connection, l: &mut Listener, assets: &Path) -> Result<Option<St
 pub fn left(c: &Connection) -> Result<i64> {
     Ok(c.query_row(
         "SELECT count(*) FROM assets a LEFT JOIN speech s ON s.hash=a.hash
-         WHERE a.kind='video' AND a.copies>0 AND a.ai_state IN ('done','error') AND (s.v IS NULL OR s.v<?1)",
+         WHERE a.kind='video' AND a.copies>0 AND a.ai_state IN ('done','error') AND (s.v IS NULL OR s.v<?1) AND NOT EXISTS(SELECT 1 FROM stage_retry r WHERE r.hash=a.hash AND r.stage='speech' AND r.due>unixepoch())",
         [VERSION],
         |r| r.get(0),
     )?)
@@ -273,7 +279,7 @@ pub fn left(c: &Connection) -> Result<i64> {
 pub fn pending(c: &Connection) -> Result<bool> {
     Ok(c.query_row(
         "SELECT EXISTS(SELECT 1 FROM assets a LEFT JOIN speech s ON s.hash=a.hash
-         WHERE a.kind='video' AND a.copies>0 AND a.ai_state IN ('done','error') AND (s.v IS NULL OR s.v<?1))",
+         WHERE a.kind='video' AND a.copies>0 AND a.ai_state IN ('done','error') AND (s.v IS NULL OR s.v<?1) AND NOT EXISTS(SELECT 1 FROM stage_retry r WHERE r.hash=a.hash AND r.stage='speech' AND r.due>unixepoch()))",
         [VERSION],
         |r| r.get(0),
     )?)

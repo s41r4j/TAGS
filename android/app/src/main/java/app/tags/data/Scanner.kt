@@ -3,21 +3,35 @@ package app.tags.data
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import kotlinx.coroutines.sync.withLock
 import android.net.Uri
+import app.tags.Access
+import app.tags.access
 import android.provider.MediaStore
 
 /** Finds the phone's photos and videos through MediaStore: only names, sizes and dates, so
- *  it is quick. New and changed items are queued for analysis; gone ones are forgotten. */
+ *  it is quick. New and changed items are queued for analysis; deleted ones are forgotten,
+ *  and ones that are merely out of reach are hidden. */
 class Scanner(private val context: Context, private val db: Db) {
     data class Result(val total: Int, val added: Int, val changed: Int, val removed: Int)
 
-    fun scan(): Result {
+    // Foreground grant refreshes and WorkManager must not interleave snapshots.
+    companion object {
+        val gate = kotlinx.coroutines.sync.Mutex()
+    }
+
+    suspend fun scan(stop: suspend () -> Boolean = { false }): Result? = gate.withLock { scanLocked(stop) }
+
+    private suspend fun scanLocked(stop: suspend () -> Boolean): Result? {
+        val fullAtStart = access(context) == Access.Full
+        val mountedAtStart = MediaStore.getExternalVolumeNames(context)
         val known = db.known()
         val seen = HashSet<String>(known.size + 64)
         var added = 0
         var changed = 0
         val batch = ArrayList<ContentValues>(500)
         val changedIds = ArrayList<Long>()
+        val volumes = HashMap<String, MutableList<Long>>()
         // If MediaStore can't be read (access withdrawn), forget nothing.
         var complete = true
         fun flush() {
@@ -42,6 +56,7 @@ class Scanner(private val context: Context, private val db: Db) {
                     }
                 }
             }
+            db.invalidateLibrary()
             batch.clear()
             changedIds.clear()
         }
@@ -55,7 +70,7 @@ class Scanner(private val context: Context, private val db: Db) {
                 MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT,
                 MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.DATE_MODIFIED,
                 MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.ORIENTATION,
-                MediaStore.MediaColumns.DURATION,
+                MediaStore.MediaColumns.DURATION, MediaStore.MediaColumns.VOLUME_NAME,
             )
             val cursor = try {
                 context.contentResolver.query(collection, cols.toTypedArray(), null, null, null)
@@ -69,12 +84,16 @@ class Scanner(private val context: Context, private val db: Db) {
             cursor.use { c ->
                 val iId = c.getColumnIndexOrThrow(cols[0])
                 while (c.moveToNext()) {
+                    // Never prune against an interrupted snapshot.
+                    if (seen.isNotEmpty() && seen.size % 128 == 0 && stop()) return null
                     val mediaId = c.getLong(iId)
                     val uri = ContentUris.withAppendedId(collection, mediaId).toString()
                     seen += uri
                     val modified = c.getLong(8)
                     val size = c.getLong(4)
                     val k = known[uri]
+                    val volume = c.getString(12) ?: ""
+                    if (k != null && k.volume != volume) volumes.getOrPut(volume) { ArrayList() } += k.id
                     if (k != null && k.modified == modified && k.size == size) continue
                     var w = c.getInt(5); var h = c.getInt(6)
                     val orientation = c.getInt(10)
@@ -92,8 +111,10 @@ class Scanner(private val context: Context, private val db: Db) {
                         put("duration", if (video) c.getLong(11) else 0L)
                         put("taken", taken)
                         put("modified", modified)
+                        put("volume", volume)
                         put("ai", Db.PENDING)
                         put("ocr_v", 0)
+                        put("retry_at", 0)
                         put("error", "")
                     }
                     if (k != null) {
@@ -104,13 +125,31 @@ class Scanner(private val context: Context, private val db: Db) {
                         added++
                     }
                     batch += v
-                    if (batch.size >= 400) flush()
+                    if (batch.size >= 128) flush()
                 }
             }
         }
         flush()
-        val gone = if (complete) known.filterKeys { it !in seen }.values.map { it.id } else emptyList()
-        db.forget(gone)
-        return Result(seen.size, added, changed, gone.size)
+        volumes.forEach { (volume, ids) -> db.setVolume(ids, volume) }
+        // A limited grant returns a valid, filtered cursor, and an ejected SD card's items are
+        // simply not listed. Absence proves deletion only if both collections were fully
+        // readable throughout the scan and the item's volume stayed mounted.
+        val fullAccess = complete && fullAtStart && access(context) == Access.Full
+        val mounted = mountedAtStart intersect MediaStore.getExternalVolumeNames(context)
+        val absent = known.filter { (uri, _) -> uri !in seen }.values
+        val (deleted, unreachable) = absent.partition { provesDeletion(fullAccess, it.volume, mounted) }
+        val hide = unreachable.filter { it.visible }.map { it.id }
+        val restored = known.filter { (uri, k) -> !k.visible && uri in seen }.values.map { it.id }
+        db.forget(deleted.map { it.id })
+        db.setVisible(hide, false)
+        db.setVisible(restored, true)
+        val missing = deleted.size + hide.size
+        if (missing > 0 || restored.isNotEmpty()) db.invalidateLibrary()
+        return Result(seen.size, added, changed + restored.size, missing)
     }
 }
+
+/** Whether an item's absence from a scan means it was deleted, so that what the user added to
+ *  it can go too. An item whose volume isn't known yet is only hidden. */
+internal fun provesDeletion(fullAccess: Boolean, volume: String, mounted: Set<String>) =
+    fullAccess && volume in mounted

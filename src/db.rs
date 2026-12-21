@@ -128,6 +128,33 @@ CREATE TABLE IF NOT EXISTS thumb_v(hash TEXT PRIMARY KEY, v INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS scene_v(hash TEXT PRIMARY KEY, v INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS rejected_faces(id INTEGER PRIMARY KEY, hash TEXT NOT NULL, bbox TEXT NOT NULL, frame REAL DEFAULT 0, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS rejected_faces_hash ON rejected_faces(hash);
+CREATE INDEX IF NOT EXISTS queue_recent ON queue(mtime_ns DESC,id);
+CREATE TABLE IF NOT EXISTS event_dirty(id INTEGER PRIMARY KEY);
+CREATE TRIGGER IF NOT EXISTS event_tag_removed AFTER DELETE ON tags
+WHEN OLD.source='ai' AND OLD.name IN ('wedding','wedding ceremony','birthday party','Christmas celebration','Diwali celebration','festival','graduation','concert','sports event','family gathering')
+BEGIN INSERT OR IGNORE INTO event_dirty VALUES(1); END;
+CREATE TRIGGER IF NOT EXISTS event_tag_added AFTER INSERT ON tags
+WHEN NEW.source='ai' AND NEW.name IN ('wedding','wedding ceremony','birthday party','Christmas celebration','Diwali celebration','festival','graduation','concert','sports event','family gathering')
+BEGIN INSERT OR IGNORE INTO event_dirty VALUES(1); END;
+CREATE TABLE IF NOT EXISTS face_revision(id INTEGER PRIMARY KEY, revision INTEGER NOT NULL);
+INSERT OR IGNORE INTO face_revision VALUES(1,0);
+CREATE TRIGGER IF NOT EXISTS face_insert AFTER INSERT ON faces BEGIN UPDATE face_revision SET revision=revision+1; END;
+CREATE TRIGGER IF NOT EXISTS face_delete AFTER DELETE ON faces BEGIN UPDATE face_revision SET revision=revision+1; END;
+CREATE TRIGGER IF NOT EXISTS face_update AFTER UPDATE ON faces BEGIN UPDATE face_revision SET revision=revision+1; END;
+CREATE TRIGGER IF NOT EXISTS person_name AFTER UPDATE OF name ON people BEGIN UPDATE face_revision SET revision=revision+1; END;
+CREATE TABLE IF NOT EXISTS stage_retry(hash TEXT NOT NULL, stage TEXT NOT NULL, due INTEGER NOT NULL, attempts INTEGER NOT NULL, error TEXT NOT NULL, PRIMARY KEY(hash,stage));
+CREATE TABLE IF NOT EXISTS vector_changes(seq INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE NOT NULL, rebuild INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS vector_change AFTER UPDATE OF embedding,ai_state,copies ON assets
+WHEN (OLD.ai_state='done' OR NEW.ai_state='done') AND
+  (OLD.ai_state!=NEW.ai_state OR (OLD.copies>0)!=(NEW.copies>0) OR OLD.embedding IS NOT NEW.embedding)
+BEGIN
+  INSERT INTO vector_changes(hash,rebuild) VALUES(NEW.hash,OLD.ai_state='done' AND OLD.copies>0)
+  ON CONFLICT(hash) DO UPDATE SET seq=(SELECT max(seq)+1 FROM vector_changes),rebuild=1;
+END;
+CREATE TRIGGER IF NOT EXISTS vector_remove AFTER DELETE ON assets WHEN OLD.ai_state='done' BEGIN
+  INSERT INTO vector_changes(hash,rebuild) VALUES(OLD.hash,1)
+  ON CONFLICT(hash) DO UPDATE SET seq=(SELECT max(seq)+1 FROM vector_changes),rebuild=1;
+END;
 CREATE TABLE IF NOT EXISTS frame_vecs(hash TEXT NOT NULL, t REAL NOT NULL, embedding BLOB NOT NULL, PRIMARY KEY(hash, t));
 CREATE TABLE IF NOT EXISTS undo_log(id INTEGER PRIMARY KEY, label TEXT NOT NULL, data TEXT NOT NULL, created INTEGER DEFAULT (unixepoch()));
 CREATE TABLE IF NOT EXISTS hidden(hash TEXT PRIMARY KEY, likelihood REAL NOT NULL, verdict TEXT NOT NULL, methods TEXT NOT NULL DEFAULT '', v INTEGER NOT NULL, checked INTEGER DEFAULT (unixepoch()));
@@ -144,6 +171,17 @@ END;
     tx.commit()?;
     Ok(())
 }
+/// Keep failures distinct from a successful empty result. Back off from 30 minutes to one day.
+pub fn defer(c: &Connection, hash: &str, stage: &str, error: &anyhow::Error) -> Result<()> {
+    c.execute(
+        "INSERT INTO stage_retry VALUES(?1,?2,unixepoch()+1800,1,?3)
+         ON CONFLICT(hash,stage) DO UPDATE SET attempts=attempts+1,
+         due=unixepoch()+min(86400,1800 << min(attempts,6)), error=excluded.error",
+        params![hash, stage, error.to_string().chars().take(300).collect::<String>()],
+    )?;
+    Ok(())
+}
+
 /// Recompute each event's size, cover and top tags. Called after events are regrouped.
 pub fn refresh_event_summaries(c: &Connection) -> Result<()> {
     c.execute_batch(r#"
@@ -176,10 +214,8 @@ pub fn refresh(c: &Connection, h: &str) -> Result<()> {
 pub fn tag(c: &Connection, h: &str, name: &str, source: &str, confidence: f32) -> Result<()> {
     let name = name.trim();
     if !name.is_empty() && name.len() <= 200 {
-        c.execute(
-            "INSERT OR REPLACE INTO tags(hash,name,source,confidence) VALUES (?1,?2,?3,?4)",
-            params![h, name, source, confidence],
-        )?;
+        c.prepare_cached("INSERT OR REPLACE INTO tags(hash,name,source,confidence) VALUES (?1,?2,?3,?4)")?
+            .execute(params![h, name, source, confidence])?;
     }
     Ok(())
 }
@@ -192,7 +228,7 @@ pub fn known(c: &Connection, path: &str, size: u64, mt: i64) -> Result<Option<St
     .optional()?)
 }
 /// Add a discovered file to the index queue, or refresh it if it is already queued. The row
-/// keeps its place in line, so the queue drains in the order files were found.
+/// keeps its ID. Recent file changes go first, with discovery order breaking ties.
 #[allow(clippy::too_many_arguments)]
 pub fn enqueue(
     c: &Connection,
@@ -214,7 +250,7 @@ pub struct Queued {
     pub seen: i64,
 }
 pub fn queue_batch(c: &Connection, n: usize) -> Result<Vec<Queued>> {
-    let mut s = c.prepare_cached("SELECT id,path,root,seen FROM queue ORDER BY id LIMIT ?1")?;
+    let mut s = c.prepare_cached("SELECT id,path,root,seen FROM queue ORDER BY mtime_ns DESC,id LIMIT ?1")?;
     let rows = s.query_map([n as i64], |r| {
         Ok(Queued {
             id: r.get(0)?,
@@ -231,7 +267,7 @@ pub fn queue_len(c: &Connection) -> Result<i64> {
 /// What the queue panel shows: files waiting to be read and items waiting for AI.
 pub fn queue_view(c: &Connection, n: usize) -> Result<Value> {
     let mut s = c.prepare_cached(
-        "SELECT path,kind,size FROM queue ORDER BY id LIMIT ?1",
+        "SELECT path,kind,size FROM queue ORDER BY mtime_ns DESC,id LIMIT ?1",
     )?;
     let upcoming = s
         .query_map([n as i64], |r| {
@@ -239,7 +275,7 @@ pub fn queue_view(c: &Connection, n: usize) -> Result<Value> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut s = c.prepare_cached(
-        "SELECT a.hash,a.kind,(SELECT path FROM locations l WHERE l.hash=a.hash AND l.present=1 LIMIT 1) FROM assets a WHERE a.ai_state='pending' AND a.copies>0 ORDER BY a.created, a.rowid LIMIT ?1",
+        "SELECT a.hash,a.kind,(SELECT path FROM locations l WHERE l.hash=a.hash AND l.present=1 LIMIT 1) FROM assets a WHERE a.ai_state='pending' AND a.copies>0 ORDER BY a.created DESC, a.rowid DESC LIMIT ?1",
     )?;
     let ai = s
         .query_map([n as i64], |r| {
@@ -945,11 +981,12 @@ pub fn suggest_events(c: &Connection, q: &str) -> Result<Vec<Value>> {
 /// (≥ SAME_PICTURE), or a face in another picture is very close (≥ STRONG). That keeps two
 /// friends in a selfie apart but lets a triptych or photo strip of one person stay one person.
 ///
-/// Among the candidates named people come first, then the closest; the face's previous person
+/// Among candidates prefer the closest, using names to break ties; the face's previous person
 /// (`previous`, when the picture is analysed again) gets a small edge so groups stay stable.
 /// With no match it returns to a previous person, else starts a new one, so re-analysis keeps
 /// names and "same as" merges.
 #[allow(clippy::too_many_arguments)] // one face's facts, passed as they come from the detector
+#[cfg(test)]
 pub fn face_cluster(
     c: &Connection,
     h: &str,
@@ -960,70 +997,150 @@ pub fn face_cluster(
     threshold: f32,
     previous: &[i64],
 ) -> Result<i64> {
-    const SAME_PICTURE: f32 = 0.45;
-    const STRONG: f32 = 0.55;
-    // person -> (closest face elsewhere, closest face in this picture, named)
-    let mut close: std::collections::HashMap<i64, (f32, f32, bool)> = Default::default();
-    {
-        let mut s = c.prepare_cached(
-            "SELECT f.person_id, f.embedding, f.hash=?1, p.name!='' FROM faces f JOIN people p ON p.id=f.person_id",
-        )?;
-        let mut rows = s.query([h])?;
-        while let Some(r) = rows.next()? {
-            let e: Vec<u8> = r.get(1)?;
-            let sim = fingerprint::cosine(&e, emb);
-            let x = close.entry(r.get(0)?).or_insert((-1., -1., r.get(3)?));
-            if r.get::<_, bool>(2)? {
+    FaceIndex::default().cluster(c, h, bbox, frame, emb, score, threshold, previous)
+}
+
+struct IndexedFace {
+    person: i64,
+    hash: String,
+    emb: Vec<u8>,
+    norm: f32,
+    named: bool,
+}
+
+#[derive(Default)]
+pub struct FaceIndex {
+    revision: Option<i64>,
+    rows: Vec<IndexedFace>,
+}
+
+fn norm(e: &[u8]) -> f32 {
+    e.iter().map(|&x| (x as i8 as i32).pow(2)).sum::<i32>() as f32
+}
+
+impl FaceIndex {
+    fn sync(&mut self, c: &Connection) -> Result<i64> {
+        let rev = c
+            .prepare_cached("SELECT revision FROM face_revision WHERE id=1")?
+            .query_row([], |r| r.get(0))?;
+        if self.revision != Some(rev) {
+            self.rows = c
+                .prepare_cached(
+                    "SELECT f.person_id,f.hash,f.embedding,p.name!='' FROM faces f JOIN people p ON p.id=f.person_id",
+                )?
+                .query_map([], |r| {
+                    let emb: Vec<u8> = r.get(2)?;
+                    Ok(IndexedFace {
+                        person: r.get(0)?,
+                        hash: r.get(1)?,
+                        norm: norm(&emb),
+                        emb,
+                        named: r.get(3)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            self.revision = Some(rev);
+        }
+        Ok(rev)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn cluster(
+        &mut self,
+        c: &Connection,
+        h: &str,
+        bbox: &str,
+        frame: f64,
+        emb: &[u8],
+        score: f32,
+        threshold: f32,
+        previous: &[i64],
+    ) -> Result<i64> {
+        const SAME_PICTURE: f32 = 0.45;
+        const STRONG: f32 = 0.55;
+        // person -> (closest face elsewhere, closest face in this picture, named)
+        let mut close: std::collections::HashMap<i64, (f32, f32, bool)> = Default::default();
+        let rev = self.sync(c)?;
+        let query_norm = norm(emb);
+        for face in &self.rows {
+            let same = face.hash == h;
+            if face.emb.len() != emb.len() || emb.is_empty() {
+                continue;
+            }
+            let dot: i32 = face
+                .emb
+                .iter()
+                .zip(emb)
+                .map(|(&a, &b)| a as i8 as i32 * b as i8 as i32)
+                .sum();
+            let sim = dot as f32 / (face.norm * query_norm).sqrt().max(1e-9);
+            if !same && sim < threshold {
+                continue;
+            }
+            let x = close.entry(face.person).or_insert((-1., -1., face.named));
+            if same {
                 x.1 = x.1.max(sim);
             } else {
                 x.0 = x.0.max(sim);
             }
         }
-    }
-    let usable = |(other, same, _): &(f32, f32, bool)| {
-        let in_picture = *same > -1.;
-        other.max(*same) >= threshold && (!in_picture || *same >= SAME_PICTURE || *other >= STRONG)
-    };
-    let pick = close
-        .iter()
-        .filter(|(_, x)| usable(x))
-        .max_by(|a, b| {
-            let rank = |(id, (other, same, named)): &(&i64, &(f32, f32, bool))| {
-                let edge = if previous.contains(id) { 0.05 } else { 0. };
-                (*named, other.max(*same) + edge)
-            };
-            let (ra, rb) = (rank(a), rank(b));
-            ra.0.cmp(&rb.0).then(ra.1.total_cmp(&rb.1))
-        })
-        .map(|(id, _)| *id);
-    let reuse = || -> Result<Option<i64>> {
-        for id in previous {
-            // Not a person already holding a different face of this picture.
-            if close.get(id).is_some_and(|x| x.1 > -1.) {
-                continue;
+        let usable = |(other, same, _): &(f32, f32, bool)| {
+            let in_picture = *same > -1.;
+            other.max(*same) >= threshold && (!in_picture || *same >= SAME_PICTURE || *other >= STRONG)
+        };
+        let pick = close
+            .iter()
+            .filter(|(_, x)| usable(x))
+            .max_by(|a, b| {
+                let rank = |(id, (other, same, named)): &(&i64, &(f32, f32, bool))| {
+                    let edge = if previous.contains(id) { 0.05 } else { 0. };
+                    (*named, other.max(*same) + edge)
+                };
+                let (ra, rb) = (rank(a), rank(b));
+                ra.1.total_cmp(&rb.1).then(ra.0.cmp(&rb.0)).then_with(|| b.0.cmp(a.0))
+            })
+            .map(|(id, _)| *id);
+        let reuse = || -> Result<Option<i64>> {
+            for id in previous {
+                // Not a person already holding a different face of this picture.
+                if close.get(id).is_some_and(|x| x.1 > -1.) {
+                    continue;
+                }
+                if c.query_row("SELECT EXISTS(SELECT 1 FROM people WHERE id=?1)", [id], |r| r.get(0))? {
+                    return Ok(Some(*id));
+                }
             }
-            if c.query_row("SELECT EXISTS(SELECT 1 FROM people WHERE id=?1)", [id], |r| r.get(0))? {
-                return Ok(Some(*id));
-            }
-        }
-        Ok(None)
-    };
-    let id = match pick {
-        Some(id) => id,
-        None => match reuse()? {
+            Ok(None)
+        };
+        let id = match pick {
             Some(id) => id,
-            None => {
-                c.execute("INSERT INTO people(exemplar) VALUES (?1)", [emb])?;
-                c.last_insert_rowid()
-            }
-        },
-    };
-    c.execute(
-        "INSERT INTO faces(hash,person_id,bbox,frame,embedding,score) VALUES (?1,?2,?3,?4,?5,?6)",
-        params![h, id, bbox, frame, emb, score],
-    )?;
-    Ok(id)
+            None => match reuse()? {
+                Some(id) => id,
+                None => {
+                    c.execute("INSERT INTO people(exemplar) VALUES (?1)", [emb])?;
+                    c.last_insert_rowid()
+                }
+            },
+        };
+        c.execute(
+            "INSERT INTO faces(hash,person_id,bbox,frame,embedding,score) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![h, id, bbox, frame, emb, score],
+        )?;
+        let named = c
+            .prepare_cached("SELECT name!='' FROM people WHERE id=?1")?
+            .query_row([id], |r| r.get(0))?;
+        self.rows.push(IndexedFace {
+            person: id,
+            hash: h.to_owned(),
+            emb: emb.to_owned(),
+            norm: query_norm,
+            named,
+        });
+        self.revision = Some(rev + 1);
+        Ok(id)
+    }
 }
+
 /// Other people ranked by how alike their closest faces are to this person's, for "Same as…".
 pub fn similar_people(c: &Connection, id: i64) -> Result<Vec<Value>> {
     let mut s = c.prepare_cached(
@@ -1309,6 +1426,109 @@ mod tests {
             .collect()
     }
     #[test]
+    fn face_index_prefers_evidence_and_tracks_edits() {
+        let (_d, c) = db();
+        let h: Vec<_> = (1..=4).map(|n| add(&c, n, &format!("/p/{n}.jpg"), 1, 10)).collect();
+        let mut ix = FaceIndex::default();
+        let mut put = |i: usize, v: &[f32]| {
+            ix.cluster(&c, &h[i], "[]", 0., &fingerprint::compact(v), 0.9, 0.38, &[])
+                .unwrap()
+        };
+        let a = put(0, &[1., 0.]);
+        let b = put(1, &[0., 1.]);
+        rename_person(&c, a, "Sam").unwrap();
+        assert_eq!(put(2, &[0.45, 0.89]), b);
+        merge_people(&c, a, &[b]).unwrap();
+        assert_eq!(put(3, &[0., 1.]), a);
+    }
+
+    #[test]
+    fn vectors_append_replace_and_remove() {
+        let (dir, c) = db();
+        let state = crate::worker::State::new(dir.path().into(), Default::default(), Default::default());
+        let index = || crate::vindex::get(&state, &c).unwrap();
+        assert_eq!(index().len(), 0);
+        let a = add(&c, 1, "/p/a.jpg", 1000, 10);
+        let b = add(&c, 2, "/p/b.jpg", 1200, 10);
+        for (i, h) in [&a, &b].iter().enumerate() {
+            c.execute(
+                "UPDATE assets SET ai_state='done',embedding=zeroblob(768) WHERE hash=?1",
+                [h],
+            )
+            .unwrap();
+            assert_eq!(index().len(), i + 1);
+        }
+        c.execute(
+            "UPDATE assets SET embedding=?1 WHERE hash=?2",
+            params![vec![7u8; 768], a],
+        )
+        .unwrap();
+        let old = index();
+        assert_eq!(old.vector(old.position(&a).unwrap())[0], 7);
+        c.execute("UPDATE locations SET present=0 WHERE hash=?1", [&a]).unwrap();
+        assert_eq!(index().len(), 1);
+        assert_eq!(old.len(), 2);
+        c.execute("UPDATE locations SET present=1 WHERE hash=?1", [&a]).unwrap();
+        assert_eq!(index().len(), 2);
+    }
+
+    #[test]
+    fn retries_are_independent_and_delayed() {
+        let (_d, c) = db();
+        let h = add(&c, 1, "/p/a.jpg", 1000, 10);
+        c.execute("UPDATE assets SET ai_state='done'", []).unwrap();
+        assert!(crate::describe::pending(&c).unwrap());
+        let err = anyhow::anyhow!("temporary offline file");
+        defer(&c, &h, "describe", &err).unwrap();
+        assert!(!crate::describe::pending(&c).unwrap());
+        assert!(crate::ocr::pending(&c, Path::new(".")).unwrap());
+        defer(&c, &h, "ocr", &err).unwrap();
+        defer(&c, &h, "ocr", &err).unwrap();
+        assert!(!crate::ocr::pending(&c, Path::new(".")).unwrap());
+        let wait: i64 = c
+            .query_row("SELECT due-unixepoch() FROM stage_retry WHERE stage='ocr'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!((3595..=3600).contains(&wait));
+        c.execute("UPDATE stage_retry SET due=0", []).unwrap();
+        assert!(crate::describe::pending(&c).unwrap());
+        assert!(crate::ocr::pending(&c, Path::new(".")).unwrap());
+    }
+
+    #[test]
+    fn obsolete_event_labels_leave_search() {
+        let (_d, c) = db();
+        let a = add(&c, 1, "/p/a.jpg", 1000, 10);
+        let b = add(&c, 2, "/p/b.jpg", 1200, 10);
+        for h in [&a, &b] {
+            tag(&c, h, "concert", "ai", 1.).unwrap();
+        }
+        crate::events::correlate(&c, 45).unwrap();
+        let count = || {
+            c.query_row("SELECT count(*) FROM tags WHERE source='event-inferred'", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(count(), 2);
+        c.execute("DELETE FROM tags WHERE hash=?1 AND source='ai'", [&b])
+            .unwrap();
+        crate::events::correlate(&c, 45).unwrap();
+        assert_eq!(count(), 0);
+        assert!(hashes(
+            &c,
+            Filter {
+                q: "concert".into(),
+                limit: 10,
+                ..Default::default()
+            }
+        )
+        .iter()
+        .all(|h| h != &b));
+    }
+
+    #[test]
     fn faces_group_by_closest_face_and_merge() {
         let (_d, c) = db();
         let v = |x: &[f32]| fingerprint::compact(x);
@@ -1383,7 +1603,7 @@ mod tests {
                     ..Default::default()
                 }
             ),
-            [a.clone()]
+            std::slice::from_ref(&a)
         );
         assert_eq!(
             hashes(
@@ -1393,7 +1613,7 @@ mod tests {
                     ..Default::default()
                 }
             ),
-            [a.clone()]
+            std::slice::from_ref(&a)
         );
         assert_eq!(
             hashes(
@@ -1403,7 +1623,7 @@ mod tests {
                     ..Default::default()
                 }
             ),
-            [a.clone()]
+            std::slice::from_ref(&a)
         );
         assert_eq!(
             hashes(
@@ -1413,7 +1633,7 @@ mod tests {
                     ..Default::default()
                 }
             ),
-            [b.clone()]
+            std::slice::from_ref(&b)
         );
         assert!(hashes(
             &c,
@@ -1433,12 +1653,12 @@ mod tests {
                     ..Default::default()
                 }
             ),
-            [a.clone()]
+            std::slice::from_ref(&a)
         );
         // Both copies gone: hidden from the library, listed under missing, not counted.
         c.execute("UPDATE locations SET present=0 WHERE hash=?1", [&a])
             .unwrap();
-        assert_eq!(hashes(&c, Filter::default()), [b.clone()]);
+        assert_eq!(hashes(&c, Filter::default()), std::slice::from_ref(&b));
         assert_eq!(
             hashes(
                 &c,
@@ -1447,7 +1667,7 @@ mod tests {
                     ..Default::default()
                 }
             ),
-            [a.clone()]
+            std::slice::from_ref(&a)
         );
         let s = stats(&c).unwrap();
         assert_eq!(

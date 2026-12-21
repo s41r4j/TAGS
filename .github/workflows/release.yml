@@ -40,6 +40,8 @@ jobs:
           path: out
           pattern: Tags-*
           merge-multiple: true
+      - name: Build compact updates from the finished packages
+        run: python3 scripts/compact_updates.py out
       - name: Add the FFmpeg and dav1d sources, as their licences ask
         run: |
           VER=$(sed -n 's/^VERSION=//p' scripts/build_ffmpeg.sh)
@@ -81,12 +83,17 @@ jobs:
 
           Tags installed from the disk image, the Windows installer or the .tar.gz updates itself; the AppImage and the .deb tell you when a new version is out. The .zip and .tar.gz files are the update packages (and portable copies: unzip and run; on Linux extract and run \`./install.sh\`).
 
+          Desktop updaters that support compact packages automatically reuse matching models. On Android with **Prepare compact update** in Settings, download the matching Full or Lite .tagsupdate, select it there and open the resulting APK in Downloads. Otherwise install the regular APK.
+
           Built from commit ${GITHUB_SHA::7}. What's new: [CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/main/CHANGELOG.md). Checksums: SHA256SUMS.txt.
 
           Each package includes FFmpeg ${FFV} with dav1d ${DV}, built under the LGPL 2.1 by \`scripts/build_ffmpeg.sh\` from the unmodified sources attached here (ffmpeg-${FFV}.tar.xz, dav1d-${DV}.tar.xz). Licences for everything inside are in each download's \`licenses\` folder.
 
-          Tags 0.0.3 and later update themselves: they download a new release in the background, check it against SHA256SUMS.txt and install it when Tags restarts.
+          Tags 0.0.3 and later, installed one of those ways, updates itself: it downloads a new release in the background, checks it against SHA256SUMS.txt and installs it when Tags restarts. Android doesn't: install the new version over the old one.
           EOF
+          if [ "$V" = v0.0.6 ]; then
+            printf '%s\n\n' '**Windows, coming from 0.0.5:** if your Windows user name has accented or non-Latin letters (such as José or 山田), 0.0.5 cannot install this update by itself. Download **Tags-Setup-windows-x64.exe** below and run it once; your library stays.' | cat - notes.md > notes.new && mv notes.new notes.md
+          fi
           if gh release view "$V" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$V" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release upload "$V" out/* --clobber
