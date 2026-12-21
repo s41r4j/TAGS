@@ -16,7 +16,41 @@ It's a native Kotlin app (Jetpack Compose, WorkManager) running the desktop's mo
 | Editor: Enhance | Real-ESRGAN General x4v3 | `edit/Tools.kt` |
 | Editor: Remove background (full APK) | Silueta, a smaller U²-Net | `edit/Tools.kt` |
 
-The analysis is a port of the desktop's Rust code, down to how pictures are resized (`ai/Resample.kt`). On the demo photos the phone gives the same tags as the desktop. Search by meaning gives the same results, with scores within 0.001.
+Android and desktop use the same model families and scoring rules. For photos up to 2.5 MP Android shares the original decode between tagging and OCR, subject to a 4096-pixel long-side limit. Larger photos use a 1024-pixel preview and load detail on demand for faces or text. Decoders, resizing and video samples can produce different results across platforms.
+
+The indexer samples up to seven tiny keyframes on clips of eight seconds or longer, chooses representative moments around the strongest scene changes and processes one frame at a time. A tag keeps its highest confidence across frames. Face matching caches embeddings and norms and uses names to break ties. Existing user assignments are retained without a forced reindex.
+
+## Compact updates
+
+This starts with 0.0.6. Install 0.0.6 once using the regular APK. For later releases, download the Full or Lite `.tagsupdate` matching your installed edition from the website. The browser can resume completed chunks and shows the transfer rate and time remaining. If the website mirror is unavailable, it switches to the release file on GitHub.
+
+In **Settings › Prepare compact update**, select that file and keep Settings open while Tags rebuilds the signed APK. Allow free space for two APK copies during preparation. Tags checks the SHA-256 of the rebuilt package, its app ID, signing certificates and increasing version code before saving it to Downloads. Open the APK there to let Android install it. No network or installer permission is added to Tags. Use the regular APK if models change, preparation fails or you want to switch editions.
+
+For local verification, run `python3 scripts/compact_updates.py DIR` from the repository root on a directory containing the new release APKs. Put older APKs with the same filenames in `DIR/base/`. Set `TAGS_PATCH_FIXTURES` to the absolute path of DIR when running the Android unit tests with `--rerun-tasks` to check reconstruction against the target digest.
+
+## Library access and retries
+
+When access is limited, Tags hides unavailable items and keeps their tags and face assignments in the local database. Restoring access makes those entries available again. A complete scan with full image and video access removes records for files missing from a storage volume that is still mounted; items on a removed SD card are hidden and kept. **Start over** clears all local index records, including unavailable items, hidden-content results and recent searches.
+
+Failed analysis or OCR is eligible for retry on the next scan after 30 minutes. Periodic scans are scheduled every six hours, subject to battery and charging settings. The upgrade to database version 4 clears potentially stale hidden-content verdicts and rechecks previously empty OCR results once. Run `python3 scripts/android_db_test.py` from the repository root to check the migration, visibility queries and reset with SQLite.
+
+## Background indexing and heat
+
+Tags uses one inference thread for background vision, face recognition and OCR. Between units of work it rests for four times the elapsed work time (at least 100 ms). For example, a 200 ms tagging pass earns an 800 ms break. This targets roughly 20% active time for the indexing loop. It is not a CPU cap or a measured temperature reduction. Video decoding and individual model calls can still cause bursts. Search and editing keep their interactive settings.
+
+During scanning, between video samples, in batches of faces and text lines, and before starting another item, Tags checks [Android's thermal status](https://developer.android.com/reference/android/os/PowerManager#THERMAL_STATUS_LIGHT). It requests a break at light throttling or higher. On Android 11 and later it also checks the [10-second thermal forecast](https://developer.android.com/games/optimize/adpf/thermal) at most once every 10 seconds. The 0.65 threshold is a conservative starting point on Android's normalized scale, not a temperature. When the forecast is unavailable, pacing and status checks still work. WorkManager schedules a retry after at least five minutes, with longer waits for repeated warnings. Finished items stay indexed.
+
+### Checking on a physical phone
+
+Use a test library with comparable mixes of photos, screenshots and video for each run. Keep ambient conditions, charge state and screen use consistent. Start cool and unplugged. Record the initial indexing counts, then background the app. Check at 1, 3, 5 and 15 minutes using wireless ADB to avoid charging over USB.
+
+```sh
+adb shell dumpsys thermalservice
+adb shell dumpsys battery
+adb shell dumpsys cpuinfo | grep in.s41r4j.tags
+```
+
+Compare thermal status, battery temperature trend, CPU activity and completed items. Battery temperature is a separate signal from skin or CPU temperature. Confirm progress resumes after cooling. Stop the test if the phone becomes uncomfortable. Avoid using **Start over** on a personal library because it clears manual tags and names.
 
 ## The photo editor
 
@@ -118,7 +152,23 @@ python3 scripts/video_checks.py android  # trims, speed and joins on the device:
 # --out DIR on android_check.py keeps another Android version's results out of photos/results/
 ```
 
-The last run gave 100 of 101 picture checks and 55 of 55 searches on both an Android 14 and an Android 10 emulator, with no crashes. Also checked by hand: the permission screens (all photos, "Select photos", denied once, denied for good and then allowed in Settings), landscape, the largest system text size, the lite APK installed over the full one, and the signed release build. The editor was checked by hand on both: every tab, Enhance (with Stop and Strength), Remove background, and saving, with the saved copies' size, EXIF and indexing (a cropped, rotated copy of the Paris photo is found by "paris").
+The earlier 0.0.5 runs gave 100 of 101 picture checks and 55 of 55 searches on both an Android 14 and an Android 10 emulator, with no crashes. Also checked by hand: the permission screens (all photos, "Select photos", denied once, denied for good and then allowed in Settings), landscape, the largest system text size, the lite APK installed over the full one, and the signed release build. The editor was checked by hand on both: every tab, Enhance (with Stop and Strength), Remove background, and saving, with the saved copies' size, EXIF and indexing (a cropped, rotated copy of the Paris photo is found by "paris").
+
+### Comparing the same library on both platforms
+
+On the Android 13 emulator the build 5 model checks passed 101 of 101 picture checks and 55 of 55 searches. These checks cover the shared fixture set, and the physical phone heat test remains separate.
+
+The separate Android test APK provides an emulator-only model runner. Use an empty debug library on a disposable emulator with the test fixtures and media permissions granted. Leave the app closed. This test omits scheduled rests, checks thermal status and runs the production models. Use the normal app for thermal tests.
+
+```sh
+# From android/
+./gradlew installFullDebug installFullDebugAndroidTest
+adb shell am instrument -w in.s41r4j.tags.debug.test/app.tags.FixtureRunner
+# From the repository root, after indexing the same files on desktop
+python3 scripts/index_parity.py /path/to/library.sqlite3 --out /tmp/parity.json
+```
+
+The report separates failures against known answers from differences in tags, face counts and OCR. The intentionally damaged JPEG should appear as a failed decode. Database version 5 adds an index for the pending OCR queue; version 6 records which storage volume each item is on.
 
 ## Layout
 

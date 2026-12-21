@@ -18,10 +18,10 @@
 </p>
 
 <p align="center">
-  <a href="https://s41r4j.github.io/TAGS/download.html"><b>Download</b></a> ·
-  <a href="https://s41r4j.github.io/TAGS/">Website</a> ·
-  <a href="https://s41r4j.github.io/TAGS/demo.html">Live demo</a> ·
-  <a href="https://s41r4j.github.io/TAGS/film.html">The film</a> ·
+  <a href="https://tags.s41r4j.in/download.html"><b>Download</b></a> ·
+  <a href="https://tags.s41r4j.in/">Website</a> ·
+  <a href="https://tags.s41r4j.in/demo.html">Live demo</a> ·
+  <a href="https://tags.s41r4j.in/film.html">The film</a> ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
@@ -54,11 +54,15 @@
 
 Tags installed from the disk image or the Windows installer updates itself. The AppImage and the `.deb` say when a new version is out, and you download it again. The release also has `Tags-macos-arm64.zip`, `Tags-windows-x64.zip` and `Tags-linux-<arch>.tar.gz`: the packages installed copies update from, which also work as portable copies (on Linux, extract and run `./install.sh` for a self-updating install). Versions up to 0.0.3 came only as these.
 
-Each download is about 430 MB, with the AI models inside. The apps aren't signed yet, hence the first-launch step. Checksums are in `SHA256SUMS.txt` on the [release page](https://github.com/s41r4j/TAGS/releases/latest).
+Full desktop downloads are about 430 MB with the AI models inside. Desktop builds lack a publisher signature, hence the first-launch step. Checksums are in `SHA256SUMS.txt` on the [release page](https://github.com/s41r4j/TAGS/releases/latest).
 
 Tags opens and asks for a folder. Choose one (your Pictures folder is a good start) and it starts at once: files appear in the library as they are read, and tags, text and faces follow. On a Mac, closing the window keeps Tags indexing (click its Dock icon to bring it back, **⌘Q** quits); on Windows and Linux, closing the window quits. Turn on **Open Tags at login** in Settings to keep your library current.
 
-**Updates install themselves** (from 0.0.3). Twice a day Tags asks GitHub whether a new version is out, downloads it in the background, checks it against the release's SHA-256 list, test-runs it, and swaps it in when Tags restarts, putting the old version back if anything goes wrong. A sidebar notice offers **Restart** as soon as it's ready; when Tags is running without a window (closed on a Mac, or opened at login), it restarts quietly on its own. Turn it off in **Settings › About**. Builds you compile yourself never update.
+**Desktop updates install themselves** (from 0.0.3). Twice a day Tags asks GitHub whether a new version is out, downloads it in the background, checks it against the release's SHA-256 list, test-runs it, and swaps it in when Tags restarts, putting the old version back if anything goes wrong. A sidebar notice offers **Restart** as soon as it's ready; when Tags is running without a window (closed on a Mac, or opened at login), it restarts quietly on its own. Turn it off in **Settings › About**. Builds you compile yourself never update.
+
+**Smaller updates** (from 0.0.6). Install 0.0.6 once with the regular package. On supported desktop installs, later updates try a compact package from the project website or GitHub Releases. Tags checks each reused model against the new manifest and falls back to the complete package if needed. Large downloads use up to four resumable connections. Settings shows speed and estimated time remaining. A failed automatic check retries after five minutes.
+
+On Android, from 0.0.6, use the [download page](https://tags.s41r4j.in/download.html) in your browser. Choose the compact file for your edition, then **Settings › Prepare compact update** in Tags and select the file. Open the resulting APK in Downloads. If the option is missing or the models differ, install the regular APK. See [Android update details](android/README.md#compact-updates).
 
 ## What it does
 
@@ -190,6 +194,12 @@ Captions from another engine can come from a bundled SmolVLM (llama.cpp) or an O
 
 **Editor AI**: Enhance works at up to 3 MP and resizes to the chosen size: about 43 s for a 12 MP photo at same size or ×2. It sharpens edges and lettering clearly but smooths fine texture, hence the Strength slider (PSNR on 4× shrunk photos 22.70 dB vs 22.97 dB bicubic, which penalises invented detail). Remove background takes 7.5 to 10 s at 1024 px on the CPU. Both can be stopped mid-run. Core ML was measured slower than the CPU for Enhance (186–220 ms vs 159 ms per tile).
 
+## Indexing and recovery
+
+Recent changes go first in the desktop file queue. Tagging, face detection and quality scoring share one working copy. OCR can reuse the decoded photo, with older pending OCR jobs selected in batches of 64. Failed OCR, transcription and description jobs retain any prior result and retry after 30 minutes, doubling the delay to at most a day. Successful empty outputs are complete. Older versions recorded some failures as empty outputs, so upgrading alone cannot identify those historical failures.
+
+The search index appends new vectors between queries when it has exclusive access. It rebuilds on removals and replacements. Event labels are reconciled as queues drain and when supporting tags change. Face comparisons use cached vectors with exact cosine scoring and favour a name only to break a tie. For the shared regression set, see [Android test instructions](android/README.md#comparing-the-same-library-on-both-platforms).
+
 ## Build from source
 
 You need Rust (`rustup`) and:
@@ -211,6 +221,8 @@ cargo run --release       # opens Tags straight from the build
 **Checks.** `cargo test --release` covers search, tag selection and calibration, EXIF quirks, hashes and events. `python3 scripts/smoke_test.py --exe <app> --assets <assets>` checks a whole build: it indexes five demo photos and a short video, then checks the tags, a face, the text read and the video. CI (`.github/workflows/ci.yml`) builds, tests, runs Clippy and the smoke test on macOS, Windows and Linux on every push.
 
 **Releases** are made by hand: *Actions → Release → Run workflow* on `main`. It builds FFmpeg with dav1d from source under the LGPL (`scripts/build_ffmpeg.sh`, also checked by its own workflow whenever the script changes), regenerates the crate licence list, builds and smoke-tests the four packages, and publishes them as `v<version in Cargo.toml>`, with the FFmpeg and dav1d sources attached. Installed copies pick the new release up on their own; the download links above always point at it.
+
+From 0.0.6, the release job runs `python3 scripts/compact_updates.py out` before generating checksums. It generates model-free desktop archives and Android reconstruction files from finished packages. The website job mirrors the latest compact files after checking the release hashes. Full packages remain available for first installs and older versions.
 
 **Trying an update locally.** A debug build (`cargo build`) packaged by hand reads `TAGS_UPDATE_URL` instead of GitHub, and checks after 3 seconds, so the whole download-verify-install path can be tried against a local test release without publishing anything. Release builds ignore it.
 

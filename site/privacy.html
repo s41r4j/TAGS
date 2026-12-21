@@ -11,8 +11,8 @@
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Privacy · Tags" />
   <meta property="og:description" content="Tags runs entirely on your computer: no server, no account, no tracking. Your photos, tags and names never leave it." />
-  <meta property="og:image" content="https://s41r4j.github.io/TAGS/assets/img/og.png" />
-  <meta property="og:url" content="https://s41r4j.github.io/TAGS/privacy.html" />
+  <meta property="og:image" content="https://tags.s41r4j.in/assets/img/og.png" />
+  <meta property="og:url" content="https://tags.s41r4j.in/privacy.html" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="assets/css/site.css" />
@@ -57,7 +57,7 @@
             <li><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg><div><b>Everything runs on your computer</b>The AI models, the text reading and the face grouping all run locally on the CPU.</div></li>
             <li><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><div><b>No server, no open port</b>The window talks to the app over a private in-process scheme. Nothing listens on your network.</div></li>
             <li><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/></svg><div><b>No account, no tracking</b>No sign-in, no analytics, no telemetry. The index lives in <code>~/.tags</code>; delete it to start over.</div></li>
-            <li><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg><div><b>One connection, to GitHub</b>Twice a day Tags asks GitHub whether a new version is out, and downloads it. It sends nothing else, and you can turn it off in Settings.</div></li>
+            <li><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 19.5h14"/></svg><div><b>Update checks</b>On a computer, Tags asks GitHub twice a day whether a new version is out, and downloads it from GitHub or from tags.s41r4j.in. It sends nothing about your library, and you can turn it off in Settings.</div></li>
             <li><svg viewBox="0 0 24 24"><path d="M8 3.5h8l4 4v13H4v-17z"/><path d="M15.5 3.5v4.5h4.5"/></svg><div><b>Source on GitHub</b>Read every line that touches your photos, and every model checksum it verifies.</div></li>
           </ul>
         </div>
@@ -68,7 +68,8 @@
       <div class="wrap">
         <div class="section-head center reveal"><h2 class="h2">Good to know</h2></div>
         <div class="faq reveal">
-          <details><summary>Does Tags upload my photos anywhere?</summary><p>No. Your photos, tags and names never leave your computer: the AI models ship inside the app and run on its CPU. Tags connects to the internet for two things only, and neither sends anything about your library: checking GitHub for a new version (turn it off in Settings), and downloading an optional model when you turn on a feature that needs it, such as search by meaning or the editor's Remove background. Photo descriptions and speech in videos are written on your computer too. Captions from another service are possible, but off by default, and a remote one needs your explicit consent and HTTPS.</p></details>
+          <details><summary>Does Tags upload my photos anywhere?</summary><p>No. Your photos, tags and names never leave your computer: the AI models ship inside the app and run on its CPU. Tags connects to the internet for two things only, and neither sends anything about your library: checking GitHub for a new version and downloading it, from GitHub or from tags.s41r4j.in (turn it off in Settings), and downloading an optional model when you turn on a feature that needs it, such as search by meaning or the editor's Remove background. Photo descriptions and speech in videos are written on your computer too. Captions from another service are possible, but off by default, and a remote one needs your explicit consent and HTTPS.</p></details>
+          <details><summary>What does this website keep when I download an Android update?</summary><p>While a compact update downloads, your browser may keep the parts it already has on your device, so an interrupted download can carry on. They're removed once the whole file has arrived and been checked; clearing this site's data removes them too.</p></details>
           <details><summary>What about Tags for Android?</summary><p>It's stricter still: the app has no internet permission at all, so Android itself stops it from connecting anywhere, and ONNX Runtime's telemetry is removed from it. It never changes, moves or deletes a photo or video (the editors save an edit as a new copy beside the original). The hidden-content check runs on the phone too, and only reads the file. It works with “Select photos” if you'd rather give it only some, and keeps its index in its private storage, left out of cloud backups. Settings › Start over forgets everything it learned.</p></details>
           <details><summary>Will it move, rename or change my files?</summary><p>No. Tags reads your folders where they are and keeps its index in <code>~/.tags</code>. Files move only when you use Organize, which shows a preview first, never overwrites, and verifies every byte. The photo and video editors always save a new copy, and the hidden-content check only reads.</p></details>
           <details><summary>Does it work with my Photos library?</summary><p>If you add a folder that holds a Photos library, Tags reads the pictures inside it and never writes to or deletes anything there.</p></details>
@@ -88,7 +89,7 @@
         <div><h4>Project</h4><a href="about.html">About</a><a href="https://github.com/s41r4j/TAGS">Source code</a><a href="changelog.html">Changelog</a><a href="https://github.com/s41r4j/TAGS/issues">Report an issue</a><a href="https://github.com/sponsors/s41r4j">Sponsor Tags</a></div>
         <div><h4>Credits</h4><a href="about.html#credits">Photos &amp; music</a><a href="https://github.com/s41r4j/TAGS/blob/main/THIRD_PARTY.md">Models &amp; licences</a><a href="https://github.com/s41r4j">@s41r4j</a></div>
       </div>
-      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.5</span></span></div>
+      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.6</span></span></div>
     </div>
   </footer>
 </body>

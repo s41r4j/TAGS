@@ -3,6 +3,56 @@
 All notable changes to Tags. Versions follow [Semantic Versioning](https://semver.org); the
 version is set in `Cargo.toml` and shown in **Tags → About Tags**.
 
+## 0.0.6 (released 2026-12-22)
+
+**Windows:** if your user name has accented or non-Latin letters (such as José or 山田), 0.0.5
+can't install this update by itself. Download **Tags-Setup-windows-x64.exe** and run it once;
+your library stays.
+
+### Smaller updates
+- Desktop reuses verified local models, tries the website mirror and GitHub Releases, and falls back to the full package when necessary. Large transfers resume up to four ranges independently. Settings shows speed and estimated time remaining. Automatic retries start after five minutes.
+- Android can rebuild a signed APK offline from a matching compact update and bundled models. The website supports resumable parallel transfers for these files. Install the regular 0.0.6 APK first to enable the feature.
+- Fixed: on Windows, updates didn't install when the path had accented or non-Latin letters. An
+  install that fails is no longer retried by restarting over and over, and the space needed is
+  checked before downloading.
+
+### Desktop: cooler background indexing
+- Every AI stage now rests as long as it worked, or three times as long on battery, unless you are
+  away and on mains power. On macOS, indexing also pauses for at least a minute when the system
+  reports thermal pressure. Idle AI threads sleep instead of spinning.
+
+### Android: cooler, safer background indexing
+- One inference thread for background tagging, faces and OCR, with a rest of four times the work
+  time after each item (about 20% active). Tags checks Android's thermal status (and the
+  10-second forecast on Android 11+) while scanning, between video samples, in face and text
+  batches and before each item, and pauses at the first warning; WorkManager retries after at
+  least five minutes.
+- Limited photo access no longer erases manual tags or face assignments: unavailable items are
+  hidden and come back when access does. **Start over** also clears hidden-content results.
+- Removing an SD card no longer erases the tags and names on what was on it: those items are
+  hidden until the card is back.
+- Failed analysis and OCR retry automatically (30 minutes). Interrupted indexing is rescheduled.
+  Turning off hidden-content detection stops a running pass. Fewer database-wide counts and
+  library reloads while indexing. Debug-only receivers now need a permission.
+- Lower memory: photos up to 2.5 MP share one decode between tagging and OCR; larger ones use a
+  1024 px preview and load detail only for faces and text. Video frames are processed one at a
+  time. Database version 6 (an index for the OCR queue, and which storage each item is on); upgrading
+  rechecks empty OCR results and hidden-content verdicts once.
+
+### Desktop and Android: speed and accuracy
+- Newest media first. OCR jobs are selected in batches of 64 (about 59 times less queue overhead
+  on 6,000 photos). Failed OCR, transcription and descriptions retry after 30 minutes, doubling
+  to a day, and keep earlier results.
+- A JPEG cut off part-way is reported as failed on the desktop and gets no tags; its preview stays.
+  A video with no sound no longer counts as a failed transcription.
+- Face matching uses cached vectors with exact cosine scores; a name only breaks ties. The
+  semantic search index appends new vectors instead of rebuilding. Event labels are removed when
+  their evidence goes. Videos are sampled around scene changes and keep each tag's highest
+  confidence across frames. OCR no longer joins words such as "50% OFF".
+- Checked on the same 113 files on both: 101 of 101 known answers each, 55 of 55 searches on
+  Android; 6 of 112 files differ in tags and 6 in OCR text (`photos/results/index_parity.json`,
+  `scripts/index_parity.py`). Temperature and battery on a real phone are not yet measured.
+
 ## 0.0.5 (released 2026-12-17)
 
 ### Video editor (desktop and Android)

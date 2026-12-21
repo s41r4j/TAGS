@@ -5,14 +5,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Changelog · Tags</title>
-  <meta name="description" content="What changed in each version of Tags, the private photo library for macOS, Windows and Linux." />
+  <meta name="description" content="What changed in each version of Tags, the private photo library for macOS, Windows, Linux and Android." />
   <meta name="theme-color" content="#0b0b0c" />
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="assets/img/icon-180.png" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Changelog · Tags" />
-  <meta property="og:description" content="What changed in each version of Tags, the private photo library for macOS, Windows and Linux." />
-  <meta property="og:image" content="https://s41r4j.github.io/TAGS/assets/img/og.png" />
+  <meta property="og:description" content="What changed in each version of Tags, the private photo library for macOS, Windows, Linux and Android." />
+  <meta property="og:image" content="https://tags.s41r4j.in/assets/img/og.png" />
   <meta property="og:url" content="https://s41r4j.github.io/TAGS/changelog.html" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="preload" href="assets/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
@@ -50,14 +50,28 @@
       <div class="wrap">
         <div class="section-head reveal">
           <h1 class="h2">Changelog</h1>
-          <p class="lede">Everything that changed in each version of Tags. From 0.0.3 on, Tags installs new versions by itself, so you get each of these without downloading anything.</p>
-          <div class="cl-cta"><a class="btn primary small" href="download.html">Download Tags 0.0.5</a><a class="btn small" href="https://github.com/s41r4j/TAGS/releases" rel="noopener">Releases on GitHub</a></div>
+          <p class="lede">Everything that changed in each version of Tags. From 0.0.3 on, Tags installed from the Mac disk image, the Windows installer or the .tar.gz installs new versions by itself. The AppImage and the .deb tell you when one is out; on Android, you download it and install it over the old one.</p>
+          <div class="cl-cta"><a class="btn primary small" href="download.html">Download Tags 0.0.6</a><a class="btn small" href="https://github.com/s41r4j/TAGS/releases" rel="noopener">Releases on GitHub</a></div>
         </div>
         <div class="cl-grid">
-          <nav class="cl-side" aria-label="Versions"><a href="#v0.0.5" class=on><b>0.0.5</b><span>December 17, 2026</span></a><a href="#v0.0.4"><b>0.0.4</b><span>December 12, 2026</span></a><a href="#v0.0.3"><b>0.0.3</b><span>December 12, 2026</span></a><a href="#v0.0.2"><b>0.0.2</b><span>December 11, 2026</span></a><a href="#v0.0.1"><b>0.0.1</b><span>December 10, 2026</span></a></nav>
+          <nav class="cl-side" aria-label="Versions"><a href="#v0.0.6" class=on><b>0.0.6</b><span>December 22, 2026</span></a><a href="#v0.0.5"><b>0.0.5</b><span>December 17, 2026</span></a><a href="#v0.0.4"><b>0.0.4</b><span>December 12, 2026</span></a><a href="#v0.0.3"><b>0.0.3</b><span>December 12, 2026</span></a><a href="#v0.0.2"><b>0.0.2</b><span>December 11, 2026</span></a><a href="#v0.0.1"><b>0.0.1</b><span>December 10, 2026</span></a></nav>
           <div class="cl-list">
+<article class="cl-rel reveal" id="v0.0.6">
+  <header class="cl-head"><h2><a href="#v0.0.6">Tags 0.0.6</a></h2><span class="cl-latest">Latest</span><time datetime="2026-12-22">December 22, 2026</time></header>
+  <div class="cl-body">
+<p><b>Windows:</b> if your user name has accented or non-Latin letters (such as José or 山田), 0.0.5 can't install this update by itself. Download <b>Tags-Setup-windows-x64.exe</b> and run it once; your library stays.</p>
+<h3>Smaller updates</h3>
+<ul><li>Desktop reuses verified local models, tries the website mirror and GitHub Releases, and falls back to the full package when necessary. Large transfers resume up to four ranges independently. Settings shows speed and estimated time remaining. Automatic retries start after five minutes.</li><li>Android can rebuild a signed APK offline from a matching compact update and bundled models. The website supports resumable parallel transfers for these files. Install the regular 0.0.6 APK first to enable the feature.</li><li>Fixed: on Windows, updates didn't install when the path had accented or non-Latin letters. An install that fails is no longer retried by restarting over and over, and the space needed is checked before downloading.</li></ul>
+<h3>Desktop: cooler background indexing</h3>
+<ul><li>Every AI stage now rests as long as it worked, or three times as long on battery, unless you are away and on mains power. On macOS, indexing also pauses for at least a minute when the system reports thermal pressure. Idle AI threads sleep instead of spinning.</li></ul>
+<h3>Android: cooler, safer background indexing</h3>
+<ul><li>One inference thread for background tagging, faces and OCR, with a rest of four times the work time after each item (about 20% active). Tags checks Android's thermal status (and the 10-second forecast on Android 11+) while scanning, between video samples, in face and text batches and before each item, and pauses at the first warning; WorkManager retries after at least five minutes.</li><li>Limited photo access no longer erases manual tags or face assignments: unavailable items are hidden and come back when access does. <b>Start over</b> also clears hidden-content results.</li><li>Removing an SD card no longer erases the tags and names on what was on it: those items are hidden until the card is back.</li><li>Failed analysis and OCR retry automatically (30 minutes). Interrupted indexing is rescheduled. Turning off hidden-content detection stops a running pass. Fewer database-wide counts and library reloads while indexing. Debug-only receivers now need a permission.</li><li>Lower memory: photos up to 2.5 MP share one decode between tagging and OCR; larger ones use a 1024 px preview and load detail only for faces and text. Video frames are processed one at a time. Database version 6 (an index for the OCR queue, and which storage each item is on); upgrading rechecks empty OCR results and hidden-content verdicts once.</li></ul>
+<h3>Desktop and Android: speed and accuracy</h3>
+<ul><li>Newest media first. OCR jobs are selected in batches of 64 (about 59 times less queue overhead on 6,000 photos). Failed OCR, transcription and descriptions retry after 30 minutes, doubling to a day, and keep earlier results.</li><li>A JPEG cut off part-way is reported as failed on the desktop and gets no tags; its preview stays. A video with no sound no longer counts as a failed transcription.</li><li>Face matching uses cached vectors with exact cosine scores; a name only breaks ties. The semantic search index appends new vectors instead of rebuilding. Event labels are removed when their evidence goes. Videos are sampled around scene changes and keep each tag's highest confidence across frames. OCR no longer joins words such as "50% OFF".</li><li>Checked on the same 113 files on both: 101 of 101 known answers each, 55 of 55 searches on Android; 6 of 112 files differ in tags and 6 in OCR text (<code>photos/results/index_parity.json</code>, <code>scripts/index_parity.py</code>). Temperature and battery on a real phone are not yet measured.</li></ul>
+  </div>
+</article>
 <article class="cl-rel reveal" id="v0.0.5">
-  <header class="cl-head"><h2><a href="#v0.0.5">Tags 0.0.5</a></h2><span class="cl-latest">Latest</span><time datetime="2026-12-17">December 17, 2026</time></header>
+  <header class="cl-head"><h2><a href="#v0.0.5">Tags 0.0.5</a></h2><time datetime="2026-12-17">December 17, 2026</time></header>
   <div class="cl-body">
 <h3>Video editor (desktop and Android)</h3>
 <ul><li><i>Edit</i> on a video, <i>Edit a copy…</i>, or <b>Make a video</b> from photos and videos: trim on a filmstrip, split, duplicate, reorder and remove clips, add more from the library (a photo is a still of 1 to 15 s), speed 0.25× to 4× with the pitch kept, volume to 200%, the photo editor's filters and adjustments with the same colour arithmetic, the frame (9:16, 1:1, 4:5, 16:9; fill or fit), rotation, size, mute, and undo. Saving shows progress and <b>Stop</b> and writes "name (edited).mp4" beside the original with its date and place; originals are only read.</li><li>Desktop: crossfades and a cover frame too. Encoded with the system's H.264 encoder (VideoToolbox, Media Foundation) and OpenH264 on Linux, keeping the packaged FFmpeg LGPL.</li><li>Android: built on AndroidX Media3, with the desktop's recipe JSON and a live preview.</li><li>Saved videos carry their place as <code>©xyz</code>, as phone cameras write it, so galleries read it.</li><li>Trims land on the exact frame and the sound stays in sync (within a frame) after trims, speed changes and joins, at 24, 30 and 60 fps, variable frame rate, turned clips, 4K60 HEVC and HDR (HLG): checked by <code>scripts/video_checks.py</code>, which reads a frame-number bar and beeps under flashes back out of each edit (on Android, all but the 4K60 HEVC and HLG clips, which the emulator can't decode). Variable-rate clips (phones in low light) export at their nominal rate, so no frame is dropped. HDR clips come out SDR; on Android the GPU tone-maps them where it can, else the decoder, else they're read as SDR. A save that fails says why in words (a full disk, a clip the phone can't decode) instead of ffmpeg's or Media3's messages.</li><li>Desktop video saves with a look and a vignette are twice as fast (4K: 111 s → 56 s for 20 s of video on an M3): the picture is converted to RGB and back once instead of twice, and the vignette is read once instead of every frame. Same result, a rounding step fewer.</li></ul>
@@ -224,7 +238,7 @@
         <div><h4>Project</h4><a href="about.html">About</a><a href="https://github.com/s41r4j/TAGS">Source code</a><a href="changelog.html">Changelog</a><a href="https://github.com/s41r4j/TAGS/issues">Report an issue</a><a href="https://github.com/sponsors/s41r4j">Sponsor Tags</a></div>
         <div><h4>Credits</h4><a href="about.html#credits">Photos &amp; music</a><a href="https://github.com/s41r4j/TAGS/blob/main/THIRD_PARTY.md">Models &amp; licences</a><a href="https://github.com/s41r4j">@s41r4j</a></div>
       </div>
-      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.5</span></span></div>
+      <div class="foot-base"><span>Made by <a href="https://github.com/s41r4j">s41r4j</a>. Demo photos from Unsplash.</span><span>Tags <span data-version>0.0.6</span></span></div>
     </div>
   </footer>
 </body>
