@@ -96,7 +96,7 @@ def main():
             (c / "Info.plist").write_text(PLIST)
             (c / "Resources" / extra).write_text(extra)
             return c / "MacOS" / "tags"
-        (root / "assets").mkdir(parents=True)
+        (root / "assets").mkdir(parents=True, exist_ok=True)
         shutil.copy2(program, root / name)
         (root / "PACKAGE").write_text(asset + "\n")
         (root / "assets" / extra).write_text(extra)
